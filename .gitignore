@@ -1,0 +1,9 @@
+assets/
+assets/.last_changelog_run
+js/charData.js
+js/backgroundData.js
+__pycache__/
+*.pyc
+*.bak*
+.tmp_json
+_bg_test.tmp
