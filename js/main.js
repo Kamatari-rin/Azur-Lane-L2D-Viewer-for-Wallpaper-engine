@@ -944,6 +944,7 @@ class Viewer {
 
                 this.nagamiController.setFocusEnabled(!!document.getElementById('lookAtPointerCheckbox')?.checked);
                 this.nagamiController.beginWarmup();
+this.nagamiController.endWarmup();
                 await this.nagamiController.trigger("idle", { force: true });
                 setTimeout(() => this.startAnimation("login"), 250);
 
