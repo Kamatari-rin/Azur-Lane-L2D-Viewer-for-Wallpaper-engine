@@ -37,8 +37,8 @@ class DockAssetPreparationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):
                 manifest = prepare([], dry_run=True, metadata=specs)
-            a = manifest["ships"]["101"]["files"]["rarity"]["path"]
-            b = manifest["ships"]["102"]["files"]["rarity"]["path"]
+            a = manifest["ships"]["101"]["files"]["shipframe"]["path"]
+            b = manifest["ships"]["102"]["files"]["shipframe"]["path"]
             self.assertEqual(a, b)
             self.assertTrue(a.replace("\\", "/").startswith("shared/"))
 
@@ -60,8 +60,8 @@ class DockAssetPreparationTests(unittest.TestCase):
         rows = {str(i): metadata_spec({"groupId": str(i), "name": str(i), "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0})[1] for i in (1, 2)}
         with tempfile.TemporaryDirectory() as temporary, patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)), patch.object(get_dock_assets, "fetch_png", return_value=10) as fetch:
             manifest = prepare([], metadata=rows)
-        self.assertEqual(fetch.call_count, 5)
-        self.assertEqual(len({manifest["ships"][key]["files"]["rarity"]["path"] for key in rows}), 1)
+        self.assertEqual(fetch.call_count, 4)
+        self.assertEqual(len({manifest["ships"][key]["files"]["shipframe"]["path"] for key in rows}), 1)
 
     def test_generated_decorations_file_matches_browser_path(self):
         row = metadata_spec({"groupId": "1", "name": "A", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0})
@@ -93,7 +93,7 @@ class DockAssetPreparationTests(unittest.TestCase):
 
     def test_unknown_icon_metadata_keeps_known_layers(self):
         spec = metadata_spec({"groupId": "1", "name": "A", "rarity": 5, "hullType": 999, "nationality": 999})
-        self.assertEqual(set(spec[1]) - {"shipName"}, {"rarity", "shipframe", "shipbg"})
+        self.assertEqual(set(spec[1]) - {"shipName", "_rarity"}, {"rarity", "shipframe", "shipbg"})
 
     def test_empty_metadata_does_not_fall_back_to_legacy_ships(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):

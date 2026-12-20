@@ -210,14 +210,35 @@ test('decorated card layers stay inside the card and missing layers are removed'
     await viewer.buildDockCatalog();
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
-        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity', 'dock-layer-class', 'dock-layer-faction',
+        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-class', 'dock-layer-faction',
         'dock-card-name',
     ]);
     const missing = decorated.children[0];
     missing.onerror();
     assert.equal(decorated.children.includes(missing), false);
     assert.equal(decorated.children.some(layer => layer.className === 'dock-card-portrait'), true);
+    assert.equal(decorated.children.some(layer => layer.className === 'dock-layer-rarity'), false);
     assert.equal(decorated.children.at(-1).textContent, 'ナポリ');
     assert.equal(decorated.children.at(-1).className, 'dock-card-name');
     assert.equal(grid.children[2].decorated, undefined);
+});
+
+test('viewer rarity badge maps verified metadata and hides without data', () => {
+    const badge = { hidden: true, textContent: '' };
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: { getElementById: id => id === 'shipRarityBadge' ? badge : null },
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.dockShipMeta = { '1': { rarity: 6 }, '2': { rarity: 3 } };
+    viewer.updateRarityBadge('1');
+    assert.equal(badge.textContent, 'UR');
+    assert.equal(badge.hidden, false);
+    viewer.updateRarityBadge('2');
+    assert.equal(badge.textContent, 'R');
+    viewer.updateRarityBadge('missing');
+    assert.equal(badge.textContent, '');
+    assert.equal(badge.hidden, true);
 });

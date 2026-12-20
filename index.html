@@ -56,6 +56,8 @@
             backdrop-filter: blur(8px); transition: 0.2s;
         }
         #toggleSidebarBtn:hover { background: #1ea1f2; border-color: #1ea1f2; }
+        #shipRarityBadge { position: fixed; top: 16px; right: 360px; z-index: 900; pointer-events: none; padding: 5px 10px; border: 1px solid rgba(255,255,255,0.3); border-radius: 6px; background: rgba(15, 23, 42, 0.82); color: #f8fafc; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; }
+        #shipRarityBadge[hidden] { display: none; }
 
         /* Nagami.moe Style Sidebar */
         #sidebar {
@@ -65,6 +67,8 @@
             transition: transform 0.25s ease; box-shadow: -8px 0 24px rgba(0,0,0,0.5);
         }
         #sidebar.collapsed { transform: translateX(100%); }
+        #sidebar.collapsed ~ #shipRarityBadge { right: 72px; }
+        @media (max-width: 700px) { #shipRarityBadge { right: 72px; } }
 
         /* Select Live2D Button */
         #openCharModalBtn {
@@ -779,6 +783,7 @@
             <div class="selectAnimation"></div>
         </div>
     </aside>
+    <div id="shipRarityBadge" hidden aria-live="polite" aria-label="Ship rarity"></div>
 
     <div id="charModal">
         <div class="modal-box">

@@ -59,6 +59,7 @@ def metadata_spec(row: dict) -> tuple[str, dict] | None:
     background_route = f"shipbg/star_level_card_{frame_level}{suffix}.png"
     spec = {
         "shipName": str(row.get("name") or group_id),
+        "_rarity": rarity_number,
         "rarity": f"shiprarity/{rarity_number}s.png",
         "shipframe": frame_route,
         "shipbg": background_route,
@@ -141,7 +142,8 @@ def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] |
     route_results = {}
     for ship_id, spec in specs.items():
         record = {"shipName": spec["shipName"], "files": {}}
-        for key, route in OUTPUT_NAMES.items():
+        resource_names = OUTPUT_NAMES if metadata is None else {key: value for key, value in OUTPUT_NAMES.items() if key != "rarity"}
+        for key, route in resource_names.items():
             if key not in spec:
                 record["files"][key] = {"status": "skipped", "error": "metadata unavailable"}
                 continue
@@ -187,6 +189,9 @@ def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] |
                                      if file_info.get("status") in {"ready", "cached"} and file_info.get("path")}
                            for ship_id, record in manifest["ships"].items()}
             (ASSETS_DIR.parent / "dock-decorations.json").write_text(json.dumps(decorations, ensure_ascii=False, indent=2), encoding="utf-8")
+            ship_metadata = {ship_id: {"name": spec.get("shipName", ship_id), "rarity": spec.get("_rarity")}
+                             for ship_id, spec in specs.items() if spec.get("_rarity") is not None}
+            (ASSETS_DIR.parent / "dock-ship-meta.json").write_text(json.dumps(ship_metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
 
 

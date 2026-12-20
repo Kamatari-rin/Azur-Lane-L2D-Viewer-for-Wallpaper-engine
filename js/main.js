@@ -255,6 +255,7 @@ class Viewer {
         this.dockCatalog = [];
         this.dockNames = {};
         this.dockDecorations = null;
+        this.dockShipMeta = {};
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
         this.controllerActionChangeVersion = 0;
@@ -667,6 +668,13 @@ class Viewer {
         } catch (_) {
             this.dockDecorations = null;
         }
+        try {
+            const metaResponse = await fetch('./assets/dock-ship-meta.json', { cache: 'no-store' });
+            const metadata = metaResponse.ok ? await metaResponse.json() : {};
+            this.dockShipMeta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+        } catch (_) {
+            this.dockShipMeta = {};
+        }
         if (!Array.isArray(this.dockCatalog) || !this.dockCatalog.length) {
             grid.replaceChildren();
             if (summary) summary.textContent = 'No generated local Live2D catalog. Run the JP importer first.';
@@ -719,7 +727,6 @@ class Viewer {
             setPortrait(portrait);
             visual.appendChild(image);
             appendDecorationImage(decoration?.frame, 'dock-layer-frame');
-            appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
             appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
             appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
             const name = document.createElement('div');
@@ -786,7 +793,18 @@ class Viewer {
         const back = document.getElementById('dockBackBtn');
         if (dock) dock.hidden = false;
         if (back) back.hidden = true;
+        this.updateRarityBadge(null);
         this.buildDockCatalog();
+    }
+
+    updateRarityBadge(shipId) {
+        const badge = document.getElementById('shipRarityBadge');
+        if (!badge) return;
+        const rarity = this.dockShipMeta?.[String(shipId)]?.rarity;
+        const labels = { 6: 'UR', 5: 'SSR', 4: 'SR', 3: 'R', 2: 'N' };
+        const label = labels[Number(rarity)];
+        badge.textContent = label || '';
+        badge.hidden = !label;
     }
 
     filterCharacterListForCurrentShip() {
@@ -1133,6 +1151,7 @@ class Viewer {
         this.buildLocalVoiceGrid();
         localStorage.setItem('selectedCharacter', value);
         const catalogEntry = this.dockCatalog.find(item => item.folder === value);
+        this.updateRarityBadge(catalogEntry?.shipId);
         if (catalogEntry) {
             localStorage.setItem('selectedSkin_' + catalogEntry.shipId, value);
             this.populateShipSkinSelect(catalogEntry.shipId);

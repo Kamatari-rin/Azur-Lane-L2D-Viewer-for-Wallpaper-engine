@@ -13,3 +13,5 @@ The controlled non-dry-run command was `py get_dock_assets.py --metadata C:\Proj
 The reproducible full-catalog command is `py get_dock_assets.py --metadata C:\Projects\AzurLaneData\JP\sharecfgdata\ship_data_statistics.json`. The local run used the equivalent installed JP source at `C:\Projects\jp-ship.json` and reported 165 installed groups, 155 matched, 10 unmatched and 34 unique routes. It downloaded 346 PNGs and reused 428 cached references, with 0 errors. The resulting manifest contains 155 decorated ships and 34 unique local PNGs. The unmatched records are retained in Dock with the neutral fallback.
 
 The route table covers the verified Nagami hull and nationality tokens used by the probe. Unknown `hullType` or `nationality` values are reported by omission and remain undecorated until a route is confirmed. No original metadata or image files are tracked in Git.
+
+Rarity glyph PNGs are no longer used in Dock cards. Numeric rarity is kept in the ignored `assets/dock-ship-meta.json`, and the viewer shows `UR`, `SSR`, `SR`, `R` or `N` in a non-interactive badge at the upper right of the Live2D view. Missing rarity metadata hides the badge.
