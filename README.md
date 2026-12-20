@@ -6,8 +6,8 @@ A local interactive Live2D web wallpaper for Wallpaper Engine. This repository c
 
 1. **Requirements:** Windows 10 or Windows 11 (uses preinstalled `curl.exe` as a fallback) and Python 3 (standard library only, no `pip install` needed; enable `Add python.exe to PATH` during installation).
 2. **Download or extract** this repository into your Wallpaper Engine projects folder (`...\wallpaper_engine\projects\myprojects\Azur lane Live 2D Viewer`).
-3. **Download all skins & backgrounds:** Double-click `update.bat` (auto-detects `py` or `python`), or run `py get_all_skins.py` / `python get_all_skins.py`.
-4. **Download a single skin:** Run `py get_skin.py` (or `python get_skin.py`) inside the project folder.
+3. **Import JP skins:** Run `py get_skin.py --first 10 --jp` for a small batch, `py get_skin.py --select <code1> <code2> --jp` for selected skins, or `py get_all_skins.py --all --jp` for the full library. Repeat the same command after an interruption to resume.
+4. **Open the local catalog:** Run `py run_local.py` to start the existing local viewer. Imported complete packages are added to its skin selector.
 5. **Open in Wallpaper Engine:** Select the project under *My Projects* or open `project.json` in the editor.
 
 > **Troubleshooting:** If voice audio is silent in Wallpaper Engine, open display settings (*Choose Display*) and make sure the active monitor is not muted.
@@ -22,27 +22,34 @@ All frontend paths are relative to the project root so the wallpaper loads direc
 - `js/main.js`: Manages the `Viewer` class (`window.viewerInstance`), PIXI setup, skin loading/switching, background assignment (`selectBG`), favorites, filtering, and mouse follow.
 - `js/charData.js`: Locally generated mapping from `displayName` (`"Ship - Skin"`) to `folder`.
 - `js/backgroundData.js`: Locally generated list of image files inside `assets/bg/`.
-- `update.bat`: Windows launcher that detects `py` or `python` and runs `get_all_skins.py`.
-- `get_all_skins.py` and `get_skin.py`: Python scripts for full library syncing (with changelog tracking) and interactive single-skin downloads.
+- `update.bat`: Windows launcher that explicitly starts the JP-only full-library import.
+- `get_all_skins.py` and `get_skin.py`: Shared JP-only import pipeline with one/many selection, first-N, and full-library modes.
 - `update_engine.py`: Mirrors and bundles the Live2D viewer engine scripts into `lib/nagami-engine/` for offline `file://` execution.
 - `lib/nagami-engine/`: Stores synced engine chunks, `engine_manifest.json`, `engine-entry.js`, and the classic offline bundle `nagami-bundle.js`.
 - `assets/bg/<folder>.<ext>`: Local background images (`png`, `webp`, `jpg`, `jpeg`).
 - `assets/.last_changelog_run`: Stores the latest processed `data.nagami.moe` changelog run ID.
-- `assets/<folder>/`: One directory per skin containing `<folder>.model3.json`, `<folder>.animator.json`, `states.json`, `icon.<ext>`, `meta.json`, `subtitles.json`, `sounds/*.ogg`, and `.oath_synced_v2`.
+- `assets/<folder>/`: One directory per skin containing model, physics, textures, Animator, states, referenced motions, optional JP voices, and metadata.
 
 ## 2. Asset Fetching with Python (`get_all_skins.py` & `get_skin.py`)
 
 ### Server Separation
 
-- **Data and metadata (`data.nagami.moe`):** `l2d_mapping.json` maps ships, skins (`skin_code` / `prefab`), and the `bg` field. Interaction/state files are fetched from `/live2d/{EN,JP,CN}/skins/<skin_code>.json` (with root and legacy fallbacks) and saved locally as `states.json`.
-- **Media files (`azlassets.nagami.moe`):** Models, `.animator.json`, backgrounds, portraits, and `/voicelines/<cue>.ogg` audio files are resolved across `EN/`, `JP/`, `CN/`, and unprefixed paths.
+- **JP-only source selection:** The catalog, states, model, physics, textures, motions, icons, backgrounds, voice metadata, and voice media are requested from JP endpoints only. Missing JP files are reported. English, Chinese, and unprefixed resources are never substituted.
 
 ### Download Mechanics & Incremental Updates
 
-- **Primary path (`urllib.request`):** Uses matching `User-Agent` and `Referer` headers and discards HTML error pages (`<!DOCTYPE`). HTTP `404` returns `False` immediately; other errors fall back to Windows `curl.exe -s -L -f`.
-- **Changelog tracking (`get_all_skins.py`):** Checks `https://nagami.moe` against `assets/.last_changelog_run` and resets `.oath_synced_v2` / `.no_bg` only for skins modified in newer runs.
+- **Resumable files:** Existing valid files are kept. New downloads go through a temporary file and are atomically installed after validation. Repeating an import skips ready files, continues with missing files, writes `assets/import-report.json`, and continues to other skins after individual failures.
 - **Background and card icon resolution:** Resolves `bg` values across plain names, `bg_<name>`, and `star_level_bg_<name>` (`png`, `webp`, `jpg`, `jpeg`). Card portraits (`icon.*`) prioritize `shipyardicon`, followed by `paintingface` and `squareicon`.
-- **Single-skin download (`get_skin.py`):** Filters the catalog by ship/skin name or `skin_code`, checks `is_skin_complete()` (requiring `states.json` to be at least `200` bytes alongside `<folder>.model3.json` and `<folder>.animator.json`), downloads missing files, and rebuilds `js/charData.js` and `js/backgroundData.js`.
+- **Catalog eligibility:** The generated `js/charData.js` includes packages with valid model, Animator, states, and all model-referenced files. Missing referenced files are listed in the import report and incomplete packages do not interrupt imports of subsequent skins.
+
+Examples from the project folder:
+
+```powershell
+py get_skin.py --select aerbien_5 --jp
+py get_skin.py --select aerbien_5 chicheng_5 --jp
+py get_skin.py --first 10 --jp
+py get_all_skins.py --all --jp
+```
 
 ## 3. Offline Engine Sync and Bundling (`update_engine.py`)
 
