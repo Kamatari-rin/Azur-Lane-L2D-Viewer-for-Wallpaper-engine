@@ -12,6 +12,8 @@ A local interactive Live2D web wallpaper for Wallpaper Engine. This repository c
 
 > **Troubleshooting:** If voice audio is silent in Wallpaper Engine, open display settings (*Choose Display*) and make sure the active monitor is not muted.
 
+For the separate local Windows setup for Napoli `nabulesi_3`, see [NAPOLI.md](NAPOLI.md). That setup uses the local HTTP launcher and is prepared from owner-supplied research files.
+
 ## 1. Project and Folder Structure
 
 All frontend paths are relative to the project root so the wallpaper loads directly in Wallpaper Engine without a local web server:
