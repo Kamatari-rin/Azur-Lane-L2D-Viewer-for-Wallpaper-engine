@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 BASE_URL = "https://azurlane.nagami.moe"
+DATA_MANIFEST_URL = "https://data.nagami.moe/current.json"
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "dock-ui"
 DECORATIONS = {
     "69902": {
@@ -73,7 +74,7 @@ def metadata_spec(row: dict) -> tuple[str, dict] | None:
 
 def load_metadata(path: Path, catalog_path: Path | None = None, selected: set[str] | None = None) -> dict[str, dict]:
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    rows = data.values() if isinstance(data, dict) else data
+    rows = data["ships"] if isinstance(data, dict) and isinstance(data.get("ships"), list) else data.values() if isinstance(data, dict) else data
     if catalog_path is None:
         catalog_path = Path(__file__).resolve().parent / "assets" / "dock-catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8-sig"))
@@ -82,14 +83,34 @@ def load_metadata(path: Path, catalog_path: Path | None = None, selected: set[st
     result = {}
     for row in rows:
         if isinstance(row, dict):
-            if "groupId" not in row and row.get("id") is not None and row.get("type") is not None:
-                # AzurLaneData's JP ship_data_statistics uses skin IDs as keys.
-                # Its stable group ID is the leading five digits of that ID.
-                row = {**row, "groupId": str(row["id"])[:-1], "hullType": row.get("type")}
             item = metadata_spec(row)
             if item and item[0] in installed:
                 result[item[0]] = item[1]
     return result
+
+
+def fetch_current_metadata(cache_dir: Path | None = None) -> Path:
+    cache_dir = cache_dir or Path(__file__).resolve().parent / "assets" / "dock-source"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    request = urllib.request.Request(DATA_MANIFEST_URL, headers={"User-Agent": "Nagami local Dock metadata preparation"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        manifest = json.loads(response.read().decode("utf-8"))
+    dataset = manifest.get("datasets", {}).get("ships", {})
+    base_url = dataset.get("baseUrl")
+    version = dataset.get("version")
+    if not isinstance(base_url, str) or not isinstance(version, (str, int)):
+        raise ValueError("Current Nagami manifest has no valid ships dataset")
+    url = f"{base_url.rstrip('/')}/JP/ships.json?v={version}"
+    request = urllib.request.Request(url, headers={"User-Agent": "Nagami local Dock metadata preparation"})
+    with urllib.request.urlopen(request, timeout=45) as response:
+        payload = response.read()
+    parsed = json.loads(payload.decode("utf-8"))
+    if parsed.get("schemaVersion") != 4 or not isinstance(parsed.get("ships"), list):
+        raise ValueError("Nagami JP ships data has an unsupported schema")
+    path = cache_dir / "ships-JP.json"
+    path.write_bytes(payload)
+    (cache_dir / "source.json").write_text(json.dumps({"url": url, "schemaVersion": 4, "records": len(parsed["ships"]), "version": version}, indent=2), encoding="utf-8")
+    return path
 
 
 def shared_path(route: str) -> Path:
@@ -192,24 +213,36 @@ def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] |
             ship_metadata = {ship_id: {"name": spec.get("shipName", ship_id), "rarity": spec.get("_rarity")}
                              for ship_id, spec in specs.items() if spec.get("_rarity") is not None}
             (ASSETS_DIR.parent / "dock-ship-meta.json").write_text(json.dumps(ship_metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            names_path = ASSETS_DIR.parent / "dock-names-ja.json"
+            try:
+                previous_names = json.loads(names_path.read_text(encoding="utf-8-sig")) if names_path.is_file() else {}
+            except (OSError, ValueError):
+                previous_names = {}
+            names = {ship_id: spec["shipName"] for ship_id, spec in specs.items() if spec.get("shipName")}
+            names_path.write_text(json.dumps({**previous_names, **names}, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Prepare local Nagami Dock decoration resources.")
-    parser.add_argument("--ships", nargs="+", default=sorted(DECORATIONS), help="Ship IDs for legacy mode or metadata subset")
+    parser.add_argument("--ships", nargs="+", help="Restrict metadata preparation to these installed ship IDs")
     parser.add_argument("--metadata", type=Path, help="JP metadata JSON with groupId, name, rarity, hullType and nationality")
+    parser.add_argument("--fetch-current", action="store_true", help="Fetch current Nagami JP ships.json for preparation")
     parser.add_argument("--limit", type=int, help="Limit metadata preparation to the first installed groups")
     parser.add_argument("--dry-run", action="store_true", help="List routes without downloading files")
     args = parser.parse_args(argv)
-    selected = set(args.ships) if args.metadata and args.ships != sorted(DECORATIONS) else None
-    metadata = load_metadata(args.metadata, selected=selected) if args.metadata else None
+    if args.fetch_current and args.metadata:
+        parser.error("use either --metadata or --fetch-current")
+    metadata_path = fetch_current_metadata() if args.fetch_current else args.metadata
+    selected = set(args.ships) if metadata_path and args.ships else None
+    metadata = load_metadata(metadata_path, selected=selected) if metadata_path else None
     if metadata is not None and args.limit:
         metadata = dict(list(metadata.items())[:max(0, args.limit)])
-    manifest = prepare(args.ships, args.dry_run, metadata)
-    if args.metadata:
-        raw = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
-        total = len(raw) if isinstance(raw, list) else len(raw.values()) if isinstance(raw, dict) else 0
+    manifest = prepare(args.ships or sorted(DECORATIONS), args.dry_run, metadata)
+    if metadata_path:
+        raw = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
+        rows = raw.get("ships", []) if isinstance(raw, dict) and isinstance(raw.get("ships"), list) else raw
+        total = len(rows) if isinstance(rows, list) else len(rows.values()) if isinstance(rows, dict) else 0
         catalog = json.loads((Path(__file__).resolve().parent / "assets" / "dock-catalog.json").read_text(encoding="utf-8-sig"))
         installed = {str(row["shipId"]) for row in catalog if isinstance(row, dict) and row.get("shipId") is not None}
         routes = {spec[key] for spec in (metadata or {}).values() for key in spec if key in OUTPUT_NAMES}

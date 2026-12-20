@@ -1,4 +1,5 @@
-﻿import tempfile
+﻿import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +23,12 @@ class DockAssetPreparationTests(unittest.TestCase):
             self.assertEqual(load_names(source, {"69902"}), {"69902": "ナポリ"})
             source.write_text('{"69902": {"shipId": 69902, "name": "Не использовать"}}', encoding="utf-8")
             self.assertEqual(load_names(source, {"69902"}), {})
+
+    def test_name_loader_accepts_current_nagami_ships_envelope(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "ships.json"
+            source.write_text('{"schemaVersion":4,"ships":[{"groupId":960017,"name":"メルクーリィ"}]}', encoding="utf-8")
+            self.assertEqual(load_names(source, {"960017"}), {"960017": "メルクーリィ"})
     def test_only_confirmed_ships_are_supported(self):
         self.assertEqual(set(DECORATIONS), {"69902", "960003"})
         self.assertEqual(set(OUTPUT_NAMES), {"rarity", "shipframe", "shipbg", "class", "faction"})
@@ -55,6 +62,20 @@ class DockAssetPreparationTests(unittest.TestCase):
             (root / "catalog.json").write_text('[{"shipId": "1"}]', encoding="utf-8")
             (root / "ships.json").write_text('[{"groupId": "1", "name": "A", "rarity": 5, "hullType": 3, "nationality": 6}, {"groupId": "2", "name": "B", "rarity": 5, "hullType": 3, "nationality": 6}]', encoding="utf-8")
             self.assertEqual(set(load_metadata(root / "ships.json", root / "catalog.json")), {"1"})
+
+    def test_current_nagami_schema_matches_group_id_without_normalization(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "catalog.json").write_text('[{"shipId": "30409"}, {"shipId": "960017"}]', encoding="utf-8")
+            rows = {"schemaVersion": 4, "ships": [
+                {"groupId": 30409, "name": "安土", "rarity": 6, "hullType": 4, "nationality": 3, "handbookType": 0},
+                {"groupId": 960017, "name": "メルクーリィ", "rarity": 5, "hullType": 23, "nationality": 96, "handbookType": 0},
+            ]}
+            source = root / "current.json"
+            source.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            metadata = load_metadata(source, root / "catalog.json")
+            self.assertEqual(set(metadata), {"30409", "960017"})
+            self.assertEqual(metadata["960017"]["shipName"], "メルクーリィ")
 
     def test_metadata_download_deduplicates_shared_routes(self):
         rows = {str(i): metadata_spec({"groupId": str(i), "name": str(i), "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0})[1] for i in (1, 2)}
