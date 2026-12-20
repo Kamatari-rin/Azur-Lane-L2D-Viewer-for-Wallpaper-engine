@@ -6,13 +6,23 @@ from unittest.mock import patch
 
 import get_dock_assets
 from get_dock_names import load_names
-from get_dock_assets import DECORATIONS, OUTPUT_NAMES, load_metadata, metadata_spec, prepare
+from get_dock_assets import DECORATIONS, OUTPUT_NAMES, fetch_current_metadata, load_metadata, metadata_spec, prepare
 
 
 def png_bytes(width=1, height=1):
     return (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" +
             width.to_bytes(4, "big") + height.to_bytes(4, "big") +
             b"\x08\x06\x00\x00\x00" + b"IEND\xaeB`\x82")
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+        self.headers = {}
+
+    def __enter__(self): return self
+    def __exit__(self, *args): return None
+    def read(self, size=-1): return self.payload[:size] if size >= 0 else self.payload
 
 
 class DockAssetPreparationTests(unittest.TestCase):
@@ -120,6 +130,52 @@ class DockAssetPreparationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):
             manifest = prepare(["69902"], metadata={})
         self.assertEqual(manifest["ships"], {})
+
+    def test_partial_prepare_preserves_other_local_dock_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "assets"
+            dock_ui = root / "dock-ui"
+            root.mkdir()
+            (root / "dock-decorations.json").write_text('{"1":{"shipbg":"assets/dock-ui/shared/old.png","class":"assets/dock-ui/shared/class.png"}}', encoding="utf-8")
+            (root / "dock-ship-meta.json").write_text('{"1":{"name":"Old JP","rarity":4}}', encoding="utf-8")
+            (root / "dock-names-ja.json").write_text('{"1":"古い名前"}', encoding="utf-8")
+            spec = metadata_spec({"groupId": "2", "name": "新しい船", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0})[1]
+
+            def write_png(_url, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(png_bytes())
+                return destination.stat().st_size
+
+            with patch.object(get_dock_assets, "ASSETS_DIR", dock_ui), patch.object(get_dock_assets, "fetch_png", side_effect=write_png):
+                prepare([], metadata={"2": spec})
+
+            decorations = json.loads((root / "dock-decorations.json").read_text(encoding="utf-8"))
+            metadata = json.loads((root / "dock-ship-meta.json").read_text(encoding="utf-8"))
+            names = json.loads((root / "dock-names-ja.json").read_text(encoding="utf-8"))
+            self.assertIn("1", decorations)
+            self.assertIn("2", decorations)
+            self.assertEqual(metadata["1"]["rarity"], 4)
+            self.assertEqual(metadata["2"]["rarity"], 5)
+            self.assertEqual(names["1"], "古い名前")
+            self.assertEqual(names["2"], "新しい船")
+
+    def test_failed_current_metadata_download_preserves_cached_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            target = cache / "ships-JP.json"
+            target.write_bytes(b'{"old":"valid cache"}')
+            manifest = json.dumps({"datasets": {"ships": {"baseUrl": "https://data.nagami.moe/ships", "version": 1}}}).encode()
+            invalid_schema = b'{"schemaVersion":3,"ships":[]}'
+            cases = [
+                [OSError("offline")],
+                [FakeResponse(manifest), FakeResponse(b"not-json")],
+                [FakeResponse(manifest), FakeResponse(invalid_schema)],
+            ]
+            for response_sequence in cases:
+                with self.subTest(response_sequence=response_sequence), patch("get_dock_assets.urllib.request.urlopen", side_effect=response_sequence):
+                    with self.assertRaises((OSError, ValueError, json.JSONDecodeError)):
+                        fetch_current_metadata(cache)
+                    self.assertEqual(target.read_bytes(), b'{"old":"valid cache"}')
 
     def test_dry_run_is_local_manifest_free_and_has_origin_routes(self):
         manifest = prepare(["69902", "960003"], dry_run=True)

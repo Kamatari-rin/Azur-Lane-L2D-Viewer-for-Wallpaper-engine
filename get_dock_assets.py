@@ -12,6 +12,7 @@ from pathlib import Path
 
 BASE_URL = "https://azurlane.nagami.moe"
 DATA_MANIFEST_URL = "https://data.nagami.moe/current.json"
+MAX_METADATA_BYTES = 16 * 1024 * 1024
 ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "dock-ui"
 DECORATIONS = {
     "69902": {
@@ -89,12 +90,42 @@ def load_metadata(path: Path, catalog_path: Path | None = None, selected: set[st
     return result
 
 
+def atomic_write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
+    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+
+
+def read_local_object(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Refusing to overwrite invalid local manifest {path}: {error}") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"Refusing to overwrite non-object local manifest {path}")
+    return value
+
+
 def fetch_current_metadata(cache_dir: Path | None = None) -> Path:
     cache_dir = cache_dir or Path(__file__).resolve().parent / "assets" / "dock-source"
     cache_dir.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(DATA_MANIFEST_URL, headers={"User-Agent": "Nagami local Dock metadata preparation"})
     with urllib.request.urlopen(request, timeout=30) as response:
-        manifest = json.loads(response.read().decode("utf-8"))
+        manifest_bytes = response.read(MAX_METADATA_BYTES + 1)
+    if len(manifest_bytes) > MAX_METADATA_BYTES:
+        raise ValueError("Current Nagami manifest exceeds the metadata size limit")
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
     dataset = manifest.get("datasets", {}).get("ships", {})
     base_url = dataset.get("baseUrl")
     version = dataset.get("version")
@@ -103,13 +134,27 @@ def fetch_current_metadata(cache_dir: Path | None = None) -> Path:
     url = f"{base_url.rstrip('/')}/JP/ships.json?v={version}"
     request = urllib.request.Request(url, headers={"User-Agent": "Nagami local Dock metadata preparation"})
     with urllib.request.urlopen(request, timeout=45) as response:
-        payload = response.read()
+        content_length = response.headers.get("Content-Length")
+        if content_length and int(content_length) > MAX_METADATA_BYTES:
+            raise ValueError("Nagami JP ships metadata exceeds the size limit")
+        payload = response.read(MAX_METADATA_BYTES + 1)
+    if len(payload) > MAX_METADATA_BYTES:
+        raise ValueError("Nagami JP ships metadata exceeds the size limit")
     parsed = json.loads(payload.decode("utf-8"))
     if parsed.get("schemaVersion") != 4 or not isinstance(parsed.get("ships"), list):
         raise ValueError("Nagami JP ships data has an unsupported schema")
     path = cache_dir / "ships-JP.json"
-    path.write_bytes(payload)
-    (cache_dir / "source.json").write_text(json.dumps({"url": url, "schemaVersion": 4, "records": len(parsed["ships"]), "version": version}, indent=2), encoding="utf-8")
+    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=cache_dir)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+    atomic_write_json(cache_dir / "source.json", {"url": url, "schemaVersion": 4, "records": len(parsed["ships"]), "version": version})
     return path
 
 
@@ -204,22 +249,26 @@ def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] |
         manifest["ships"][ship_id] = record
     if not dry_run:
         ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-        (ASSETS_DIR / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(ASSETS_DIR / "manifest.json", manifest)
         if metadata is not None:
-            decorations = {ship_id: {key: "assets/dock-ui/" + file_info["path"].replace("\\", "/") for key, file_info in record["files"].items()
-                                     if file_info.get("status") in {"ready", "cached"} and file_info.get("path")}
-                           for ship_id, record in manifest["ships"].items()}
-            (ASSETS_DIR.parent / "dock-decorations.json").write_text(json.dumps(decorations, ensure_ascii=False, indent=2), encoding="utf-8")
-            ship_metadata = {ship_id: {"name": spec.get("shipName", ship_id), "rarity": spec.get("_rarity")}
-                             for ship_id, spec in specs.items() if spec.get("_rarity") is not None}
-            (ASSETS_DIR.parent / "dock-ship-meta.json").write_text(json.dumps(ship_metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            decorations_path = ASSETS_DIR.parent / "dock-decorations.json"
+            metadata_path = ASSETS_DIR.parent / "dock-ship-meta.json"
             names_path = ASSETS_DIR.parent / "dock-names-ja.json"
-            try:
-                previous_names = json.loads(names_path.read_text(encoding="utf-8-sig")) if names_path.is_file() else {}
-            except (OSError, ValueError):
-                previous_names = {}
+            decorations = read_local_object(decorations_path)
+            ship_metadata = read_local_object(metadata_path)
+            previous_names = read_local_object(names_path)
+            new_decorations = {ship_id: {key: "assets/dock-ui/" + file_info["path"].replace("\\", "/") for key, file_info in record["files"].items()
+                                         if file_info.get("status") in {"ready", "cached"} and file_info.get("path")}
+                               for ship_id, record in manifest["ships"].items()}
+            for ship_id, entry in new_decorations.items():
+                if entry:
+                    decorations[ship_id] = {**decorations.get(ship_id, {}), **entry}
+            new_metadata = {ship_id: {"name": spec.get("shipName", ship_id), "rarity": spec.get("_rarity")}
+                            for ship_id, spec in specs.items() if spec.get("_rarity") is not None}
             names = {ship_id: spec["shipName"] for ship_id, spec in specs.items() if spec.get("shipName")}
-            names_path.write_text(json.dumps({**previous_names, **names}, ensure_ascii=False, indent=2), encoding="utf-8")
+            atomic_write_json(decorations_path, {**decorations, **{ship_id: {**decorations.get(ship_id, {}), **row} for ship_id, row in new_decorations.items() if row}})
+            atomic_write_json(metadata_path, {**ship_metadata, **new_metadata})
+            atomic_write_json(names_path, {**previous_names, **names})
     return manifest
 
 

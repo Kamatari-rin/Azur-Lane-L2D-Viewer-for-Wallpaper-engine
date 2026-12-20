@@ -10,6 +10,30 @@ For an already downloaded current file, use `py get_dock_assets.py --metadata as
 
 The run matched all 165 installed ship groups, including all ten that were unmatched in ALR-051. Names, rarity metadata, frame, background, class and faction routes were generated from the explicit JP fields and the verified Nagami route tables. Existing shared PNG cache was reused. No downloaded JP catalogue or game images are tracked.
 
+## Follow-up verification
+
+The full local preparation was run with `py get_dock_assets.py --fetch-current` against the installed catalog. The manifest contains 165 ships and 660 expected decoration layers. It reports 659 layers as `cached`, each backed by an existing local PNG, and one unavailable layer. There are 34 unique local PNG files shared across the ships, confirming that common resources were reused instead of copied per ship.
+
+The one skipped layer is Marie Rose (`1060001`) faction icon. The current JP row has no nationality mapped to a confirmed Nagami faction route, so the importer omitted only that icon. It did not block the background, frame, or class decoration.
+
+Verified restored cards in the generated manifests and in an Edge-rendered Dock page:
+
+| shipId | Japanese name | Local layers present |
+| --- | --- | --- |
+| 30409 | 安土 | background, frame, class, faction |
+| 960017 | メルクーリィ | background, frame, class, faction |
+| 80504 | ノルマンディー | background, frame, class, faction |
+| 40815 | U-2501 | background, frame, class, faction |
+
+The local Edge page returned HTTP 200 for the catalog, all three generated metadata files, and each distinct PNG used by these four cards. A 1366×768 Edge screenshot showed the generated Dock grid. The rendered DOM for each of the four cards referenced its expected four local decoration layers.
+
+Regression checks completed after the full preparation:
+
+- `py -m unittest discover -s tests -p "test_*.py"` — 36 passed.
+- `node --test tests/*.test.cjs` — 17 passed.
+- `py -m py_compile get_dock_assets.py tests/test_dock_assets.py` — passed.
+- `git diff --check` — passed.
+
 Recovered IDs and Japanese names
 
 | shipId | JP name | rarity | hullType | nationality |
