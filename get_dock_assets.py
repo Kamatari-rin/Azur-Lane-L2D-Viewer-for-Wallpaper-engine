@@ -42,14 +42,12 @@ def metadata_spec(row: dict) -> tuple[str, dict] | None:
     """Convert one JP metadata row into confirmed Nagami route conventions."""
     group_id = row.get("groupId")
     rarity = row.get("rarity")
-    if group_id is None or rarity is None or row.get("hullType") is None or row.get("nationality") is None:
+    if group_id is None or rarity is None:
         return None
-    hull = str(row["hullType"])
-    nation = str(row["nationality"])
+    hull = str(row.get("hullType"))
+    nation = str(row.get("nationality"))
     hull_route = HULL_ROUTES.get(hull)
     nation_route = NATION_ROUTES.get(nation)
-    if not hull_route or not nation_route:
-        return None
     try:
         rarity_number = int(rarity)
     except (TypeError, ValueError):
@@ -59,14 +57,17 @@ def metadata_spec(row: dict) -> tuple[str, dict] | None:
     suffix = "_0" if handbook == "2" else "_1" if handbook == "3" else ""
     frame_route = f"shipframe/{frame_level}{suffix}.png"
     background_route = f"shipbg/star_level_card_{frame_level}{suffix}.png"
-    return str(group_id), {
+    spec = {
         "shipName": str(row.get("name") or group_id),
         "rarity": f"shiprarity/{rarity_number}s.png",
         "shipframe": frame_route,
         "shipbg": background_route,
-        "class": f"shiptype/{hull_route}.png",
-        "faction": f"equips/nationicon/{nation_route}.png",
     }
+    if hull_route:
+        spec["class"] = f"shiptype/{hull_route}.png"
+    if nation_route:
+        spec["faction"] = f"equips/nationicon/{nation_route}.png"
+    return str(group_id), spec
 
 
 def load_metadata(path: Path, catalog_path: Path | None = None, selected: set[str] | None = None) -> dict[str, dict]:
@@ -80,6 +81,10 @@ def load_metadata(path: Path, catalog_path: Path | None = None, selected: set[st
     result = {}
     for row in rows:
         if isinstance(row, dict):
+            if "groupId" not in row and row.get("id") is not None and row.get("type") is not None:
+                # AzurLaneData's JP ship_data_statistics uses skin IDs as keys.
+                # Its stable group ID is the leading five digits of that ID.
+                row = {**row, "groupId": str(row["id"])[:-1], "hullType": row.get("type")}
             item = metadata_spec(row)
             if item and item[0] in installed:
                 result[item[0]] = item[1]
@@ -132,11 +137,14 @@ def fetch_png(url: str, destination: Path) -> int:
 
 def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] | None = None) -> dict:
     manifest = {"origin": BASE_URL, "ships": {}}
-    specs = metadata or {ship_id: DECORATIONS[ship_id] for ship_id in ships}
+    specs = metadata if metadata is not None else {ship_id: DECORATIONS[ship_id] for ship_id in ships}
     route_results = {}
     for ship_id, spec in specs.items():
         record = {"shipName": spec["shipName"], "files": {}}
         for key, route in OUTPUT_NAMES.items():
+            if key not in spec:
+                record["files"][key] = {"status": "skipped", "error": "metadata unavailable"}
+                continue
             candidates = [spec[key]]
             if metadata and key in {"shipframe", "shipbg"}:
                 candidates.append(re.sub(r"_(?:0|1)(?=\.png$)", "", spec[key]))
@@ -174,7 +182,7 @@ def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] |
     if not dry_run:
         ASSETS_DIR.mkdir(parents=True, exist_ok=True)
         (ASSETS_DIR / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        if metadata:
+        if metadata is not None:
             decorations = {ship_id: {key: "assets/dock-ui/" + file_info["path"].replace("\\", "/") for key, file_info in record["files"].items()
                                      if file_info.get("status") in {"ready", "cached"} and file_info.get("path")}
                            for ship_id, record in manifest["ships"].items()}
@@ -191,13 +199,16 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     selected = set(args.ships) if args.metadata and args.ships != sorted(DECORATIONS) else None
     metadata = load_metadata(args.metadata, selected=selected) if args.metadata else None
-    if metadata and args.limit:
+    if metadata is not None and args.limit:
         metadata = dict(list(metadata.items())[:max(0, args.limit)])
     manifest = prepare(args.ships, args.dry_run, metadata)
     if args.metadata:
         raw = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
         total = len(raw) if isinstance(raw, list) else len(raw.values()) if isinstance(raw, dict) else 0
-        print(f"metadata: prepared={len(metadata)} skipped={max(0, total - len(metadata))}")
+        catalog = json.loads((Path(__file__).resolve().parent / "assets" / "dock-catalog.json").read_text(encoding="utf-8-sig"))
+        installed = {str(row["shipId"]) for row in catalog if isinstance(row, dict) and row.get("shipId") is not None}
+        routes = {spec[key] for spec in (metadata or {}).values() for key in spec if key in OUTPUT_NAMES}
+        print(f"metadata: installed={len(installed)} matched={len(metadata or {})} unmatched={len(installed - set(metadata or {}))} source_records={total} unique_routes={len(routes)}")
     for ship_id, record in manifest["ships"].items():
         statuses = [value["status"] for value in record["files"].values()]
         print(f"{ship_id} {record['shipName']}: {', '.join(statuses)}")

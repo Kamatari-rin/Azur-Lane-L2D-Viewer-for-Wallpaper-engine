@@ -33,7 +33,7 @@ class DockAssetPreparationTests(unittest.TestCase):
             "103": {"groupId": "103", "name": "Missing", "rarity": 5, "hullType": 999, "nationality": 6},
         }
         specs = {key: metadata_spec(row)[1] for key, row in rows.items() if metadata_spec(row)}
-        self.assertEqual(set(specs), {"101", "102"})
+        self.assertEqual(set(specs), {"101", "102", "103"})
         with tempfile.TemporaryDirectory() as temporary:
             with patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):
                 manifest = prepare([], dry_run=True, metadata=specs)
@@ -65,11 +65,18 @@ class DockAssetPreparationTests(unittest.TestCase):
 
     def test_generated_decorations_file_matches_browser_path(self):
         row = metadata_spec({"groupId": "1", "name": "A", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0})
+        outside = Path(tempfile.gettempdir()) / "dock-decorations.json"
+        before = outside.read_bytes() if outside.exists() else None
         with tempfile.TemporaryDirectory() as temporary, patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)), patch.object(get_dock_assets, "fetch_png", return_value=10):
-            prepare([], metadata={"1": row[1]})
-            output = Path(temporary).parent / "dock-decorations.json"
+            assets_root = Path(temporary) / "assets"
+            dock_ui = assets_root / "dock-ui"
+            with patch.object(get_dock_assets, "ASSETS_DIR", dock_ui):
+                prepare([], metadata={"1": row[1]})
+            output = assets_root / "dock-decorations.json"
             self.assertTrue(output.is_file())
             self.assertIn("assets/dock-ui/shared/", output.read_text(encoding="utf-8").replace("\\", "/"))
+            after = outside.read_bytes() if outside.exists() else None
+            self.assertEqual(after, before)
 
     def test_suffixed_frame_falls_back_to_base_route(self):
         row = metadata_spec({"groupId": "1", "name": "A", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 2})
@@ -83,6 +90,15 @@ class DockAssetPreparationTests(unittest.TestCase):
         self.assertEqual(frame["status"], "ready")
         self.assertTrue(frame["url"].endswith("shipframe/4.png"))
         self.assertTrue(any("shipframe/4_0.png" in call.args[0] for call in mocked.call_args_list))
+
+    def test_unknown_icon_metadata_keeps_known_layers(self):
+        spec = metadata_spec({"groupId": "1", "name": "A", "rarity": 5, "hullType": 999, "nationality": 999})
+        self.assertEqual(set(spec[1]) - {"shipName"}, {"rarity", "shipframe", "shipbg"})
+
+    def test_empty_metadata_does_not_fall_back_to_legacy_ships(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):
+            manifest = prepare(["69902"], metadata={})
+        self.assertEqual(manifest["ships"], {})
 
     def test_dry_run_is_local_manifest_free_and_has_origin_routes(self):
         manifest = prepare(["69902", "960003"], dry_run=True)
