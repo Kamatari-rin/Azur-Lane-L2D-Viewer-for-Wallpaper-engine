@@ -1,7 +1,12 @@
 import os
 import re
 import json
+import argparse
+import sys
+import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import subprocess
 import urllib.request
 import urllib.error
@@ -10,6 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 BG_DIR = os.path.join(ASSETS_DIR, "bg")
 JS_DIR = os.path.join(BASE_DIR, "js")
+JP_ORIGIN_MARKER = ".jp-origin.json"
 
 os.makedirs(ASSETS_DIR, exist_ok=True)
 os.makedirs(BG_DIR, exist_ok=True)
@@ -91,7 +97,7 @@ def fetch_json(url):
     except Exception:
         pass
 
-    tmp = os.path.join(BASE_DIR, ".tmp_json")
+    tmp = os.path.join(BASE_DIR, f".tmp_json_{threading.get_ident()}")
     res = subprocess.run(
         ["curl.exe", "-s", "-L", "-f", "-A", HEADERS["User-Agent"], "-e", HEADERS["Referer"], "-o", tmp, url],
         capture_output=True, timeout=25
@@ -108,33 +114,116 @@ def fetch_json(url):
     return data
 
 
-def download_file(url, dest_path, overwrite=False):
-    if not overwrite and os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
-        return True
-    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-    req = urllib.request.Request(url, headers=HEADERS)
+def valid_download(path):
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return False
+    if path.lower().endswith(".json") or path.lower().endswith(".json.part"):
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                json.load(stream)
+        except (OSError, ValueError):
+            return False
+    return True
+
+
+def skin_file_path(skin_dir, relative):
+    root = os.path.abspath(skin_dir)
+    target = os.path.abspath(os.path.join(root, relative))
     try:
+        inside_root = os.path.commonpath((root, target)) == root
+    except ValueError:
+        inside_root = False
+    if not inside_root:
+        raise ValueError(f"Unsafe asset path from model metadata: {relative}")
+    return target
+
+
+def origin_marker_path(folder):
+    return os.path.join(ASSETS_DIR, folder, JP_ORIGIN_MARKER)
+
+
+def read_origin_marker(folder):
+    path = origin_marker_path(folder)
+    if not valid_download(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            marker = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def origin_matches(folder, skin_code=None, skin_id=None, statuses=("ready", "in_progress")):
+    marker = read_origin_marker(folder)
+    if not marker or marker.get("region") != "JP" or marker.get("status") not in statuses:
+        return False
+    if skin_code and str(marker.get("skinCode", "")).casefold() != str(skin_code).casefold():
+        return False
+    if skin_id and str(marker.get("skinId", "")) != str(skin_id):
+        return False
+    return True
+
+
+def write_origin_marker(folder, skin_code, skin_id, status):
+    path = origin_marker_path(folder)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + ".part"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump({
+            "region": "JP",
+            "skinCode": str(skin_code),
+            "skinId": str(skin_id or ""),
+            "status": status,
+        }, stream, indent=2, ensure_ascii=False)
+    os.replace(temporary, path)
+
+
+def download_file(url, dest_path, overwrite=False):
+    # Keep completed local files and write new downloads atomically. A failed
+    # response cannot leave a truncated model that looks complete on retry.
+    if not overwrite and valid_download(dest_path):
+        return True
+    replace_invalid_json = (
+        os.path.exists(dest_path) and dest_path.lower().endswith(".json")
+        and not valid_download(dest_path)
+    )
+    replace_empty = os.path.exists(dest_path) and os.path.getsize(dest_path) == 0
+    if os.path.exists(dest_path) and not overwrite and not (replace_invalid_json or replace_empty):
+        print(f"  [Warning] Existing incomplete file left untouched: {dest_path}")
+        return False
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    temp_path = dest_path + ".part"
+    try:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        req = urllib.request.Request(url, headers=HEADERS)
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = resp.read()
-            if data and not data.lstrip().startswith(b"<!DOCTYPE"):
-                with open(dest_path, "wb") as f:
-                    f.write(data)
+        if data and not data.lstrip().lower().startswith((b"<!doctype", b"<html")):
+            with open(temp_path, "wb") as stream:
+                stream.write(data)
+            if valid_download(temp_path):
+                os.replace(temp_path, dest_path)
                 return True
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
             return False
     except Exception:
         pass
 
-    res = subprocess.run(
-        ["curl.exe", "-s", "-L", "-f", "-A", HEADERS["User-Agent"], "-e", HEADERS["Referer"], "-o", dest_path, url],
-        capture_output=True, timeout=30
-    )
-    if res.returncode == 0 and os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
-        return True
-
-    if os.path.exists(dest_path) and os.path.getsize(dest_path) == 0:
-        os.remove(dest_path)
+    try:
+        result = subprocess.run(
+            ["curl.exe", "-s", "-L", "-f", "-A", HEADERS["User-Agent"], "-e", HEADERS["Referer"], "-o", temp_path, url],
+            capture_output=True, timeout=30
+        )
+        if result.returncode == 0 and valid_download(temp_path):
+            os.replace(temp_path, dest_path)
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if os.path.exists(temp_path):
+        os.remove(temp_path)
     return False
 
 
@@ -144,23 +233,74 @@ def slugify_folder(ship_name, skin_name):
 
 
 def is_skin_complete(folder):
+    if skin_missing_resources(folder):
+        return False
+    meta_path = os.path.join(ASSETS_DIR, folder, "meta.json")
+    skin_code = None
+    skin_id = None
+    try:
+        with open(meta_path, "r", encoding="utf-8") as stream:
+            meta = json.load(stream)
+        skin_code = meta.get("skinCode")
+        skin_id = meta.get("skinId")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return origin_matches(folder, skin_code, skin_id, statuses=("ready",))
+
+
+def has_local_package_files(folder):
     skin_dir = os.path.join(ASSETS_DIR, folder)
-    return all(
-        os.path.exists(os.path.join(skin_dir, fn)) and os.path.getsize(os.path.join(skin_dir, fn)) >= (200 if fn == chr(115)+chr(116)+chr(97)+chr(116)+chr(101)+chr(115)+chr(46)+chr(106)+chr(115)+chr(111)+chr(110) else 1)
-        for fn in (f"{folder}.model3.json", f"{folder}.animator.json", "states.json")
+    return os.path.isdir(skin_dir) and any(
+        os.path.isfile(os.path.join(skin_dir, name))
+        for name in ("meta.json", f"{folder}.model3.json", f"{folder}.animator.json", "states.json")
     )
+
+
+def skin_expected_files(folder):
+    skin_dir = os.path.join(ASSETS_DIR, folder)
+    expected = [f"{folder}.model3.json", f"{folder}.animator.json", "states.json", "meta.json"]
+    model_path = os.path.join(skin_dir, f"{folder}.model3.json")
+    if not valid_download(model_path):
+        return expected
+    try:
+        with open(model_path, "r", encoding="utf-8") as stream:
+            refs = json.load(stream).get("FileReferences") or {}
+    except (OSError, ValueError, AttributeError):
+        return expected
+    if not isinstance(refs, dict):
+        return expected
+    for key in ("Moc", "Physics", "Pose"):
+        if refs.get(key):
+            expected.append(refs[key])
+    textures = refs.get("Textures") or []
+    if isinstance(textures, list):
+        expected.extend(textures)
+    motions_by_group = refs.get("Motions") or {}
+    if not isinstance(motions_by_group, dict):
+        motions_by_group = {}
+    for motions in motions_by_group.values():
+        for motion in motions or []:
+            if isinstance(motion, dict) and motion.get("File"):
+                expected.append(motion["File"])
+    return list(dict.fromkeys(expected))
+
+
+def skin_missing_resources(folder):
+    skin_dir = os.path.abspath(os.path.join(ASSETS_DIR, folder))
+    missing = []
+    for relative in skin_expected_files(folder):
+        target = os.path.abspath(os.path.join(skin_dir, relative))
+        try:
+            inside_skin = os.path.commonpath((skin_dir, target)) == skin_dir
+        except ValueError:
+            inside_skin = False
+        if not inside_skin or not valid_download(target):
+            missing.append(relative)
+    return missing
 def load_catalog():
     print("Loading Live2D catalog...")
     ts = int(time.time())
-    mapping = None
-    for url in [
-        f"{DATA_BASE}/live2d/EN/l2d_mapping.json?v={ts}",
-        f"{DATA_BASE}/live2d/JP/l2d_mapping.json?v={ts}",
-        f"{DATA_BASE}/live2d/CN/l2d_mapping.json?v={ts}"
-    ]:
-        mapping = fetch_json(url)
-        if isinstance(mapping, dict):
-            break
+    mapping = fetch_json(f"{DATA_BASE}/live2d/JP/l2d_mapping.json?v={ts}")
 
     if not isinstance(mapping, dict):
         print("[Error] Could not load catalog.")
@@ -171,7 +311,7 @@ def load_catalog():
         if not isinstance(ship_info, dict):
             continue
         names_obj = ship_info.get("names") or {}
-        ship_name = str(names_obj.get("EN") or names_obj.get("JP") or names_obj.get("CN") or ship_id).strip()
+        ship_name = str(names_obj.get("EN") or names_obj.get("JP") or ship_id).strip()
 
         for skin in (ship_info.get("skins") or []):
             if not isinstance(skin, dict):
@@ -182,7 +322,7 @@ def load_catalog():
 
             skin_code = str(skin.get("prefab") or "").strip()
             skin_names = skin.get("names") or {}
-            skin_name = str(skin_names.get("EN") or skin_names.get("JP") or skin_names.get("CN") or "Default").strip()
+            skin_name = str(skin_names.get("EN") or skin_names.get("JP") or "Default").strip()
             if skin_name.lower() == ship_name.lower():
                 skin_name = "Default"
 
@@ -198,13 +338,15 @@ def load_catalog():
                 "skin_code": skin_code,
                 "ship_id": str(ship_id),
                 "skin_id": str(skin.get("id") or "").strip(),
-                "bg": str(skin.get("bg") or "").strip(),
+                "bg": skin.get("bg") or "",
+                "locale": "JP",
                 "raw_skin": skin
             })
 
     catalog_list.sort(key=lambda x: x["display_name"].lower())
     return catalog_list
 def download_single_skin(item):
+    item["_voice_missing"] = []
     folder = item["folder"]
     skin_code = item["skin_code"]
     ship_id = item["ship_id"]
@@ -213,20 +355,45 @@ def download_single_skin(item):
 
     if is_skin_complete(folder):
         print("Skin already downloaded!")
+        return True
+
+    if has_local_package_files(folder) and not origin_matches(
+        folder, skin_code, skin_id, statuses=("in_progress",)
+    ):
+        print(
+            f"  [Migration required] Existing package '{folder}' has unknown or non-JP origin. "
+            "It was left untouched. Move it aside or remove it after verifying its provenance."
+        )
         return False
 
     skin_dir = os.path.join(ASSETS_DIR, folder)
     sounds_dir = os.path.join(skin_dir, "sounds")
     os.makedirs(sounds_dir, exist_ok=True)
 
-    with open(os.path.join(skin_dir, "meta.json"), "w", encoding="utf-8") as f:
-        json.dump({
-            "displayName": item["display_name"],
-            "skinCode": skin_code,
-            "shipId": ship_id,
-            "skinId": skin_id,
-            "bg": bg_name
-        }, f, indent=2, ensure_ascii=False)
+    meta_path = os.path.join(skin_dir, "meta.json")
+    meta = {
+        "displayName": item["display_name"],
+        "skinCode": skin_code,
+        "shipId": ship_id,
+        "skinId": skin_id,
+        "bg": bg_name,
+        "language": "ja-JP"
+    }
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as stream:
+                existing_meta = json.load(stream)
+            if str(existing_meta.get("skinCode", "")).lower() != skin_code.lower():
+                print(f"  [Error] Existing folder belongs to another skin: {folder}")
+                return False
+        except (OSError, ValueError):
+            print(f"  [Error] Existing metadata is invalid and was left untouched: {meta_path}")
+            return False
+    else:
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+
+    write_origin_marker(folder, skin_code, skin_id, "in_progress")
 
     states_path = os.path.join(skin_dir, "states.json")
     if False:
@@ -237,12 +404,7 @@ def download_single_skin(item):
 
     model_base_url = None
     local_model3 = os.path.join(skin_dir, f"{folder}.model3.json")
-    for prefix in [
-        f"{ASSETS_BASE}/EN/live2d/{skin_code}",
-        f"{ASSETS_BASE}/JP/live2d/{skin_code}",
-        f"{ASSETS_BASE}/CN/live2d/{skin_code}",
-        f"{ASSETS_BASE}/live2d/{skin_code}"
-    ]:
+    for prefix in [f"{ASSETS_BASE}/JP/live2d/{skin_code}"]:
         if download_file(f"{prefix}/{skin_code}.model3.json", local_model3):
             model_base_url = prefix
             break
@@ -261,38 +423,28 @@ def download_single_skin(item):
     for key in ["Moc", "Physics", "Pose", "DisplayInfo"]:
         rel = refs.get(key)
         if rel:
-            download_file(f"{model_base_url}/{rel}", os.path.join(skin_dir, rel))
+            download_file(f"{model_base_url}/{rel}", skin_file_path(skin_dir, rel))
 
     for tex in refs.get("Textures", []):
-        download_file(f"{model_base_url}/{tex}", os.path.join(skin_dir, tex))
+        download_file(f"{model_base_url}/{tex}", skin_file_path(skin_dir, tex))
 
     for group_name, motion_list in refs.get("Motions", {}).items():
         for m_entry in motion_list:
             m_file = m_entry.get("File")
             if m_file:
-                download_file(f"{model_base_url}/{m_file}", os.path.join(skin_dir, m_file))
+                download_file(f"{model_base_url}/{m_file}", skin_file_path(skin_dir, m_file))
 
-    if not os.path.exists(states_path) or os.path.getsize(states_path) < 200:
+    if not valid_download(states_path) or os.path.getsize(states_path) < 200:
         for s_url in [
-            f"{DATA_BASE}/live2d/EN/skins/{skin_code}.json",
             f"{DATA_BASE}/live2d/JP/skins/{skin_code}.json",
-            f"{DATA_BASE}/live2d/CN/skins/{skin_code}.json",
-            f"{DATA_BASE}/live2d/skins/{skin_code}.json",
-            f"{DATA_BASE}/live2d/EN/{skin_code}.json",
-            f"{DATA_BASE}/l2d/EN/{skin_code}.json",
-            f"{DATA_BASE}/live2d/JP/{skin_code}.json",
             f"{DATA_BASE}/l2d/JP/{skin_code}.json",
-            f"{DATA_BASE}/live2d/CN/{skin_code}.json",
-            f"{DATA_BASE}/l2d/CN/{skin_code}.json",
-            f"{DATA_BASE}/live2d/{skin_code}.json",
-            f"{DATA_BASE}/l2d/{skin_code}.json",
-            f"{DATA_BASE}/{skin_code}.json",
+            f"{DATA_BASE}/live2d/JP/{skin_code}.json",
         ]:
             if download_file(s_url, states_path):
                 print(f"  [OK] states.json found at {s_url}")
                 break
     if isinstance(bg_name, dict):
-        bg_name = bg_name.get("EN") or bg_name.get("name") or bg_name.get("file") or ""
+        bg_name = bg_name.get("JP") or bg_name.get("name") or bg_name.get("file") or ""
     bg_name = str(bg_name or "").strip()
 
     if not bg_name and os.path.exists(states_path):
@@ -301,7 +453,7 @@ def download_single_skin(item):
                 st = json.load(f)
             raw_bg = st.get("bg") or st.get("background") or ""
             if isinstance(raw_bg, dict):
-                raw_bg = raw_bg.get("EN") or raw_bg.get("name") or ""
+                raw_bg = raw_bg.get("JP") or raw_bg.get("name") or ""
             bg_name = str(raw_bg or "").strip()
         except Exception:
             pass
@@ -314,16 +466,9 @@ def download_single_skin(item):
 
         found_bg = False
         for cand in [x for c in bg_candidates for x in (c, chr(115)+chr(116)+chr(97)+chr(114)+chr(95)+chr(108)+chr(101)+chr(118)+chr(101)+chr(108)+chr(95)+chr(98)+chr(103)+chr(95)+str(c))]:
-            for bg_prefix in [
-                f"{ASSETS_BASE}/EN/bg",
-                f"{ASSETS_BASE}/JP/bg",
-                f"{ASSETS_BASE}/CN/bg",
-                f"{ASSETS_BASE}/bg",
-                f"{ASSETS_BASE}/EN/background",
-                f"{ASSETS_BASE}/background"
-            ]:
+            for bg_prefix in [f"{ASSETS_BASE}/JP/bg"]:
                 for ext in ["png", "webp", "jpg", "jpeg"]:
-                    if download_file(f"{bg_prefix}/{cand}.{ext}", os.path.join(BG_DIR, f"{folder}.{ext}"), overwrite=True):
+                    if download_file(f"{bg_prefix}/{cand}.{ext}", os.path.join(BG_DIR, f"{folder}.{ext}")):
                         print(f"  [OK] Background found at {bg_prefix}/{cand}.{ext}")
                         found_bg = True
                         break
@@ -340,14 +485,9 @@ def download_single_skin(item):
     ]))
     found_icon = False
     for icon_prefix in [
-        f"{ASSETS_BASE}/EN/shipyardicon",
         f"{ASSETS_BASE}/JP/shipyardicon",
-        f"{ASSETS_BASE}/CN/shipyardicon",
-        f"{ASSETS_BASE}/shipyardicon",
-        f"{ASSETS_BASE}/EN/paintingface",
-        f"{ASSETS_BASE}/EN/squareicon",
-        f"{ASSETS_BASE}/paintingface",
-        f"{ASSETS_BASE}/squareicon"
+        f"{ASSETS_BASE}/JP/paintingface",
+        f"{ASSETS_BASE}/JP/squareicon"
     ]:
         for iname in icon_names:
             for ext in ["png", "webp", "jpg", "jpeg"]:
@@ -371,10 +511,10 @@ def download_single_skin(item):
     voice_json = None
     voice_candidates = []
     if skin_id:
-        voice_candidates.extend([f"{DATA_BASE}/voices/EN/{skin_id}.json", f"{DATA_BASE}/live2d/EN/{skin_id}.json"])
+        voice_candidates.extend([f"{DATA_BASE}/voices/JP/{skin_id}.json", f"{DATA_BASE}/live2d/JP/{skin_id}.json"])
     if ship_id:
-        voice_candidates.extend([f"{DATA_BASE}/voices/EN/{ship_id}.json", f"{DATA_BASE}/live2d/EN/{ship_id}.json"])
-    voice_candidates.append(f"{DATA_BASE}/voices/EN/{skin_code}.json")
+        voice_candidates.extend([f"{DATA_BASE}/voices/JP/{ship_id}.json", f"{DATA_BASE}/live2d/JP/{ship_id}.json"])
+    voice_candidates.extend([f"{DATA_BASE}/voices/JP/{skin_code}.json", f"{DATA_BASE}/live2d/JP/{skin_code}.json"])
 
     for v_url in voice_candidates:
         voice_json = fetch_json(v_url)
@@ -382,10 +522,10 @@ def download_single_skin(item):
             break
 
     if isinstance(voice_json, dict):
-        entries = voice_json.get(skin_id) or voice_json.get(skin_code) or voice_json.get("EN") or voice_json
+        entries = voice_json.get(skin_id) or voice_json.get(skin_code) or voice_json.get("JP") or voice_json
         if isinstance(entries, dict):
             for raw_key, entry in entries.items():
-                if not isinstance(entry, dict):
+                if not isinstance(entry, dict) or not re.fullmatch(r"[A-Za-z0-9_-]+", str(raw_key)):
                     continue
                 cue = entry.get("cue") or entry.get("audio") or raw_key
                 text = entry.get("text") or entry.get("dialogue") or ""
@@ -394,35 +534,37 @@ def download_single_skin(item):
                     subtitles[raw_key] = text
 
                 audio_urls = [
-                    f"{ASSETS_BASE}/EN/voicelines/{cue}.ogg",
-                    f"{ASSETS_BASE}/JP/voicelines/{cue}.ogg",
-                    f"{ASSETS_BASE}/CN/voicelines/{cue}.ogg",
-                    f"{ASSETS_BASE}/voicelines/{cue}.ogg",
-                    f"{ASSETS_BASE}/EN/voices/{skin_code}/{cue}.ogg",
-                    f"{ASSETS_BASE}/EN/voices/{ship_id}/{cue}.ogg",
-                    f"{ASSETS_BASE}/voices/{skin_code}/{cue}.ogg",
-                    f"{ASSETS_BASE}/voices/{ship_id}/{cue}.ogg"
+                    f"{ASSETS_BASE}/JP/voices/{skin_code}/{cue}.ogg",
+                    f"{ASSETS_BASE}/JP/voices/{ship_id}/{cue}.ogg",
+                    f"{ASSETS_BASE}/JP/voicelines/{cue}.ogg"
                 ]
 
-                for a_url in audio_urls:
-                    if download_file(a_url, os.path.join(sounds_dir, f"{raw_key}.ogg")):
-                        break
+                raw_audio = os.path.join(sounds_dir, f"{raw_key}.ogg")
+                audio_found = any(download_file(a_url, raw_audio) for a_url in audio_urls)
+                if not audio_found:
+                    item["_voice_missing"].append(str(raw_key))
 
                 for ui_key, aliases in VOICE_MAP.items():
                     if raw_key.lower() in aliases:
                         if text:
                             subtitles[ui_key] = text
-                        for a_url in audio_urls:
-                            if download_file(a_url, os.path.join(sounds_dir, f"{ui_key}.ogg")):
-                                break
+                        alias_audio = os.path.join(sounds_dir, f"{ui_key}.ogg")
+                        if audio_found and not os.path.exists(alias_audio):
+                            shutil.copyfile(raw_audio, alias_audio)
 
             with open(subtitles_path, "w", encoding="utf-8") as f:
                 json.dump(subtitles, f, indent=2, ensure_ascii=False)
+    else:
+        item["_voice_missing"].append("JP voice metadata unavailable")
 
-    with open(os.path.join(skin_dir, ".oath_synced_v2"), "w", encoding="utf-8") as f:
-        f.write("ok")
+    missing = skin_missing_resources(folder)
+    if missing:
+        print(f"[Partial] '{item['display_name']}' is missing {len(missing)} referenced resources.")
+        return False
 
-    print(f"[Success] '{item['display_name']}' downloaded completely!")
+    write_origin_marker(folder, skin_code, skin_id, "ready")
+
+    print(f"[Success] '{item['display_name']}' downloaded completely from JP.")
     return True
 def rebuild_js_lists():
     char_dict = {}
@@ -430,7 +572,10 @@ def rebuild_js_lists():
         folder_path = os.path.join(ASSETS_DIR, folder)
         if not os.path.isdir(folder_path) or folder == "bg":
             continue
-        if not os.path.exists(os.path.join(folder_path, f"{folder}.model3.json")):
+        # The pre-existing Napoli package predates the origin marker. Keep it
+        # visible in the viewer while refusing to reuse it as an imported JP
+        # package until it is explicitly migrated.
+        if not is_skin_complete(folder) and folder != "nabulesi_3":
             continue
 
         display_name = None
@@ -460,56 +605,158 @@ def rebuild_js_lists():
     print(f"[Lists updated] {len(sorted_chars)} skins & {len(bg_files)} backgrounds saved to JS.")
 
 
-def main():
-    catalog = load_catalog()
-    if not catalog:
-        return
 
+def select_catalog_items(catalog, selectors=None, first=None, all_skins=False):
+    if all_skins:
+        return list(catalog)
+    if first is not None:
+        if first < 1:
+            raise ValueError("--first must be at least 1")
+        return list(catalog[:first])
+    if not selectors:
+        raise ValueError("Choose --select, --first or --all")
+
+    selected = []
+    for selector in selectors:
+        needle = selector.casefold()
+        exact = [item for item in catalog if needle in {
+            str(item.get("skin_code", "")).casefold(),
+            str(item.get("folder", "")).casefold(),
+            str(item.get("skin_id", "")).casefold(),
+            str(item.get("display_name", "")).casefold(),
+        }]
+        matches = exact or [item for item in catalog if needle in item["display_name"].casefold()]
+        if not matches:
+            raise ValueError(f"No JP Live2D skin matches '{selector}'")
+        if len(matches) != 1:
+            names = ", ".join(f"{item['display_name']} [{item['skin_code']}]" for item in matches[:8])
+            raise ValueError(f"'{selector}' is ambiguous. Use a skin code. Matches: {names}")
+        if matches[0] not in selected:
+            selected.append(matches[0])
+    return selected
+
+
+def download_batch(items, workers=4):
+    def process(index, item):
+        print(f"\n[{index}/{len(items)}] {item['display_name']} [{item['skin_code']}] - JP only")
+        try:
+            ok = download_single_skin(item)
+        except Exception as error:
+            ok = False
+            print(f"  [Error] {type(error).__name__}: {error}")
+        try:
+            missing = skin_missing_resources(item["folder"])
+        except Exception as error:
+            missing = [f"package validation failed: {type(error).__name__}"]
+        ready = is_skin_complete(item["folder"])
+        if not ready and not missing:
+            missing = ["JP origin marker is not confirmed"]
+        return {
+            "displayName": item["display_name"],
+            "folder": item["folder"],
+            "skinCode": item["skin_code"],
+            "ready": ready,
+            "missing": missing,
+            "voiceMissing": item.get("_voice_missing", []),
+            "downloadSucceeded": bool(ok),
+        }
+
+    results = [None] * len(items)
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, 8))) as executor:
+        futures = {executor.submit(process, index, item): index for index, item in enumerate(items, 1)}
+        for future in as_completed(futures):
+            results[futures[future] - 1] = future.result()
+    rebuild_js_lists()
+    report_path = os.path.join(ASSETS_DIR, "import-report.json")
+    with open(report_path, "w", encoding="utf-8") as stream:
+        json.dump({"language": "ja-JP", "skins": results}, stream, indent=2, ensure_ascii=False)
+    ready = sum(1 for row in results if row["ready"])
+    print(f"\n[Import report] {ready}/{len(results)} packages complete. Details: {report_path}")
+    for row in results:
+        if row["missing"]:
+            print(f"  [Missing] {row['displayName']}: {', '.join(row['missing'][:12])}" +
+                  (" ..." if len(row["missing"]) > 12 else ""))
+        if row["voiceMissing"]:
+            print(f"  [Voice missing] {row['displayName']}: {', '.join(row['voiceMissing'][:12])}" +
+                  (" ..." if len(row["voiceMissing"]) > 12 else ""))
+    return ready, len(results)
+
+
+def preview_batch(items):
+    print("JP import dry run. No files will be downloaded or changed.")
+    for item in items:
+        folder = item["folder"]
+        missing = skin_missing_resources(folder)
+        marker = read_origin_marker(folder)
+        if is_skin_complete(folder):
+            state = "confirmed JP and ready"
+        elif marker and marker.get("region") != "JP":
+            state = "blocked: non-JP origin marker"
+        elif has_local_package_files(folder):
+            state = "blocked: origin unknown, safe migration required"
+        else:
+            state = "new package"
+        print(f"- {item['display_name']} [{item['skin_code']}] -> {state}; missing={len(missing)}")
+    return 0
+
+
+def interactive_download(catalog):
     while True:
-        query = input("\nWhich skin? ").strip()
+        query = input("\nWhich JP skin? ").strip()
         if not query:
             continue
-
-        q_low = query.lower()
-        matches = [
-            item for item in catalog
-            if q_low in item["display_name"].lower() or q_low in item["skin_code"].lower()
-        ]
-
-        selected = None
-        if not matches:
-            print(f"No matches found for '{query}'.")
-        elif len(matches) == 1:
-            selected = matches[0]
-            print(f"Found: {selected['display_name']} [{selected['skin_code']}]")
-        else:
-            print(f"\n{len(matches)} matches found:")
-            for idx, m in enumerate(matches, 1):
-                installed = " (already installed)" if is_skin_complete(m["folder"]) else ""
-                print(f"  [{idx}] {m['display_name']}{installed}")
-
-            choice = input("\nSelect number (or 0 to cancel): ").strip()
-            if choice.isdigit():
-                num = int(choice)
-                if 1 <= num <= len(matches):
-                    selected = matches[num - 1]
-
+        try:
+            selected = select_catalog_items(catalog, selectors=[query])
+        except ValueError as error:
+            print(error)
+            matches = [item for item in catalog if query.casefold() in item["display_name"].casefold()]
+            for item in matches[:20]:
+                state = "ready" if is_skin_complete(item["folder"]) else "incomplete"
+                print(f"  {item['display_name']} [{item['skin_code']}] ({state})")
+            selected = []
         if selected:
-            if is_skin_complete(selected["folder"]):
-                print("Skin already downloaded!")
-            else:
-                confirm = input(f"Download '{selected['display_name']}'? (y/n): ").strip().lower()
-                if confirm in ("y", "yes"):
-                    if download_single_skin(selected):
-                        rebuild_js_lists()
-                else:
-                    print("Download cancelled.")
-
-        again = input("\nSearch for another skin? (y/n): ").strip().lower()
-        if again not in ("y", "yes"):
-            print("Script finished.")
+            download_batch(selected)
+        if input("\nSearch for another skin? (y/n): ").strip().lower() not in ("y", "yes"):
             break
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Import Nagami JP Live2D skins into the local catalog.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--select", nargs="+", metavar="CODE_OR_NAME", help="Select one or more JP skin codes/names")
+    modes.add_argument("--first", type=int, metavar="N", help="Import the first N skins in the sorted JP catalog")
+    modes.add_argument("--all", action="store_true", help="Import the full available JP Live2D library")
+    parser.add_argument("--jp", action="store_true", help="Confirm JP-only catalog, model and voice resources")
+    parser.add_argument("--interactive", action="store_true", help="Search for skins interactively (JP only)")
+    parser.add_argument("--workers", type=int, default=4, help="Concurrent skin downloads (1-8, default: 4)")
+    parser.add_argument("--dry-run", action="store_true", help="Preview selected packages without downloading")
+    args = parser.parse_args(argv)
+    if not 1 <= args.workers <= 8:
+        parser.error("--workers must be between 1 and 8")
+    if (args.select or args.first is not None or args.all) and not args.jp:
+        parser.error("Batch imports require --jp. English and Chinese resources are never fallback sources.")
+    if args.dry_run and not (args.select or args.first is not None or args.all):
+        parser.error("--dry-run requires --select, --first or --all")
+    if args.dry_run and args.interactive:
+        parser.error("--dry-run cannot be combined with --interactive")
+    if args.interactive and (args.select or args.first is not None or args.all):
+        parser.error("--interactive cannot be combined with batch selection")
+
+    catalog = load_catalog()
+    if not catalog:
+        return 1
+    if args.interactive or not (args.select or args.first is not None or args.all):
+        interactive_download(catalog)
+        return 0
+    try:
+        items = select_catalog_items(catalog, args.select, args.first, args.all)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.dry_run:
+        return preview_batch(items)
+    ready, total = download_batch(items, args.workers)
+    return 0 if ready == total else 2
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
