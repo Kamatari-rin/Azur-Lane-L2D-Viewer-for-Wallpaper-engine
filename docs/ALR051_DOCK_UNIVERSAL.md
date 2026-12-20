@@ -6,6 +6,8 @@ The existing Napoli and Golden Hind map remains the offline fallback. Missing or
 
 Limited local probe
 
-Five real JP records were prepared from the locally available JP metadata. Napoli (`69902`), Allen M. Sumner (`10145`), Belfast (`20212`), Baltimore (`10316`) and Golden Hind (`960003`) all produced five planned decoration routes in `--dry-run` mode. No image was downloaded during this probe. The complete local catalog can be prepared later with the same command and the owner's JP metadata file.
+Five real JP records were prepared from the locally available JP metadata. Napoli (`69902`), Allen M. Sumner (`10145`), Belfast (`20212`), Baltimore (`10316`) and Golden Hind (`960003`) were used for the controlled preparation. The complete local catalog can be prepared later with the same command and the owner's JP metadata file.
+
+The controlled non-dry-run command was `py get_dock_assets.py --metadata C:\Projects\dock-meta-sample.json`. It produced 25 ready/cached layer references for 5 ships, 14 unique shared PNGs and zero missing files. A second run reused all 25 files from the local cache. A local Edge smoke load served the generated decoration manifest and the shared PNGs with HTTP 200 responses for the five decorated cards.
 
 The route table covers the verified Nagami hull and nationality tokens used by the probe. Unknown `hullType` or `nationality` values are reported by omission and remain undecorated until a route is confirmed. No original metadata or image files are tracked in Git.
