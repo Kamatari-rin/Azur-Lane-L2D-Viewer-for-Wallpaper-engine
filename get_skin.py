@@ -664,6 +664,24 @@ def repair_voices(items, workers):
     return 0 if all(row["ready"] and "error" not in row for row in rows) else 2
 
 
+def build_dock_catalog(assets_dir, char_dict):
+    entries = []
+    for display_name, folder in char_dict.items():
+        try:
+            meta = json.loads((Path(assets_dir) / folder / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(meta, dict) or not meta.get("shipId") or not meta.get("skinId"):
+            continue
+        entries.append({
+            "shipId": str(meta["shipId"]),
+            "skinId": str(meta["skinId"]),
+            "displayName": str(meta.get("displayName") or display_name),
+            "folder": folder,
+        })
+    return entries
+
+
 def rebuild_js_lists():
     char_dict = {}
     for folder in sorted(os.listdir(ASSETS_DIR)):
@@ -693,21 +711,7 @@ def rebuild_js_lists():
     with open(os.path.join(JS_DIR, "charData.js"), "w", encoding="utf-8") as f:
         f.write("const charData = " + json.dumps(sorted_chars, indent=4, ensure_ascii=False) + ";\n")
 
-    dock_catalog = []
-    for display_name, folder in sorted_chars.items():
-        try:
-            with open(os.path.join(ASSETS_DIR, folder, "meta.json"), "r", encoding="utf-8") as stream:
-                meta = json.load(stream)
-        except (OSError, ValueError, TypeError):
-            continue
-        if not isinstance(meta, dict) or not meta.get("shipId") or not meta.get("skinId"):
-            continue
-        dock_catalog.append({
-            "shipId": str(meta["shipId"]),
-            "skinId": str(meta["skinId"]),
-            "displayName": str(meta.get("displayName") or display_name),
-            "folder": folder,
-        })
+    dock_catalog = build_dock_catalog(ASSETS_DIR, sorted_chars)
     write_json_atomic(Path(ASSETS_DIR) / "dock-catalog.json", dock_catalog)
 
     bg_files = sorted([
@@ -842,12 +846,17 @@ def main(argv=None):
     modes.add_argument("--select", nargs="+", metavar="CODE_OR_NAME", help="Select one or more JP skin codes/names")
     modes.add_argument("--first", type=int, metavar="N", help="Import the first N skins in the sorted JP catalog")
     modes.add_argument("--all", action="store_true", help="Import the full available JP Live2D library")
+    modes.add_argument("--rebuild-catalog", action="store_true",
+                       help="Rebuild local viewer lists and Dock catalog without network access")
     parser.add_argument("--jp", action="store_true", help="Confirm JP-only catalog, model and voice resources")
     parser.add_argument("--interactive", action="store_true", help="Search for skins interactively (JP only)")
     parser.add_argument("--workers", type=int, default=4, help="Concurrent skin downloads (1-8, default: 4)")
     parser.add_argument("--dry-run", action="store_true", help="Preview selected packages without downloading")
     parser.add_argument("--voices-only", action="store_true", help="Repair voices in installed ready JP packages")
     args = parser.parse_args(argv)
+    if args.rebuild_catalog:
+        rebuild_js_lists()
+        return 0
     if not 1 <= args.workers <= 8:
         parser.error("--workers must be between 1 and 8")
     if (args.select or args.first is not None or args.all) and not args.jp:

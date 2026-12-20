@@ -19,3 +19,18 @@ Commands:
 - git diff --check — passed.
 
 A Windows Edge interactive run was not available in this environment because Edge and Playwright were not installed. The Dock-to-viewer-to-Dock path therefore remains to be checked by the owner in Edge. No game assets were added to Git and the Live2D engine was not modified.
+
+## Review follow-up
+
+The legacy Select Live2D modal is now filtered to the current ship, so it cannot switch to another ship from the selected ship page. Shared Dock grouping and per-ship preferences are tested through the standalone dock-catalog module.
+
+The importer can rebuild the catalog offline from local package metadata:
+
+    py get_skin.py --rebuild-catalog
+
+This also refreshes the viewer's generated local lists. No JP endpoint is queried in this mode.
+
+Current test commands:
+
+- python -m unittest discover -s tests -p test_*.py — 19 tests.
+- node --test tests/*.test.cjs — all Node.js tests.
