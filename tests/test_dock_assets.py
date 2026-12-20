@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import get_dock_assets
 from get_dock_names import load_names
-from get_dock_assets import DECORATIONS, OUTPUT_NAMES, prepare
+from get_dock_assets import DECORATIONS, OUTPUT_NAMES, metadata_spec, prepare
 
 
 def png_bytes(width=1, height=1):
@@ -25,6 +25,22 @@ class DockAssetPreparationTests(unittest.TestCase):
     def test_only_confirmed_ships_are_supported(self):
         self.assertEqual(set(DECORATIONS), {"69902", "960003"})
         self.assertEqual(set(OUTPUT_NAMES), {"rarity", "shipframe", "shipbg", "class", "faction"})
+
+    def test_metadata_routes_are_universal_and_shared(self):
+        rows = {
+            "101": {"groupId": "101", "name": "A", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 3},
+            "102": {"groupId": "102", "name": "B", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 3},
+            "103": {"groupId": "103", "name": "Missing", "rarity": 5, "hullType": 999, "nationality": 6},
+        }
+        specs = {key: metadata_spec(row)[1] for key, row in rows.items() if metadata_spec(row)}
+        self.assertEqual(set(specs), {"101", "102"})
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(get_dock_assets, "ASSETS_DIR", Path(temporary)):
+                manifest = prepare([], dry_run=True, metadata=specs)
+            a = manifest["ships"]["101"]["files"]["rarity"]["path"]
+            b = manifest["ships"]["102"]["files"]["rarity"]["path"]
+            self.assertEqual(a, b)
+            self.assertTrue(a.replace("\\", "/").startswith("shared/"))
 
     def test_dry_run_is_local_manifest_free_and_has_origin_routes(self):
         manifest = prepare(["69902", "960003"], dry_run=True)

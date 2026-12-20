@@ -51,8 +51,17 @@
         return ['png', 'webp', 'jpg', 'jpeg'].map(extension => 'assets/' + folder + '/icon.' + extension);
     }
 
-    function decorationForShip(shipId) {
-        return DOCK_DECORATION[String(shipId)] || null;
+    function decorationForShip(shipId, decorations) {
+        const source = decorations && typeof decorations === 'object' ? decorations : DOCK_DECORATION;
+        const decoration = source[String(shipId)];
+        if (!decoration) return null;
+        return {
+            background: decoration.background || decoration.shipbg || null,
+            frame: decoration.frame || decoration.shipframe || null,
+            rarity: decoration.rarity || null,
+            classIcon: decoration.classIcon || decoration.class || null,
+            factionIcon: decoration.factionIcon || decoration.faction || null,
+        };
     }
 
     return { groupByShip, skinsForShip, getPreference, setPreference, portraitCandidates, decorationForShip };

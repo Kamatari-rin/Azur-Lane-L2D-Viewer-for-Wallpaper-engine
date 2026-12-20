@@ -6,6 +6,7 @@ import os
 import tempfile
 import urllib.error
 import urllib.request
+import hashlib
 from pathlib import Path
 
 BASE_URL = "https://azurlane.nagami.moe"
@@ -32,6 +33,52 @@ OUTPUT_NAMES = {"rarity": "rarity.png", "shipframe": "shipframe.png",
                 "shipbg": "shipbg.png", "class": "class.png", "faction": "faction.png"}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_PNG_BYTES = 64 * 1024 * 1024
+HULL_ROUTES = {"1": "quzhu", "2": "qingxun", "3": "zhongxun", "4": "zhanlie", "18": "fengfanv", "23": "fengfanv", "heavy cruiser": "zhongxun", "sailing frigate": "fengfanv"}
+NATION_ROUTES = {"1": "USS", "2": "RN", "6": "RN", "96": "MOT", "rn": "RN", "sardegna": "RN", "mot": "MOT"}
+
+
+def metadata_spec(row: dict) -> tuple[str, dict] | None:
+    """Convert one JP metadata row into confirmed Nagami route conventions."""
+    group_id = row.get("groupId")
+    rarity = row.get("rarity")
+    if group_id is None or rarity is None or row.get("hullType") is None or row.get("nationality") is None:
+        return None
+    hull = str(row["hullType"]).lower()
+    nation = str(row["nationality"]).lower()
+    hull_route = HULL_ROUTES.get(hull) or HULL_ROUTES.get(str(row.get("handbookType", "")).lower())
+    nation_route = NATION_ROUTES.get(nation)
+    if not hull_route or not nation_route:
+        return None
+    try:
+        rarity_number = int(rarity)
+    except (TypeError, ValueError):
+        return None
+    frame_level = "5_0" if rarity_number >= 6 else str(max(1, rarity_number - 1))
+    return str(group_id), {
+        "shipName": str(row.get("name") or group_id),
+        "rarity": f"shiprarity/{rarity_number}s.png",
+        "shipframe": f"shipframe/{frame_level}.png",
+        "shipbg": f"shipbg/star_level_card_{frame_level}.png",
+        "class": f"shiptype/{hull_route}.png",
+        "faction": f"equips/nationicon/{nation_route}.png",
+    }
+
+
+def load_metadata(path: Path) -> dict[str, dict]:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    rows = data.values() if isinstance(data, dict) else data
+    result = {}
+    for row in rows:
+        if isinstance(row, dict):
+            item = metadata_spec(row)
+            if item:
+                result[item[0]] = item[1]
+    return result
+
+
+def shared_path(route: str) -> Path:
+    digest = hashlib.sha1(route.encode("utf-8")).hexdigest()[:12]
+    return ASSETS_DIR / "shared" / f"{digest}_{Path(route).name}"
 
 
 def valid_png(path: Path) -> bool:
@@ -73,14 +120,14 @@ def fetch_png(url: str, destination: Path) -> int:
     return len(data)
 
 
-def prepare(ships: list[str], dry_run: bool = False) -> dict:
+def prepare(ships: list[str], dry_run: bool = False, metadata: dict[str, dict] | None = None) -> dict:
     manifest = {"origin": BASE_URL, "ships": {}}
-    for ship_id in ships:
-        spec = DECORATIONS[ship_id]
+    specs = metadata or {ship_id: DECORATIONS[ship_id] for ship_id in ships}
+    for ship_id, spec in specs.items():
         record = {"shipName": spec["shipName"], "files": {}}
         for key, route in OUTPUT_NAMES.items():
             relative = spec[key]
-            destination = ASSETS_DIR / ship_id / route
+            destination = shared_path(relative) if metadata else ASSETS_DIR / ship_id / route
             url = BASE_URL + "/" + spec[key]
             if dry_run:
                 record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "status": "planned"}
@@ -96,15 +143,25 @@ def prepare(ships: list[str], dry_run: bool = False) -> dict:
     if not dry_run:
         ASSETS_DIR.mkdir(parents=True, exist_ok=True)
         (ASSETS_DIR / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        if metadata:
+            decorations = {ship_id: {key: "assets/dock-ui/" + file_info["path"] for key, file_info in record["files"].items()}
+                           for ship_id, record in manifest["ships"].items()}
+            (ASSETS_DIR / "dock-decorations.json").write_text(json.dumps(decorations, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Prepare the two confirmed Nagami Dock decoration packages.")
+    parser = argparse.ArgumentParser(description="Prepare local Nagami Dock decoration resources.")
     parser.add_argument("--ships", nargs="+", choices=sorted(DECORATIONS), default=sorted(DECORATIONS))
+    parser.add_argument("--metadata", type=Path, help="JP metadata JSON with groupId, name, rarity, hullType and nationality")
     parser.add_argument("--dry-run", action="store_true", help="List routes without downloading files")
     args = parser.parse_args(argv)
-    manifest = prepare(args.ships, args.dry_run)
+    metadata = load_metadata(args.metadata) if args.metadata else None
+    manifest = prepare(args.ships, args.dry_run, metadata)
+    if args.metadata:
+        raw = json.loads(args.metadata.read_text(encoding="utf-8-sig"))
+        total = len(raw) if isinstance(raw, list) else len(raw.values()) if isinstance(raw, dict) else 0
+        print(f"metadata: prepared={len(metadata)} skipped={max(0, total - len(metadata))}")
     for ship_id, record in manifest["ships"].items():
         statuses = [value["status"] for value in record["files"].values()]
         print(f"{ship_id} {record['shipName']}: {', '.join(statuses)}")

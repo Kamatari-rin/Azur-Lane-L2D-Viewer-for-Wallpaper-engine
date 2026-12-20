@@ -160,6 +160,16 @@ test('confirmed Dock decoration map is limited to Napoli and Golden Hind', () =>
     assert.equal(DockCatalog.decorationForShip('10117'), null);
 });
 
+test('generated decoration metadata is accepted for any ship ID', () => {
+    const decoration = DockCatalog.decorationForShip('101', {
+        '101': { shipbg: 'assets/dock-ui/shared/bg.png', shipframe: 'assets/dock-ui/shared/frame.png', rarity: 'assets/dock-ui/shared/rarity.png', class: 'assets/dock-ui/shared/class.png', faction: 'assets/dock-ui/shared/faction.png' },
+    });
+    assert.deepEqual(decoration, {
+        background: 'assets/dock-ui/shared/bg.png', frame: 'assets/dock-ui/shared/frame.png', rarity: 'assets/dock-ui/shared/rarity.png',
+        classIcon: 'assets/dock-ui/shared/class.png', factionIcon: 'assets/dock-ui/shared/faction.png',
+    });
+});
+
 test('missing local decoration files are optional', () => {
     const decoration = DockCatalog.decorationForShip('69902');
     assert.match(decoration.background, /^assets\/dock-ui\/69902\//);
@@ -183,11 +193,16 @@ test('decorated card layers stay inside the card and missing layers are removed'
         window: { addEventListener() {}, DockCatalog },
         document: { getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? summary : null, createElement: tag => new Element(tag) },
         localStorage: { getItem: () => null, setItem() {} },
-        fetch: async () => ({ ok: true, json: async () => fetchCount++ === 0 ? [
-            { shipId: '69902', skinId: '1', displayName: 'Napoli - Skin', folder: 'napoli' },
-            { shipId: '960003', skinId: '2', displayName: 'Golden Hind - Skin', folder: 'hind' },
-            { shipId: '10117', skinId: '3', displayName: 'Plain - Skin', folder: 'plain' },
-        ] : { '69902': 'ナポリ', '960003': 'ゴールデン・ハインド' } }),
+        fetch: async () => ({ ok: true, json: async () => {
+            const request = fetchCount++;
+            if (request === 0) return [
+                { shipId: '69902', skinId: '1', displayName: 'Napoli - Skin', folder: 'napoli' },
+                { shipId: '960003', skinId: '2', displayName: 'Golden Hind - Skin', folder: 'hind' },
+                { shipId: '10117', skinId: '3', displayName: 'Plain - Skin', folder: 'plain' },
+            ];
+            if (request === 1) return { '69902': 'ナポリ', '960003': 'ゴールデン・ハインド' };
+            return { '69902': { background: 'bg', frame: 'frame', rarity: 'rarity', classIcon: 'class', factionIcon: 'faction' }, '960003': { background: 'bg2', frame: 'frame2', rarity: 'rarity2', classIcon: 'class2', factionIcon: 'faction2' } };
+        } }),
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
