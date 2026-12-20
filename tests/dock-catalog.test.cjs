@@ -59,3 +59,91 @@ test('legacy ship-page modal hides every other ship', () => {
     assert.deepEqual(wraps.map(item => item.style.display), ['flex', 'flex', 'none', 'none']);
 });
 
+
+test('ship-page portrait selector updates its preference without changing selected skin', () => {
+    const store = new Map([['selectedSkin_1', 'a']]);
+    const localStorage = {
+        getItem: key => store.get(key) ?? null,
+        setItem: (key, value) => store.set(key, value),
+    };
+    const controls = new Map();
+    for (const id of ['shipSkinSelect', 'dockPortraitSelect']) {
+        const select = {
+            options: [], value: '',
+            replaceChildren() { this.options = []; },
+            appendChild(option) { this.options.push(option); if (option.selected) this.value = option.value; },
+        };
+        controls.set(id, select);
+    }
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: { getElementById: id => controls.get(id), createElement: () => ({}) },
+        localStorage,
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, { dockCatalog: catalog, currentCharFolder: 'a', loadCharacter: folder => store.set('loaded', folder) });
+    viewer.populateShipSkinSelect('1');
+    const portraitSelect = controls.get('dockPortraitSelect');
+    portraitSelect.value = 'a2';
+    portraitSelect.onchange();
+    assert.equal(store.get('dockPortrait_1'), 'a2');
+    assert.equal(store.get('selectedSkin_1'), 'a');
+    assert.equal(store.has('loaded'), false);
+    const skinSelect = controls.get('shipSkinSelect');
+    skinSelect.value = 'a2';
+    skinSelect.onchange();
+    assert.equal(store.get('loaded'), 'a2');
+});
+
+
+test('Dock cards contain no portrait selector and open the saved skin', async () => {
+    class Element {
+        constructor(tag) {
+            this.tagName = tag;
+            this.children = [];
+            this.listeners = {};
+            this.dataset = {};
+            this.style = {};
+        }
+        append(...items) { this.children.push(...items); }
+        appendChild(item) { this.children.push(item); }
+        replaceChildren(...items) { this.children = items; }
+        addEventListener(name, fn) { this.listeners[name] = fn; }
+        setAttribute(name, value) { this[name] = value; }
+        removeAttribute(name) { delete this[name]; }
+    }
+    const grid = new Element('div');
+    const summary = new Element('p');
+    const values = new Map([['selectedSkin_1', 'a2']]);
+    const localStorage = {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+    };
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: {
+            getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? summary : null,
+            createElement: tag => new Element(tag),
+        },
+        localStorage,
+        fetch: async () => ({ ok: true, json: async () => catalog }),
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const calls = [];
+    Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, loadCharacter(folder) { calls.push(folder); } });
+    await viewer.buildDockCatalog();
+    assert.equal(grid.children.length, 2);
+    const shipA = grid.children.find(card => card.children[1].children[0].textContent === 'Ship A');
+    assert.equal(shipA.children.length, 2);
+    assert.equal(shipA.children[1].children.length, 2);
+    const portrait = shipA.children[0].children[0];
+    for (let i = 0; i < 4; i += 1) portrait.onerror();
+    assert.equal(portrait.alt, 'Portrait unavailable');
+    assert.equal(shipA.children[0].dataset.portraitUnavailable, 'true');
+    shipA.listeners.click();
+    assert.deepEqual(calls, ['hide', 'a2']);
+});

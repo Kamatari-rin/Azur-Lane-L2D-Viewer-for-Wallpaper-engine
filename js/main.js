@@ -662,12 +662,14 @@ class Viewer {
             const card = document.createElement('article');
             card.className = 'dock-card';
             card.tabIndex = 0;
+            card.setAttribute('role', 'button');
             const folders = skins.map(skin => skin.folder);
             const portraitFolder = window.DockCatalog.getPreference(localStorage, 'dockPortrait_' + shipId, skins[0].folder, folders);
-            const portrait = skins.find(s => s.folder === portraitFolder) || skins[0];
-            const selectedFolder = window.DockCatalog.getPreference(localStorage, 'selectedSkin_' + shipId, skins[0].folder, folders);
-            const selected = skins.find(s => s.folder === selectedFolder) || skins[0];
+            const portrait = skins.find(skin => skin.folder === portraitFolder) || skins[0];
+            const visual = document.createElement('div');
+            visual.className = 'dock-card-visual';
             const image = document.createElement('img');
+            image.className = 'dock-card-portrait';
             image.alt = portrait.displayName;
             const setPortrait = skin => {
                 const candidates = window.DockCatalog.portraitCandidates(skin.folder);
@@ -680,68 +682,72 @@ class Viewer {
                         image.onerror = null;
                         image.removeAttribute('src');
                         image.alt = 'Portrait unavailable';
+                        visual.dataset.portraitUnavailable = 'true';
                     }
                 };
                 image.src = './' + candidates[index];
             };
             setPortrait(portrait);
+            visual.appendChild(image);
             const body = document.createElement('div');
             body.className = 'dock-card-body';
             const name = document.createElement('div');
             name.className = 'dock-card-name';
             name.textContent = portrait.displayName.split(' - ')[0] || portrait.displayName;
-            const count = document.createElement('div');
+            const meta = document.createElement('div');
+            meta.className = 'dock-card-meta';
+            const count = document.createElement('span');
             count.className = 'dock-card-count';
             count.textContent = skins.length + ' Live2D skin' + (skins.length === 1 ? '' : 's');
-            const picker = document.createElement('select');
-            picker.className = 'dock-portrait';
-            picker.title = 'Choose portrait';
-            for (const skin of skins) {
-                const option = document.createElement('option');
-                option.value = skin.folder;
-                option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
-                option.selected = skin.folder === portrait.folder;
-                picker.appendChild(option);
-            }
-            picker.addEventListener('click', event => event.stopPropagation());
-            picker.addEventListener('change', () => {
-                const skin = skins.find(item => item.folder === picker.value) || skins[0];
-                window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, skin.folder);
-                setPortrait(skin);
-                name.textContent = skin.displayName.split(' - ')[0] || skin.displayName;
-            });
+            meta.appendChild(count);
+            body.append(name, meta);
             const open = () => {
+                const chosenFolder = window.DockCatalog.getPreference(
+                    localStorage, 'selectedSkin_' + shipId, skins[0].folder, folders
+                );
+                const selected = skins.find(skin => skin.folder === chosenFolder) || skins[0];
                 this.hideDock();
                 this.loadCharacter(selected.folder);
             };
-            card.addEventListener('click', event => { if (event.target !== picker) open(); });
+            card.addEventListener('click', open);
             card.addEventListener('keydown', event => {
-                if ((event.key === 'Enter' || event.key === ' ') && event.target === card) {
+                if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     open();
                 }
             });
-            body.append(name, count, picker);
-            card.append(image, body);
+            card.append(visual, body);
             grid.appendChild(card);
         }
         if (summary) summary.textContent = grouped.size + ' ships · ' + this.dockCatalog.length + ' local Live2D skins';
     }
 
     populateShipSkinSelect(shipId) {
-        const select = document.getElementById('shipSkinSelect');
-        if (!select || !shipId) return;
         const skins = window.DockCatalog.skinsForShip(this.dockCatalog, shipId);
-        select.replaceChildren();
-        for (const skin of skins) {
-            const option = document.createElement('option');
-            option.value = skin.folder;
-            option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
-            option.selected = skin.folder === this.currentCharFolder;
-            select.appendChild(option);
-        }
-        select.hidden = skins.length < 2;
-        select.onchange = () => this.loadCharacter(select.value);
+        const selectedSkin = document.getElementById('shipSkinSelect');
+        const portraitSelect = document.getElementById('dockPortraitSelect');
+        const fill = (select, selectedFolder) => {
+            if (!select) return;
+            select.replaceChildren();
+            for (const skin of skins) {
+                const option = document.createElement('option');
+                option.value = skin.folder;
+                option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
+                option.selected = skin.folder === selectedFolder;
+                select.appendChild(option);
+            }
+            select.hidden = skins.length === 0;
+        };
+        fill(selectedSkin, this.currentCharFolder);
+        const portraitFolder = window.DockCatalog.getPreference(
+            localStorage, 'dockPortrait_' + shipId, skins[0]?.folder || '', skins.map(skin => skin.folder)
+        );
+        fill(portraitSelect, portraitFolder);
+        if (selectedSkin) selectedSkin.onchange = () => this.loadCharacter(selectedSkin.value);
+        if (portraitSelect) portraitSelect.onchange = () => {
+            if (!portraitSelect.value) return;
+            window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, portraitSelect.value);
+        };
     }
 
     hideDock() {
