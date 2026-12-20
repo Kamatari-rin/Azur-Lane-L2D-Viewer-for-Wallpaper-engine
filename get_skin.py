@@ -3,7 +3,7 @@ import re
 import json
 import argparse
 import sys
-import shutil
+from pathlib import Path
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -44,10 +44,10 @@ VOICE_MAP = {
     "main_2_ex": ["main_2_ex"],
     "main_3": ["main_3"],
     "main_3_ex": ["main_3_ex"],
-    "touch_body": ["touch_1", "touch_body"],
-    "touch_body_ex": ["touch_1_ex", "touch_body_ex"],
-    "touch_special": ["touch_2", "touch_special"],
-    "touch_special_ex": ["touch_2_ex", "touch_special_ex"],
+    "touch_body": ["touch_1", "touch_body", "touch"],
+    "touch_body_ex": ["touch_1_ex", "touch_body_ex", "touch_ex"],
+    "touch_special": ["touch_2", "touch_special", "touch2"],
+    "touch_special_ex": ["touch_2_ex", "touch_special_ex", "touch2_ex"],
     "touch_head": ["touch_head", "headtouch"],
     "touch_head_ex": ["touch_head_ex", "headtouch_ex"],
     "mission": ["mission"],
@@ -117,6 +117,12 @@ def fetch_json(url):
 def valid_download(path):
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
         return False
+    if path.lower().endswith((".ogg", ".ogg.part")):
+        try:
+            with open(path, "rb") as stream:
+                return stream.read(4) == b"OggS"
+        except OSError:
+            return False
     if path.lower().endswith(".json") or path.lower().endswith(".json.part"):
         try:
             with open(path, "r", encoding="utf-8") as stream:
@@ -184,12 +190,12 @@ def download_file(url, dest_path, overwrite=False):
     # response cannot leave a truncated model that looks complete on retry.
     if not overwrite and valid_download(dest_path):
         return True
-    replace_invalid_json = (
-        os.path.exists(dest_path) and dest_path.lower().endswith(".json")
+    replace_invalid = (
+        os.path.exists(dest_path) and dest_path.lower().endswith((".json", ".ogg"))
         and not valid_download(dest_path)
     )
     replace_empty = os.path.exists(dest_path) and os.path.getsize(dest_path) == 0
-    if os.path.exists(dest_path) and not overwrite and not (replace_invalid_json or replace_empty):
+    if os.path.exists(dest_path) and not overwrite and not (replace_invalid or replace_empty):
         print(f"  [Warning] Existing incomplete file left untouched: {dest_path}")
         return False
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
@@ -347,6 +353,7 @@ def load_catalog():
     return catalog_list
 def download_single_skin(item):
     item["_voice_missing"] = []
+    item["_voice_warnings"] = []
     folder = item["folder"]
     skin_code = item["skin_code"]
     ship_id = item["ship_id"]
@@ -499,12 +506,64 @@ def download_single_skin(item):
                 break
         if found_icon:
             break
+    refresh_voices(item)
+
+    missing = skin_missing_resources(folder)
+    if missing:
+        print(f"[Partial] '{item['display_name']}' is missing {len(missing)} referenced resources.")
+        return False
+
+    write_origin_marker(folder, skin_code, skin_id, "ready")
+
+    print(f"[Success] '{item['display_name']}' downloaded completely from JP.")
+    return True
+
+
+def write_json_atomic(path, data):
+    temporary = path.with_suffix(".json.part")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def voice_index(skin):
+    files = {p.stem.lower(): p.stem for p in sorted((skin / "sounds").glob("*.ogg"))
+             if re.fullmatch(r"[A-Za-z0-9_-]+", p.stem) and valid_download(str(p))}
+    routes = files.copy()
+    for action, aliases in VOICE_MAP.items():
+        for alias in aliases:
+            if alias in files:
+                routes.setdefault(action, files[alias])
+                break
+    return routes
+
+
+def refresh_voices(item):
+    skin = Path(ASSETS_DIR) / item["folder"]
+    item["_voice_missing"] = []
+    item["_voice_warnings"] = []
+    try:
+        download_voices(item, skin)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        item["_voice_warnings"].append(f"JP voice check incomplete: {error}")
+    routes = voice_index(skin)
+    try:
+        write_json_atomic(skin / "voice-index.json", routes)
+    except OSError as error:
+        item["_voice_warnings"].append(f"Voice index unavailable: {error}")
+    return routes
+
+
+def download_voices(item, skin_dir):
+    skin_code, skin_id, ship_id = item["skin_code"], item["skin_id"], item["ship_id"]
+    sounds_dir = skin_dir / "sounds"
     subtitles = {}
     subtitles_path = os.path.join(skin_dir, "subtitles.json")
     if os.path.exists(subtitles_path):
         try:
             with open(subtitles_path, "r", encoding="utf-8") as f:
-                subtitles = json.load(f)
+                data = json.load(f)
+                if isinstance(data, dict):
+                    subtitles = data
         except Exception:
             subtitles = {}
 
@@ -518,12 +577,12 @@ def download_single_skin(item):
 
     for v_url in voice_candidates:
         voice_json = fetch_json(v_url)
-        if isinstance(voice_json, dict):
+        if isinstance(voice_json, dict) and voice_json:
             break
 
     if isinstance(voice_json, dict):
         entries = voice_json.get(skin_id) or voice_json.get(skin_code) or voice_json.get("JP") or voice_json
-        if isinstance(entries, dict):
+        if isinstance(entries, dict) and entries:
             for raw_key, entry in entries.items():
                 if not isinstance(entry, dict) or not re.fullmatch(r"[A-Za-z0-9_-]+", str(raw_key)):
                     continue
@@ -535,37 +594,76 @@ def download_single_skin(item):
 
                 audio_urls = [
                     f"{ASSETS_BASE}/JP/voices/{skin_code}/{cue}.ogg",
-                    f"{ASSETS_BASE}/JP/voices/{ship_id}/{cue}.ogg",
+                    *([f"{ASSETS_BASE}/JP/voices/{ship_id}/{cue}.ogg"] if ship_id else []),
                     f"{ASSETS_BASE}/JP/voicelines/{cue}.ogg"
                 ]
 
                 raw_audio = os.path.join(sounds_dir, f"{raw_key}.ogg")
-                audio_found = any(download_file(a_url, raw_audio) for a_url in audio_urls)
+                audio_found = valid_download(raw_audio) or any(download_file(a_url, raw_audio) for a_url in audio_urls)
                 if not audio_found:
                     item["_voice_missing"].append(str(raw_key))
 
                 for ui_key, aliases in VOICE_MAP.items():
-                    if raw_key.lower() in aliases:
-                        if text:
-                            subtitles[ui_key] = text
-                        alias_audio = os.path.join(sounds_dir, f"{ui_key}.ogg")
-                        if audio_found and not os.path.exists(alias_audio):
-                            shutil.copyfile(raw_audio, alias_audio)
+                    if text and raw_key.lower() in aliases:
+                        subtitles[ui_key] = text
 
-            with open(subtitles_path, "w", encoding="utf-8") as f:
-                json.dump(subtitles, f, indent=2, ensure_ascii=False)
-    else:
-        item["_voice_missing"].append("JP voice metadata unavailable")
+            write_json_atomic(Path(subtitles_path), subtitles)
+            return
+    item["_voice_warnings"].append("JP voice metadata unavailable")
 
-    missing = skin_missing_resources(folder)
-    if missing:
-        print(f"[Partial] '{item['display_name']}' is missing {len(missing)} referenced resources.")
-        return False
 
-    write_origin_marker(folder, skin_code, skin_id, "ready")
+def local_jp_catalog():
+    for marker in sorted(Path(ASSETS_DIR).glob("*/" + JP_ORIGIN_MARKER)):
+        folder = marker.parent.name
+        if folder == "nabulesi_3" or not origin_matches(folder, statuses=("ready",)):
+            continue
+        try:
+            meta = json.loads((marker.parent / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or not meta.get("skinCode") or not meta.get("skinId"):
+            continue
+        if origin_matches(folder, meta["skinCode"], meta["skinId"], statuses=("ready",)):
+            yield dict(folder=folder, skin_code=meta["skinCode"], skin_id=str(meta["skinId"]),
+                       ship_id=str(meta.get("shipId") or ""), display_name=meta.get("displayName") or folder)
 
-    print(f"[Success] '{item['display_name']}' downloaded completely from JP.")
-    return True
+
+def repair_voice_package(item):
+    folder = item["folder"]
+    row = {"folder": folder, "skinCode": item["skin_code"], "ready": False}
+    try:
+        if not is_skin_complete(folder):
+            return row
+        row["ready"] = True
+        routes = refresh_voices(item)
+        model = Path(ASSETS_DIR) / folder / f"{folder}.model3.json"
+        motions = json.loads(model.read_text(encoding="utf-8"))["FileReferences"]["Motions"]
+        actions = {name.lower() for name in motions if not re.fullmatch(r"(idle\d*|effect)(_ex)?", name, re.I)}
+        linked = {name: routes.get(name) or routes.get(name.removesuffix("_ex")) for name in sorted(actions)}
+        mapped = {k: v for k, v in linked.items() if v}
+        row.update(foundOgg=len(set(routes.values())), linkedCount=len(mapped), linkedActions=mapped,
+                   unmappedActions=[k for k, v in linked.items() if not v],
+                   missingJP=[key + ".ogg" for key in item["_voice_missing"]],
+                   warnings=item["_voice_warnings"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        row["error"] = str(error)
+    return row
+
+
+def repair_voices(items, workers):
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        rows = list(pool.map(repair_voice_package, items))
+    report = Path(ASSETS_DIR) / "voice-report.json"
+    write_json_atomic(report, rows)
+    for row in rows:
+        print(f"{row['folder']}: ready={row['ready']} OGG={row.get('foundOgg', 0)} "
+              f"linked={len(row.get('linkedActions', {}))} missing={len(row.get('missingJP', []))} "
+              f"unmapped={len(row.get('unmappedActions', []))} {row.get('error', '')}"
+              f"{', '.join(row.get('warnings', []))}")
+    print(f"JP voice report: {report}")
+    return 0 if all(row["ready"] and "error" not in row for row in rows) else 2
+
+
 def rebuild_js_lists():
     char_dict = {}
     for folder in sorted(os.listdir(ASSETS_DIR)):
@@ -658,6 +756,7 @@ def download_batch(items, workers=4):
             "ready": ready,
             "missing": missing,
             "voiceMissing": item.get("_voice_missing", []),
+            "voiceWarnings": item.get("_voice_warnings", []),
             "downloadSucceeded": bool(ok),
         }
 
@@ -730,6 +829,7 @@ def main(argv=None):
     parser.add_argument("--interactive", action="store_true", help="Search for skins interactively (JP only)")
     parser.add_argument("--workers", type=int, default=4, help="Concurrent skin downloads (1-8, default: 4)")
     parser.add_argument("--dry-run", action="store_true", help="Preview selected packages without downloading")
+    parser.add_argument("--voices-only", action="store_true", help="Repair voices in installed ready JP packages")
     args = parser.parse_args(argv)
     if not 1 <= args.workers <= 8:
         parser.error("--workers must be between 1 and 8")
@@ -742,8 +842,12 @@ def main(argv=None):
     if args.interactive and (args.select or args.first is not None or args.all):
         parser.error("--interactive cannot be combined with batch selection")
 
-    catalog = load_catalog()
+    if args.voices_only and not (args.select or args.all):
+        parser.error("--voices-only requires --select or --all with --jp")
+    catalog = list(local_jp_catalog()) if args.voices_only else load_catalog()
     if not catalog:
+        if args.voices_only:
+            print("No confirmed local JP packages found.")
         return 1
     if args.interactive or not (args.select or args.first is not None or args.all):
         interactive_download(catalog)
@@ -754,6 +858,8 @@ def main(argv=None):
         parser.error(str(error))
     if args.dry_run:
         return preview_batch(items)
+    if args.voices_only:
+        return repair_voices(items, args.workers)
     ready, total = download_batch(items, args.workers)
     return 0 if ready == total else 2
 

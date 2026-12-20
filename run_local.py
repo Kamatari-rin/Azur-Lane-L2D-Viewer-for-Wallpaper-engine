@@ -129,6 +129,20 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def do_GET(self):
+        # Older JP packages predate voice-index.json. Inspect only the selected folder.
+        match = re.fullmatch(r"/assets/([a-zA-Z0-9_-]+)/voice-index\.json", self.path)
+        if not match:
+            return super().do_GET()
+        from get_skin import voice_index
+        data = json.dumps(voice_index(ROOT / "assets" / match[1])).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def log_message(self, format, *args):
         return
 

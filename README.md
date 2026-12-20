@@ -36,6 +36,19 @@ All frontend paths are relative to the project root so the wallpaper loads direc
 
 - **JP-only source selection:** The catalog, states, model, physics, textures, motions, icons, backgrounds, voice metadata, and voice media are requested from JP endpoints only. Missing JP files are reported. English, Chinese, and unprefixed resources are never substituted.
 
+### Check and repair Japanese voices
+
+Run from the project folder with network access for JP metadata and missing OGG files.
+
+```powershell
+py get_skin.py --voices-only --select ailunsamuna_2 aersasi_2 --jp
+py get_skin.py --voices-only --all --jp --workers 4
+```
+
+The second command checks all installed packages with matching ready JP markers. Both commands skip incomplete models, unconfirmed folders and curated Napoli WAVs. Reruns reuse OGG files with an OggS header. They update local subtitles and voice indexes without downloading model resources. Restart `py run_local.py` and reload the skin. The launcher also indexes older packages offline on selection.
+
+The latest `assets/voice-report.json` lists model readiness, local OGG file count (including older alias copies), linked action count and routes, unmapped motions, missing JP files and warnings. Idle variants and effect are excluded. A ready model can have zero voices. Metadata warnings mean missing-file coverage is unknown. Unmapped actions stay silent. Browser autoplay policy can block audio before the first user gesture.
+
 ### Download Mechanics & Incremental Updates
 
 - **Resumable files:** Existing valid files are kept. New downloads go through a temporary file and are atomically installed after validation. A completed JP package has an ignored `.jp-origin.json` marker containing its region and skin identifiers. Repeating an import reuses only a confirmed JP marker, resumes a matching in-progress JP package, and stops on unknown or non-JP folders with a migration message. The run writes `assets/import-report.json` and continues to other skins after individual failures.
