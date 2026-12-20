@@ -8,4 +8,8 @@ The preparation command downloads the small confirmed set once into the ignored 
 
 Use py get_dock_assets.py --dry-run to inspect routes without downloading. The generated assets/dock-ui/manifest.json records the source URL and local status. The viewer reads only these local paths when opening Dock, so an offline restart does not request the Nagami origin for decoration layers.
 
-The prototype is deliberately limited to the two confirmed ship IDs. Other ships retain their existing card layout. Portrait choice, selected skin, navigation, animations and voice handling use their existing paths.
+The prototype is deliberately limited to the two confirmed ship IDs. Other ships retain their existing card layout. Portrait choice, selected skin, navigation, animations and voice handling use their existing paths. Card labels use `assets/dock-names-ja.json` when present and fall back to the local English metadata.
+
+To prepare Japanese names without keeping the full JP `ships.json`, run `py get_dock_names.py --ships-json <local JP ships.json>`. The script filters strictly by `groupId` for ship IDs in the local catalog and writes only the small ignored name map.
+
+Napoli had two local folders claiming `skinId=699022`. The imported `napoli_lost_white_bird` package had `icon.png`, a JP marker and the complete model, while the old curated `nabulesi_3` package had no portrait. The old folder was quarantined before replacement at `C:\Projects\NagamiNapoliMVP-AL050-nabulesi_3-backup-20261220-234431`. Restore it by copying that directory back to `assets/nabulesi_3` if rollback is needed. The imported package now occupies `assets/nabulesi_3`, with the existing local voice manifest and WAV banks preserved.

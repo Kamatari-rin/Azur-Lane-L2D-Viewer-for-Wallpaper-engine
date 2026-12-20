@@ -141,9 +141,9 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
     Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, loadCharacter(folder) { calls.push(folder); } });
     await viewer.buildDockCatalog();
     assert.equal(grid.children.length, 2);
-    const shipA = grid.children.find(card => card.children[1].children[0].textContent === 'Ship A');
-    assert.equal(shipA.children.length, 2);
-    assert.equal(shipA.children[1].children.length, 2);
+    const shipA = grid.children.find(card => card.children[0].children.at(-1).textContent === 'Ship A');
+    assert.equal(shipA.children.length, 1);
+    assert.equal(shipA.children[0].children.at(-1).className, 'dock-card-name');
     const portrait = shipA.children[0].children[0];
     for (let i = 0; i < 4; i += 1) portrait.onerror();
     assert.equal(portrait.alt, 'Portrait unavailable');
@@ -178,15 +178,16 @@ test('decorated card layers stay inside the card and missing layers are removed'
     }
     const grid = new Element('div');
     const summary = new Element('p');
+    let fetchCount = 0;
     const context = {
         window: { addEventListener() {}, DockCatalog },
         document: { getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? summary : null, createElement: tag => new Element(tag) },
         localStorage: { getItem: () => null, setItem() {} },
-        fetch: async () => ({ ok: true, json: async () => [
+        fetch: async () => ({ ok: true, json: async () => fetchCount++ === 0 ? [
             { shipId: '69902', skinId: '1', displayName: 'Napoli - Skin', folder: 'napoli' },
             { shipId: '960003', skinId: '2', displayName: 'Golden Hind - Skin', folder: 'hind' },
             { shipId: '10117', skinId: '3', displayName: 'Plain - Skin', folder: 'plain' },
-        ] }),
+        ] : { '69902': 'ナポリ', '960003': 'ゴールデン・ハインド' } }),
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
@@ -195,10 +196,13 @@ test('decorated card layers stay inside the card and missing layers are removed'
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
         'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity', 'dock-layer-class', 'dock-layer-faction',
+        'dock-card-name',
     ]);
     const missing = decorated.children[0];
     missing.onerror();
     assert.equal(decorated.children.includes(missing), false);
     assert.equal(decorated.children.some(layer => layer.className === 'dock-card-portrait'), true);
+    assert.equal(decorated.children.at(-1).textContent, 'ナポリ');
+    assert.equal(decorated.children.at(-1).className, 'dock-card-name');
     assert.equal(grid.children[2].decorated, undefined);
 });

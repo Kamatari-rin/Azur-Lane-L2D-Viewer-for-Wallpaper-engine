@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import get_dock_assets
+from get_dock_names import load_names
 from get_dock_assets import DECORATIONS, OUTPUT_NAMES, prepare
 
 
@@ -14,6 +15,11 @@ def png_bytes(width=1, height=1):
 
 
 class DockAssetPreparationTests(unittest.TestCase):
+    def test_jp_names_join_strictly_on_group_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "ships.json"
+            source.write_text('{"69902": {"groupId": 69902, "name": "ナポリ"}, "bad": {"groupId": 9, "name": "別名"}}', encoding="utf-8")
+            self.assertEqual(load_names(source, {"69902"}), {"69902": "ナポリ"})
     def test_only_confirmed_ships_are_supported(self):
         self.assertEqual(set(DECORATIONS), {"69902", "960003"})
         self.assertEqual(set(OUTPUT_NAMES), {"rarity", "shipframe", "shipbg", "class", "faction"})

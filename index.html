@@ -20,28 +20,23 @@
         .dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }
         .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
         .dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
-        .dock-card-decorated .dock-card-portrait { inset: 8% 9%; width: 82%; height: 84%; }
+        .dock-card-decorated .dock-card-portrait { inset: 4% 5% 8%; width: 90%; height: 88%; }
         .dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
         .dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
         .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class, .dock-layer-faction { position: absolute; pointer-events: none; }
         .dock-layer-background { inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
         .dock-layer-frame { inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 3; }
-        .dock-layer-rarity { top: 5%; left: 5%; width: 25%; height: auto; z-index: 4; }
-        .dock-layer-class { left: 6%; bottom: 7%; max-width: 27%; height: auto; z-index: 4; }
-        .dock-layer-faction { right: 6%; bottom: 7%; max-width: 20%; height: auto; z-index: 4; }
-        .dock-card-body { padding: 10px 12px 12px; }
-        .dock-card-name { font-size: 15px; font-weight: 700; }
-        .dock-card-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 5px; color: #94a3b8; font-size: 12px; }
-        .dock-card-count { white-space: nowrap; }
+        .dock-layer-rarity { top: 5%; right: 5%; width: 25%; height: auto; z-index: 4; }
+        .dock-layer-class { top: 5%; left: 5%; max-width: 27%; height: auto; z-index: 4; }
+        .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
+        .dock-card-name { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; padding: 8px 10px; background: rgba(0, 0, 0, 0.68); font-size: 15px; font-weight: 700; text-align: center; }
         .ship-option-row { display: grid; gap: 6px; margin: 0 0 8px; }
         .ship-option-row label { color: #94a3b8; font-size: 11px; font-weight: 700; text-align: left; }
         .ship-option-row select { width: 100%; margin: 0; }
         @media (max-width: 560px) {
             #dockView { padding: 18px 14px 28px; }
             .dock-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 12px; }
-            .dock-card-body { padding: 9px 10px 10px; }
             .dock-card-name { font-size: 14px; }
-            .dock-card-meta { font-size: 11px; }
         }
         #dockBackBtn { position: fixed; top: 14px; left: 14px; z-index: 3001; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }
         /* Hintergrund & Canvas */
