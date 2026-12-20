@@ -225,6 +225,45 @@
 			pointer-events: none;
 		}
 
+		.local-voice-heading {
+			display: flex;
+			align-items: baseline;
+			justify-content: space-between;
+			gap: 8px;
+			margin: 18px 0 8px;
+		}
+
+		#localVoiceStatus {
+			color: #94a3b8;
+			font-size: 11px;
+			text-align: right;
+		}
+
+		#localVoiceGrid {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 8px;
+		}
+
+		.local-voice-card {
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			min-width: 0;
+			border-left-color: #38bdf8;
+		}
+
+		.local-voice-card .voice-bank {
+			color: #94a3b8;
+			font-size: 10px;
+			font-weight: 500;
+		}
+
+		.local-voice-heading[hidden],
+		#localVoiceGrid[hidden] {
+			display: none;
+		}
+
         /* Raw Animations List */
 		.anim-section {
 			margin-bottom: 16px;
@@ -681,6 +720,11 @@
                 </div>
             </div>
             <div id="quotesGrid"></div>
+            <div class="local-voice-heading">
+                <div class="sec-title" style="margin: 0;">Local Japanese voices</div>
+                <span id="localVoiceStatus" role="status">No local WAV package loaded.</span>
+            </div>
+            <div id="localVoiceGrid"></div>
         </div>
 
         <div id="tab-animations" class="tab-pane">
