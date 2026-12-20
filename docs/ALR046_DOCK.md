@@ -34,3 +34,11 @@ Current test commands:
 
 - python -m unittest discover -s tests -p test_*.py — 19 tests.
 - node --test tests/*.test.cjs — all Node.js tests.
+
+## ALR-047 Dock presentation
+
+Dock cards now have a centered responsive grid and a simple visual/body structure. They contain the portrait, ship name and Live2D skin count only. Portrait selection moved to the selected ship page and keeps the existing dockPortrait_<shipId> key independent from selectedSkin_<shipId>. The ship's Live2D selector remains separate.
+
+CSS breakpoints adapt card columns for desktop and narrow screens. Keyboard card activation remains available with Enter and Space. Runtime renderer and audio paths are unchanged.
+
+ALR-047 checks — Python 19 passed, Node 12 passed. Browser viewport checks were not run because Edge and Playwright are unavailable in this environment.
