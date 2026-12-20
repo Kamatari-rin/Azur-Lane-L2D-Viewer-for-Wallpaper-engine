@@ -20,6 +20,8 @@ class DockAssetPreparationTests(unittest.TestCase):
             source = Path(temporary) / "ships.json"
             source.write_text('{"69902": {"groupId": 69902, "name": "ナポリ"}, "bad": {"groupId": 9, "name": "別名"}}', encoding="utf-8")
             self.assertEqual(load_names(source, {"69902"}), {"69902": "ナポリ"})
+            source.write_text('{"69902": {"shipId": 69902, "name": "Не использовать"}}', encoding="utf-8")
+            self.assertEqual(load_names(source, {"69902"}), {})
     def test_only_confirmed_ships_are_supported(self):
         self.assertEqual(set(DECORATIONS), {"69902", "960003"})
         self.assertEqual(set(OUTPUT_NAMES), {"rarity", "shipframe", "shipbg", "class", "faction"})

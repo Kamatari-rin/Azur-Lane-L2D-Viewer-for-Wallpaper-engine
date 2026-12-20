@@ -7,13 +7,13 @@ from pathlib import Path
 
 
 def load_names(ships_path: Path, ship_ids: set[str]) -> dict[str, str]:
-    data = json.loads(ships_path.read_text(encoding="utf-8"))
+    data = json.loads(ships_path.read_text(encoding="utf-8-sig"))
     rows = data.values() if isinstance(data, dict) else data
     result: dict[str, str] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
-        group_id = row.get("groupId", row.get("shipId", row.get("id")))
+        group_id = row.get("groupId")
         name = row.get("name")
         if group_id is None or not isinstance(name, str) or not name.strip():
             continue
