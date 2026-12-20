@@ -255,7 +255,7 @@ class Viewer {
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
         this.controllerActionChangeVersion = 0;
-        this.lastControllerAction = null;
+        this.voiceIndex = {};
         this.currentAudio = null;
         this.model = null;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
@@ -921,6 +921,22 @@ class Viewer {
         this.playLocalVoice(mapping.cue, card);
     }
 
+    playActionVoice(name, activeCard = null) {
+        if (this.localVoiceMode) return this.playNapoliActionVoice(name, activeCard);
+        const base = name.replace(/_ex$/, '');
+        if (!base || /^(idle\d*|effect)$/.test(base)) return;
+
+        const oath = name.endsWith('_ex') || document.getElementById('oathModeCheckbox')?.checked;
+        const cue = (oath && this.voiceIndex[base + '_ex']) || this.voiceIndex[base];
+        if (this.voiceVolume <= 0 || typeof cue !== 'string' || !/^[a-z0-9_-]+$/i.test(cue)) {
+            this.stopCurrentAudio();
+            this.clearQuotePlayback();
+            return;
+        }
+        const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
+        this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);
+    }
+
     async loadCharacter(value) {
 		if (window.NagamiBridge && window.NagamiBridge.ready) {
 			await window.NagamiBridge.ready;
@@ -928,6 +944,8 @@ class Viewer {
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         this.currentCharFolder = value;
+        const voiceSession = this.voiceSession = {};
+        this.voiceIndex = {};
         this.localVoiceMode = value === 'nabulesi_3';
         this.localVoiceMetadata = null;
         if (this.localVoiceMode) {
@@ -940,7 +958,14 @@ class Viewer {
                     }
                 }
             } catch (_) {}
+        } else {
+            try {
+                const response = await fetch(`./assets/${value}/voice-index.json`, { cache: 'no-store' });
+                const index = response.ok ? await response.json() : {};
+                if (voiceSession === this.voiceSession) this.voiceIndex = index;
+            } catch (_) {}
         }
+        if (voiceSession !== this.voiceSession) return;
         this.buildLocalVoiceGrid();
         localStorage.setItem('selectedCharacter', value);
 
@@ -1097,11 +1122,11 @@ class Viewer {
                     censored: false,
                     animator: animatorData,
                     onActionChange: (action) => {
+                        if (voiceSession !== this.voiceSession) return;
                         const name = typeof action === 'string' ? action.toLowerCase() : '';
                         this.lastPlayedMotion = name;
                         this.controllerActionChangeVersion += 1;
-                        this.lastControllerAction = name;
-                        this.playNapoliActionVoice(name);
+                        this.playActionVoice(name);
                     },
                     onIdleChange: () => {}
                 });
@@ -1540,6 +1565,7 @@ this.nagamiController.endWarmup();
         const exactGroup = allGroups.find(g => g.toLowerCase() === targetGroupName.toLowerCase()) || targetGroupName;
         const lowGroup = exactGroup.toLowerCase();
         this.lastPlayedMotion = lowGroup;
+        const voiceSession = this.voiceSession;
         const actionChangeVersion = this.controllerActionChangeVersion;
 
         if (this.nagamiController) {
@@ -1563,30 +1589,11 @@ this.nagamiController.endWarmup();
             this.model.motion(exactGroup, 0, 3);
         }
 
-        const activeCard = document.querySelector(`.quote-card[data-motion="${motionGroup.toLowerCase()}"]`);
-
-        if (this.localVoiceMode) {
-            const controllerReportedAction = this.controllerActionChangeVersion !== actionChangeVersion &&
-                this.lastControllerAction === lowGroup;
-            if (!controllerReportedAction) this.playNapoliActionVoice(lowGroup, activeCard);
-        } else {
-            this.stopCurrentAudio();
-            this.clearQuotePlayback();
-        }
-
-        if (!this.localVoiceMode && this.currentCharFolder && this.voiceVolume > 0) {
-            const candidates = [];
-            if (isOath) candidates.push(motionGroup + "_ex");
-            candidates.push(motionGroup);
-            if (motionGroup === "get") candidates.push("unlock");
-
-            const tryAudioQueue = (list) => {
-                if (!list.length) return;
-                const nextName = list[0];
-                const source = `./assets/${this.currentCharFolder}/sounds/${nextName}.ogg`;
-                this.playAudioSource(source, activeCard, () => tryAudioQueue(list.slice(1)));
-            };
-            tryAudioQueue(candidates);
+        if (voiceSession !== this.voiceSession) return;
+        // Controller callbacks own playback. Fall back when trigger emits no event.
+        if (this.controllerActionChangeVersion === actionChangeVersion) {
+            const activeCard = document.querySelector(`.quote-card[data-motion="${motionGroup.toLowerCase()}"]`);
+            this.playActionVoice(lowGroup, activeCard);
         }
 
         let subBox = document.getElementById("l2d-subtitle");

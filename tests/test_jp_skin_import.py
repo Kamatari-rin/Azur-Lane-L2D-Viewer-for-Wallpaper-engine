@@ -88,6 +88,50 @@ class JapaneseSkinImportTests(unittest.TestCase):
         with patch.object(get_skin, "download_file", side_effect=AssertionError("ready JP package must be reused")):
             self.assertTrue(get_skin.download_single_skin(item))
 
+    def test_voice_repair_resumes_only_missing_jp_audio_and_indexes_aliases(self):
+        self.make_complete_package()
+        get_skin.write_origin_marker("existing_skin", "existing_1", "900", "ready")
+        skin = self.assets / "existing_skin"
+        model = skin / "existing_skin.model3.json"
+        data = json.loads(model.read_text())
+        data["FileReferences"]["Motions"].update(touch_body=[], touch_special=[], touch_drag1=[])
+        model.write_text(json.dumps(data))
+        (skin / "sounds").mkdir()
+        (skin / "sounds/touch.ogg").write_bytes(b"OggS cached")
+        (skin / "sounds/touch2.ogg").write_bytes(b"bad")
+        metadata = {"touch": {"cue": "one"}, "touch2": {"cue": "two"}}
+        with patch.object(get_skin, "fetch_json", return_value=metadata), patch.object(
+            get_skin.urllib.request, "urlopen", return_value=BytesIO(b"OggS new")
+        ) as request:
+            for _ in range(2):
+                self.assertEqual(get_skin.main(["--voices-only", "--select", "existing_1", "--jp"]), 0)
+            request.assert_called_once()
+            self.assertIn("/JP/voices/existing_1/two.ogg", request.call_args.args[0].full_url)
+        row, = json.loads((self.assets / "voice-report.json").read_text())
+        self.assertEqual(row["foundOgg"], 2)
+        self.assertEqual(row["linkedActions"], {"touch_body": "touch", "touch_special": "touch2"})
+        self.assertEqual(row["unmappedActions"], ["touch_drag1"])
+        self.assertEqual(row["missingJP"], [])
+        self.assertFalse(list(skin.rglob("*.part")))
+
+    def test_all_voices_skips_unconfirmed_and_curated_packages_and_reports_zero(self):
+        for folder in ("unknown", "nabulesi_3", "ready", "partial"):
+            self.make_complete_package(folder)
+            if folder != "unknown":
+                get_skin.write_origin_marker(folder, "existing_1", "900", "ready")
+        (self.assets / "partial/states.json").unlink()
+        with patch.object(get_skin, "fetch_json", return_value={"login": {"cue": "login"}}) as metadata, patch.object(
+            get_skin, "download_file", return_value=False
+        ):
+            self.assertEqual(get_skin.main(["--voices-only", "--all", "--jp"]), 2)
+            metadata.assert_called_once()
+        partial, ready = json.loads((self.assets / "voice-report.json").read_text())
+        self.assertFalse(partial["ready"])
+        self.assertTrue(ready["ready"])
+        self.assertEqual(ready["foundOgg"], 0)
+        self.assertEqual(ready["missingJP"], ["login.ogg"])
+        self.assertTrue(get_skin.is_skin_complete("ready"))
+
     def test_selection_supports_one_many_first_and_all(self):
         catalog = [
             {"display_name": f"Ship {index}", "skin_code": f"ship_{index}", "folder": f"ship_{index}", "skin_id": str(index)}
