@@ -693,6 +693,23 @@ def rebuild_js_lists():
     with open(os.path.join(JS_DIR, "charData.js"), "w", encoding="utf-8") as f:
         f.write("const charData = " + json.dumps(sorted_chars, indent=4, ensure_ascii=False) + ";\n")
 
+    dock_catalog = []
+    for display_name, folder in sorted_chars.items():
+        try:
+            with open(os.path.join(ASSETS_DIR, folder, "meta.json"), "r", encoding="utf-8") as stream:
+                meta = json.load(stream)
+        except (OSError, ValueError, TypeError):
+            continue
+        if not isinstance(meta, dict) or not meta.get("shipId") or not meta.get("skinId"):
+            continue
+        dock_catalog.append({
+            "shipId": str(meta["shipId"]),
+            "skinId": str(meta["skinId"]),
+            "displayName": str(meta.get("displayName") or display_name),
+            "folder": folder,
+        })
+    write_json_atomic(Path(ASSETS_DIR) / "dock-catalog.json", dock_catalog)
+
     bg_files = sorted([
         fn for fn in os.listdir(BG_DIR)
         if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))

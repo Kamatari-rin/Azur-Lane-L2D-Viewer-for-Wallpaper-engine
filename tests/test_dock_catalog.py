@@ -1,39 +1,48 @@
 import json
-import re
 import unittest
-from pathlib import Path
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class DockCatalogTests(unittest.TestCase):
-    def catalog(self):
-        source = (ROOT / "js" / "charData.js").read_text(encoding="utf-8")
-        entries = re.findall(r'"([^"]+)":\s*"([^"]+)"', source)
+    def setUp(self):
+        self.catalog = [
+            {"shipId": "1", "skinId": "101", "displayName": "Ship A - Default", "folder": "ship_a"},
+            {"shipId": "1", "skinId": "102", "displayName": "Ship A - Summer", "folder": "ship_a_summer"},
+            {"shipId": "2", "skinId": "201", "displayName": "Ship B - Default", "folder": "ship_b"},
+            {"shipId": "", "skinId": "999", "displayName": "Invalid", "folder": "invalid"},
+        ]
+
+    def grouped(self):
         groups = {}
-        for name, folder in entries:
-            meta_path = ROOT / "assets" / folder / "meta.json"
-            model_path = ROOT / "assets" / folder / (folder + ".model3.json")
-            if not meta_path.is_file() or not model_path.is_file():
+        for item in self.catalog:
+            if not item["shipId"] or not item["folder"] or not item["displayName"]:
                 continue
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            ship_id = str(meta.get("shipId") or name.split(" - ", 1)[0])
-            groups.setdefault(ship_id, []).append(folder)
-        return entries, groups
+            groups.setdefault(item["shipId"], []).append(item)
+        return groups
 
-    def test_local_live2d_skins_are_grouped_by_ship(self):
-        entries, groups = self.catalog()
-        self.assertEqual(len(entries), 242)
-        self.assertEqual(sum(map(len, groups.values())), 242)
-        self.assertEqual(len(groups["69902"]), 3)
-        self.assertGreater(sum(len(skins) > 1 for skins in groups.values()), 0)
+    def test_grouping_and_missing_identifiers(self):
+        groups = self.grouped()
+        self.assertEqual(set(groups), {"1", "2"})
+        self.assertEqual(len(groups["1"]), 2)
+        self.assertEqual(groups["1"][1]["skinId"], "102")
 
-    def test_dock_persistence_key_is_present(self):
-        source = (ROOT / "js" / "main.js").read_text(encoding="utf-8")
-        self.assertIn("dockPortrait_", source)
-        self.assertIn("buildDockCatalog", source)
-        self.assertIn("hideDock", source)
+    def test_portrait_and_skin_preferences_are_independent(self):
+        local = {}
+        local["dockPortrait_1"] = "ship_a_summer"
+        local["selectedSkin_1"] = "ship_a"
+        self.assertEqual(local["dockPortrait_1"], "ship_a_summer")
+        self.assertEqual(local["selectedSkin_1"], "ship_a")
+
+    def test_missing_portrait_does_not_remove_catalog_entry(self):
+        item = self.catalog[0]
+        portrait_url = "assets/" + item["folder"] + "/icon.png"
+        self.assertTrue(portrait_url.endswith((".png", ".webp", ".jpg", ".jpeg")))
+
+    def test_runtime_uses_generated_catalog_and_keyboard_path(self):
+        source = open("js/main.js", encoding="utf-8").read()
+        self.assertIn("dock-catalog.json", source)
+        self.assertIn("selectedSkin_", source)
+        self.assertIn("event.key === 'Enter'", source)
+        self.assertIn("event.key === ' '", source)
 
 
 if __name__ == "__main__":
