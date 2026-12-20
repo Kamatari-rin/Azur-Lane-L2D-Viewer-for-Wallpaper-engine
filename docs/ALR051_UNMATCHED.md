@@ -1,6 +1,8 @@
-# ALR-051 unmatched installed groups
+# ALR-051 unmatched installed groups — superseded by ALR-052
 
-The local Dock contains 165 ship groups. The JP source used for the full preparation contains no record whose `id` starts with any of these ten installed `shipId` values. Exact ID and prefix checks were performed against all 3,944 source records. No alternate row form was found, so no names, rarity or decoration routes were invented.
+This inventory described the older 3,944-row `ship_data_statistics.json` snapshot. ALR-052 checked the current Nagami JP `ships.json` directly and restored all ten IDs below. See [ALR052_JP_METADATA_RECOVERY.md](ALR052_JP_METADATA_RECOVERY.md) for current names and metadata.
+
+At ALR-051, the local Dock contained 165 ship groups. That older JP source had no record whose `id` started with these ten installed `shipId` values. Exact ID and prefix checks were performed against all 3,944 source records.
 
 | shipId | local display name | result |
 | --- | --- | --- |
@@ -15,4 +17,4 @@ The local Dock contains 165 ship groups. The JP source used for the full prepara
 | 960019 | Selimiye - Seer in a Bind | absent from source |
 | 40815 | U-2501 - Treasure Behind the Water Curtain | absent from source |
 
-Coverage remains 155/165 because this local JP metadata snapshot does not include these records. The viewer keeps their English names and neutral Dock fallback. A newer JP `ships.json` or equivalent metadata containing these `groupId` records can be passed to the same preparation command later.
+This is a historical snapshot only. Current coverage is 165/165 after ALR-052.
