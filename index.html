@@ -19,7 +19,8 @@
         .dock-card { background: #1b1f2a; border: 1px solid #2b3445; border-radius: 10px; overflow: hidden; cursor: pointer; color: #f8fafc; transition: transform 0.16s ease, border-color 0.16s ease; }
         .dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }
         .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
-        .dock-card-visual { aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
+        .dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
+        .dock-card-decorated .dock-card-portrait { inset: 8% 9%; width: 82%; height: 84%; }
         .dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
         .dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
         .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class, .dock-layer-faction { position: absolute; pointer-events: none; }

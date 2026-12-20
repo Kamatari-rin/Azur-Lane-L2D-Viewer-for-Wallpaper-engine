@@ -661,6 +661,7 @@ class Viewer {
         for (const [shipId, skins] of grouped) {
             const card = document.createElement('article');
             card.className = 'dock-card';
+            if (window.DockCatalog.decorationForShip(shipId)) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
             card.setAttribute('role', 'button');
             const folders = skins.map(skin => skin.folder);

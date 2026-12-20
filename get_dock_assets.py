@@ -30,19 +30,42 @@ DECORATIONS = {
 }
 OUTPUT_NAMES = {"rarity": "rarity.png", "shipframe": "shipframe.png",
                 "shipbg": "shipbg.png", "class": "class.png", "faction": "faction.png"}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_PNG_BYTES = 64 * 1024 * 1024
+
+
+def valid_png(path: Path) -> bool:
+    """Accept only a bounded PNG with a non-empty IHDR and terminal IEND."""
+    try:
+        if not path.is_file() or path.stat().st_size < 33 or path.stat().st_size > MAX_PNG_BYTES:
+            return False
+        data = path.read_bytes()
+        if not data.startswith(PNG_SIGNATURE) or not data.endswith(b"IEND\xaeB`\x82"):
+            return False
+        if data[8:12] != b"\x00\x00\x00\r" or data[12:16] != b"IHDR":
+            return False
+        width = int.from_bytes(data[16:20], "big")
+        height = int.from_bytes(data[20:24], "big")
+        return width > 0 and height > 0
+    except (OSError, ValueError):
+        return False
 
 
 def fetch_png(url: str, destination: Path) -> int:
+    if valid_png(destination):
+        return destination.stat().st_size
     request = urllib.request.Request(url, headers={"User-Agent": "AzurLaneResearch Dock asset preparation"})
     with urllib.request.urlopen(request, timeout=25) as response:
         data = response.read()
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if len(data) > MAX_PNG_BYTES or not data.startswith(PNG_SIGNATURE):
         raise ValueError("response is not a PNG")
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".part", dir=destination.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
+        if not valid_png(Path(temporary)):
+            raise ValueError("response is not a valid PNG")
         os.replace(temporary, destination)
     finally:
         if os.path.exists(temporary):
@@ -63,10 +86,12 @@ def prepare(ships: list[str], dry_run: bool = False) -> dict:
                 record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "status": "planned"}
                 continue
             try:
+                was_valid = valid_png(destination)
                 size = fetch_png(url, destination)
-                record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "bytes": size, "status": "ready"}
+                status = "cached" if was_valid else "ready"
+                record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "bytes": size, "status": status}
             except (OSError, urllib.error.URLError, ValueError) as error:
-                record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "status": "missing", "error": str(error)}
+                record["files"][key] = {"url": url, "path": str(destination.relative_to(ASSETS_DIR)), "status": "error", "error": str(error)}
         manifest["ships"][ship_id] = record
     if not dry_run:
         ASSETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -83,7 +108,8 @@ def main(argv=None) -> int:
     for ship_id, record in manifest["ships"].items():
         statuses = [value["status"] for value in record["files"].values()]
         print(f"{ship_id} {record['shipName']}: {', '.join(statuses)}")
-    return 0
+    failed = any(file_info["status"] == "error" for record in manifest["ships"].values() for file_info in record["files"].values())
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

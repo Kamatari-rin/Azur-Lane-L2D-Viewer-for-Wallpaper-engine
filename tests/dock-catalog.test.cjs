@@ -113,6 +113,10 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
         addEventListener(name, fn) { this.listeners[name] = fn; }
         setAttribute(name, value) { this[name] = value; }
         removeAttribute(name) { delete this[name]; }
+        remove() {
+            if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+            this.removed = true;
+        }
     }
     const grid = new Element('div');
     const summary = new Element('p');
@@ -159,4 +163,42 @@ test('confirmed Dock decoration map is limited to Napoli and Golden Hind', () =>
 test('missing local decoration files are optional', () => {
     const decoration = DockCatalog.decorationForShip('69902');
     assert.match(decoration.background, /^assets\/dock-ui\/69902\//);
+});
+
+test('decorated card layers stay inside the card and missing layers are removed', async () => {
+    class Element {
+        constructor(tag) { this.tagName = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.style = {}; this.classList = { add: name => { this.decorated = name; } }; }
+        append(...items) { items.forEach(item => { item.parentNode = this; this.children.push(item); }); }
+        appendChild(item) { item.parentNode = this; this.children.push(item); }
+        replaceChildren(...items) { this.children = items; items.forEach(item => { item.parentNode = this; }); }
+        addEventListener(name, fn) { this.listeners[name] = fn; }
+        setAttribute(name, value) { this[name] = value; }
+        removeAttribute(name) { delete this[name]; }
+        remove() { this.parentNode.children = this.parentNode.children.filter(child => child !== this); this.removed = true; }
+    }
+    const grid = new Element('div');
+    const summary = new Element('p');
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: { getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? summary : null, createElement: tag => new Element(tag) },
+        localStorage: { getItem: () => null, setItem() {} },
+        fetch: async () => ({ ok: true, json: async () => [
+            { shipId: '69902', skinId: '1', displayName: 'Napoli - Skin', folder: 'napoli' },
+            { shipId: '960003', skinId: '2', displayName: 'Golden Hind - Skin', folder: 'hind' },
+            { shipId: '10117', skinId: '3', displayName: 'Plain - Skin', folder: 'plain' },
+        ] }),
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    await viewer.buildDockCatalog();
+    const decorated = grid.children[0].children[0];
+    assert.deepEqual(decorated.children.map(layer => layer.className), [
+        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity', 'dock-layer-class', 'dock-layer-faction',
+    ]);
+    const missing = decorated.children[0];
+    missing.onerror();
+    assert.equal(decorated.children.includes(missing), false);
+    assert.equal(decorated.children.some(layer => layer.className === 'dock-card-portrait'), true);
+    assert.equal(grid.children[2].decorated, undefined);
 });
