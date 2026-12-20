@@ -30,6 +30,37 @@ class JapaneseSkinImportTests(unittest.TestCase):
         self.asset_patch.stop()
         self.temp.cleanup()
 
+    def make_complete_package(self, folder="existing_skin", skin_code="existing_1", skin_id="900"):
+        skin = self.assets / folder
+        (skin / "motions").mkdir(parents=True)
+        (skin / "textures").mkdir()
+        (skin / "meta.json").write_text(json.dumps({
+            "displayName": "Existing Skin",
+            "skinCode": skin_code,
+            "skinId": skin_id,
+        }), encoding="utf-8")
+        model = {"FileReferences": {
+            "Moc": f"{skin_code}.moc3",
+            "Physics": f"{skin_code}.physics3.json",
+            "Textures": ["textures/texture_00.png"],
+            "Motions": {"idle": [{"File": "motions/idle.motion3.json"}]},
+        }}
+        (skin / f"{folder}.model3.json").write_text(json.dumps(model), encoding="utf-8")
+        (skin / f"{folder}.animator.json").write_text("{}", encoding="utf-8")
+        (skin / "states.json").write_text(json.dumps({"state": "ready"}), encoding="utf-8")
+        for relative in (f"{skin_code}.moc3", f"{skin_code}.physics3.json", "textures/texture_00.png", "motions/idle.motion3.json"):
+            path = skin / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{}", encoding="utf-8") if path.suffix == ".json" else path.write_bytes(b"local")
+        return {
+            "folder": folder,
+            "display_name": "Existing Skin",
+            "skin_code": skin_code,
+            "ship_id": "1",
+            "skin_id": skin_id,
+            "bg": "",
+        }
+
     def test_catalog_requests_only_japanese_mapping(self):
         mapping = {
             "1": {
@@ -43,6 +74,19 @@ class JapaneseSkinImportTests(unittest.TestCase):
         self.assertEqual(catalog[0]["locale"], "JP")
         self.assertIn("/JP/l2d_mapping.json", fetch.call_args.args[0])
         self.assertEqual(fetch.call_count, 1)
+
+    def test_existing_en_package_is_not_recognized_as_jp(self):
+        item = self.make_complete_package()
+        self.assertFalse(get_skin.is_skin_complete(item["folder"]))
+        with patch.object(get_skin, "download_file", side_effect=AssertionError("EN package must not be overwritten")):
+            self.assertFalse(get_skin.download_single_skin(item))
+
+    def test_confirmed_jp_package_is_reused_without_downloading(self):
+        item = self.make_complete_package("jp_skin", "jp_1", "901")
+        get_skin.write_origin_marker(item["folder"], item["skin_code"], item["skin_id"], "ready")
+        self.assertTrue(get_skin.is_skin_complete(item["folder"]))
+        with patch.object(get_skin, "download_file", side_effect=AssertionError("ready JP package must be reused")):
+            self.assertTrue(get_skin.download_single_skin(item))
 
     def test_selection_supports_one_many_first_and_all(self):
         catalog = [
@@ -112,6 +156,9 @@ class JapaneseSkinImportTests(unittest.TestCase):
             self.assertTrue(get_skin.download_single_skin(item))
 
         self.assertTrue(get_skin.is_skin_complete(item["folder"]))
+        marker = json.loads((self.assets / item["folder"] / get_skin.JP_ORIGIN_MARKER).read_text(encoding="utf-8"))
+        self.assertEqual(marker["region"], "JP")
+        self.assertEqual(marker["skinId"], item["skin_id"])
         self.assertTrue(any("/JP/voices/test_ship_1/head_jp.ogg" in url for url in downloaded_urls))
         self.assertTrue(all("/EN/" not in url and "/CN/" not in url for url in downloaded_urls))
         self.assertTrue(all("/JP/" in call.args[0] for call in fetch_metadata.call_args_list))

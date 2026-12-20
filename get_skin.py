@@ -15,6 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 BG_DIR = os.path.join(ASSETS_DIR, "bg")
 JS_DIR = os.path.join(BASE_DIR, "js")
+JP_ORIGIN_MARKER = ".jp-origin.json"
 
 os.makedirs(ASSETS_DIR, exist_ok=True)
 os.makedirs(BG_DIR, exist_ok=True)
@@ -137,6 +138,47 @@ def skin_file_path(skin_dir, relative):
     return target
 
 
+def origin_marker_path(folder):
+    return os.path.join(ASSETS_DIR, folder, JP_ORIGIN_MARKER)
+
+
+def read_origin_marker(folder):
+    path = origin_marker_path(folder)
+    if not valid_download(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            marker = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def origin_matches(folder, skin_code=None, skin_id=None, statuses=("ready", "in_progress")):
+    marker = read_origin_marker(folder)
+    if not marker or marker.get("region") != "JP" or marker.get("status") not in statuses:
+        return False
+    if skin_code and str(marker.get("skinCode", "")).casefold() != str(skin_code).casefold():
+        return False
+    if skin_id and str(marker.get("skinId", "")) != str(skin_id):
+        return False
+    return True
+
+
+def write_origin_marker(folder, skin_code, skin_id, status):
+    path = origin_marker_path(folder)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = path + ".part"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump({
+            "region": "JP",
+            "skinCode": str(skin_code),
+            "skinId": str(skin_id or ""),
+            "status": status,
+        }, stream, indent=2, ensure_ascii=False)
+    os.replace(temporary, path)
+
+
 def download_file(url, dest_path, overwrite=False):
     # Keep completed local files and write new downloads atomically. A failed
     # response cannot leave a truncated model that looks complete on retry.
@@ -191,7 +233,27 @@ def slugify_folder(ship_name, skin_name):
 
 
 def is_skin_complete(folder):
-    return not skin_missing_resources(folder)
+    if skin_missing_resources(folder):
+        return False
+    meta_path = os.path.join(ASSETS_DIR, folder, "meta.json")
+    skin_code = None
+    skin_id = None
+    try:
+        with open(meta_path, "r", encoding="utf-8") as stream:
+            meta = json.load(stream)
+        skin_code = meta.get("skinCode")
+        skin_id = meta.get("skinId")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return origin_matches(folder, skin_code, skin_id, statuses=("ready",))
+
+
+def has_local_package_files(folder):
+    skin_dir = os.path.join(ASSETS_DIR, folder)
+    return os.path.isdir(skin_dir) and any(
+        os.path.isfile(os.path.join(skin_dir, name))
+        for name in ("meta.json", f"{folder}.model3.json", f"{folder}.animator.json", "states.json")
+    )
 
 
 def skin_expected_files(folder):
@@ -295,6 +357,15 @@ def download_single_skin(item):
         print("Skin already downloaded!")
         return True
 
+    if has_local_package_files(folder) and not origin_matches(
+        folder, skin_code, skin_id, statuses=("in_progress",)
+    ):
+        print(
+            f"  [Migration required] Existing package '{folder}' has unknown or non-JP origin. "
+            "It was left untouched. Move it aside or remove it after verifying its provenance."
+        )
+        return False
+
     skin_dir = os.path.join(ASSETS_DIR, folder)
     sounds_dir = os.path.join(skin_dir, "sounds")
     os.makedirs(sounds_dir, exist_ok=True)
@@ -321,6 +392,8 @@ def download_single_skin(item):
     else:
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2, ensure_ascii=False)
+
+    write_origin_marker(folder, skin_code, skin_id, "in_progress")
 
     states_path = os.path.join(skin_dir, "states.json")
     if False:
@@ -489,6 +562,8 @@ def download_single_skin(item):
         print(f"[Partial] '{item['display_name']}' is missing {len(missing)} referenced resources.")
         return False
 
+    write_origin_marker(folder, skin_code, skin_id, "ready")
+
     print(f"[Success] '{item['display_name']}' downloaded completely from JP.")
     return True
 def rebuild_js_lists():
@@ -497,7 +572,10 @@ def rebuild_js_lists():
         folder_path = os.path.join(ASSETS_DIR, folder)
         if not os.path.isdir(folder_path) or folder == "bg":
             continue
-        if not is_skin_complete(folder):
+        # The pre-existing Napoli package predates the origin marker. Keep it
+        # visible in the viewer while refusing to reuse it as an imported JP
+        # package until it is explicitly migrated.
+        if not is_skin_complete(folder) and folder != "nabulesi_3":
             continue
 
         display_name = None
@@ -570,11 +648,14 @@ def download_batch(items, workers=4):
             missing = skin_missing_resources(item["folder"])
         except Exception as error:
             missing = [f"package validation failed: {type(error).__name__}"]
+        ready = is_skin_complete(item["folder"])
+        if not ready and not missing:
+            missing = ["JP origin marker is not confirmed"]
         return {
             "displayName": item["display_name"],
             "folder": item["folder"],
             "skinCode": item["skin_code"],
-            "ready": not missing,
+            "ready": ready,
             "missing": missing,
             "voiceMissing": item.get("_voice_missing", []),
             "downloadSucceeded": bool(ok),
@@ -599,6 +680,24 @@ def download_batch(items, workers=4):
             print(f"  [Voice missing] {row['displayName']}: {', '.join(row['voiceMissing'][:12])}" +
                   (" ..." if len(row["voiceMissing"]) > 12 else ""))
     return ready, len(results)
+
+
+def preview_batch(items):
+    print("JP import dry run. No files will be downloaded or changed.")
+    for item in items:
+        folder = item["folder"]
+        missing = skin_missing_resources(folder)
+        marker = read_origin_marker(folder)
+        if is_skin_complete(folder):
+            state = "confirmed JP and ready"
+        elif marker and marker.get("region") != "JP":
+            state = "blocked: non-JP origin marker"
+        elif has_local_package_files(folder):
+            state = "blocked: origin unknown, safe migration required"
+        else:
+            state = "new package"
+        print(f"- {item['display_name']} [{item['skin_code']}] -> {state}; missing={len(missing)}")
+    return 0
 
 
 def interactive_download(catalog):
@@ -630,11 +729,16 @@ def main(argv=None):
     parser.add_argument("--jp", action="store_true", help="Confirm JP-only catalog, model and voice resources")
     parser.add_argument("--interactive", action="store_true", help="Search for skins interactively (JP only)")
     parser.add_argument("--workers", type=int, default=4, help="Concurrent skin downloads (1-8, default: 4)")
+    parser.add_argument("--dry-run", action="store_true", help="Preview selected packages without downloading")
     args = parser.parse_args(argv)
     if not 1 <= args.workers <= 8:
         parser.error("--workers must be between 1 and 8")
     if (args.select or args.first is not None or args.all) and not args.jp:
         parser.error("Batch imports require --jp. English and Chinese resources are never fallback sources.")
+    if args.dry_run and not (args.select or args.first is not None or args.all):
+        parser.error("--dry-run requires --select, --first or --all")
+    if args.dry_run and args.interactive:
+        parser.error("--dry-run cannot be combined with --interactive")
     if args.interactive and (args.select or args.first is not None or args.all):
         parser.error("--interactive cannot be combined with batch selection")
 
@@ -648,6 +752,8 @@ def main(argv=None):
         items = select_catalog_items(catalog, args.select, args.first, args.all)
     except ValueError as error:
         parser.error(str(error))
+    if args.dry_run:
+        return preview_batch(items)
     ready, total = download_batch(items, args.workers)
     return 0 if ready == total else 2
 

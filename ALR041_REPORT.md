@@ -11,7 +11,9 @@ py get_skin.py --first 10 --jp
 py get_all_skins.py --all --jp
 ```
 
-Repeating a command resumes an interrupted import. Existing valid files are retained. A per-run report is written to `assets/import-report.json`. This file and downloaded game resources are ignored by Git.
+Repeating a command resumes an interrupted import. Existing valid files are retained. Completed imports write an ignored `.jp-origin.json` marker with region and skin identifiers. Unknown existing folders are left untouched and require safe migration. A per-run report is written to `assets/import-report.json`. This file and downloaded game resources are ignored by Git.
+
+Use `py get_skin.py --first 10 --jp --dry-run` to preview a selection without changing files.
 
 ## Development import
 

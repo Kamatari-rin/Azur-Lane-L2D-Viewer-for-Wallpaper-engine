@@ -38,7 +38,7 @@ All frontend paths are relative to the project root so the wallpaper loads direc
 
 ### Download Mechanics & Incremental Updates
 
-- **Resumable files:** Existing valid files are kept. New downloads go through a temporary file and are atomically installed after validation. Repeating an import skips ready files, continues with missing files, writes `assets/import-report.json`, and continues to other skins after individual failures.
+- **Resumable files:** Existing valid files are kept. New downloads go through a temporary file and are atomically installed after validation. A completed JP package has an ignored `.jp-origin.json` marker containing its region and skin identifiers. Repeating an import reuses only a confirmed JP marker, resumes a matching in-progress JP package, and stops on unknown or non-JP folders with a migration message. The run writes `assets/import-report.json` and continues to other skins after individual failures.
 - **Background and card icon resolution:** Resolves `bg` values across plain names, `bg_<name>`, and `star_level_bg_<name>` (`png`, `webp`, `jpg`, `jpeg`). Card portraits (`icon.*`) prioritize `shipyardicon`, followed by `paintingface` and `squareicon`.
 - **Catalog eligibility:** The generated `js/charData.js` includes packages with valid model, Animator, states, and all model-referenced files. Missing referenced files are listed in the import report and incomplete packages do not interrupt imports of subsequent skins.
 
@@ -49,6 +49,7 @@ py get_skin.py --select aerbien_5 --jp
 py get_skin.py --select aerbien_5 chicheng_5 --jp
 py get_skin.py --first 10 --jp
 py get_all_skins.py --all --jp
+py get_skin.py --first 10 --jp --dry-run
 ```
 
 ## 3. Offline Engine Sync and Bundling (`update_engine.py`)
