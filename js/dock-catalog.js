@@ -30,9 +30,30 @@
         return folder;
     }
 
+    const DOCK_DECORATION = Object.freeze({
+        '69902': Object.freeze({
+            background: 'assets/dock-ui/69902/shipbg.png',
+            frame: 'assets/dock-ui/69902/shipframe.png',
+            rarity: 'assets/dock-ui/69902/rarity.png',
+            classIcon: 'assets/dock-ui/69902/class.png',
+            factionIcon: 'assets/dock-ui/69902/faction.png',
+        }),
+        '960003': Object.freeze({
+            background: 'assets/dock-ui/960003/shipbg.png',
+            frame: 'assets/dock-ui/960003/shipframe.png',
+            rarity: 'assets/dock-ui/960003/rarity.png',
+            classIcon: 'assets/dock-ui/960003/class.png',
+            factionIcon: 'assets/dock-ui/960003/faction.png',
+        }),
+    });
+
     function portraitCandidates(folder) {
         return ['png', 'webp', 'jpg', 'jpeg'].map(extension => 'assets/' + folder + '/icon.' + extension);
     }
 
-    return { groupByShip, skinsForShip, getPreference, setPreference, portraitCandidates };
+    function decorationForShip(shipId) {
+        return DOCK_DECORATION[String(shipId)] || null;
+    }
+
+    return { groupByShip, skinsForShip, getPreference, setPreference, portraitCandidates, decorationForShip };
 });

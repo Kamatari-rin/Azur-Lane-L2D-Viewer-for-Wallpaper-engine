@@ -253,6 +253,7 @@ class Viewer {
         this.currentSubtitles = {};
         this.currentCharFolder = "";
         this.dockCatalog = [];
+        this.dockNames = {};
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
         this.controllerActionChangeVersion = 0;
@@ -651,6 +652,13 @@ class Viewer {
         } catch (_) {
             this.dockCatalog = [];
         }
+        try {
+            const namesResponse = await fetch('./assets/dock-names-ja.json', { cache: 'no-store' });
+            const names = namesResponse.ok ? await namesResponse.json() : {};
+            this.dockNames = names && typeof names === 'object' && !Array.isArray(names) ? names : {};
+        } catch (_) {
+            this.dockNames = {};
+        }
         if (!Array.isArray(this.dockCatalog) || !this.dockCatalog.length) {
             grid.replaceChildren();
             if (summary) summary.textContent = 'No generated local Live2D catalog. Run the JP importer first.';
@@ -661,6 +669,7 @@ class Viewer {
         for (const [shipId, skins] of grouped) {
             const card = document.createElement('article');
             card.className = 'dock-card';
+            if (window.DockCatalog.decorationForShip(shipId)) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
             card.setAttribute('role', 'button');
             const folders = skins.map(skin => skin.folder);
@@ -668,6 +677,18 @@ class Viewer {
             const portrait = skins.find(skin => skin.folder === portraitFolder) || skins[0];
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
+            const decoration = window.DockCatalog.decorationForShip(shipId);
+            const appendDecorationImage = (path, className) => {
+                if (!path) return;
+                const layer = document.createElement('img');
+                layer.className = className;
+                layer.alt = '';
+                layer.setAttribute('aria-hidden', 'true');
+                layer.src = './' + path;
+                layer.onerror = () => layer.remove();
+                visual.appendChild(layer);
+            };
+            appendDecorationImage(decoration?.background, 'dock-layer-background');
             const image = document.createElement('img');
             image.className = 'dock-card-portrait';
             image.alt = portrait.displayName;
@@ -689,18 +710,13 @@ class Viewer {
             };
             setPortrait(portrait);
             visual.appendChild(image);
-            const body = document.createElement('div');
-            body.className = 'dock-card-body';
+            appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+            appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
+            appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
+            appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
             const name = document.createElement('div');
             name.className = 'dock-card-name';
-            name.textContent = portrait.displayName.split(' - ')[0] || portrait.displayName;
-            const meta = document.createElement('div');
-            meta.className = 'dock-card-meta';
-            const count = document.createElement('span');
-            count.className = 'dock-card-count';
-            count.textContent = skins.length + ' Live2D skin' + (skins.length === 1 ? '' : 's');
-            meta.appendChild(count);
-            body.append(name, meta);
+            name.textContent = this.dockNames[shipId] || portrait.displayName.split(' - ')[0] || portrait.displayName;
             const open = () => {
                 const chosenFolder = window.DockCatalog.getPreference(
                     localStorage, 'selectedSkin_' + shipId, skins[0].folder, folders
@@ -716,7 +732,8 @@ class Viewer {
                     open();
                 }
             });
-            card.append(visual, body);
+            visual.appendChild(name);
+            card.append(visual);
             grid.appendChild(card);
         }
         if (summary) summary.textContent = grouped.size + ' ships · ' + this.dockCatalog.length + ' local Live2D skins';
