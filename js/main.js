@@ -254,6 +254,8 @@ class Viewer {
         this.currentCharFolder = "";
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
+        this.controllerActionChangeVersion = 0;
+        this.lastControllerAction = null;
         this.currentAudio = null;
         this.model = null;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
@@ -822,8 +824,9 @@ class Viewer {
         }
 
         if (status) {
+            const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
             status.textContent = playableCount
-                ? `${playableCount} local WAV clips · cue names only`
+                ? `${playableCount} WAV clips · ${mappings.confirmed} confirmed, ${mappings.derived} inferred`
                 : 'No valid local Japanese WAV clips found.';
         }
     }
@@ -893,10 +896,29 @@ class Viewer {
         }
         const source = `./assets/${this.currentCharFolder}/${relative}`;
         const status = document.getElementById('localVoiceStatus');
-        if (status) status.textContent = `${this.localVoiceMetadata.cues.length} local WAV clips · cue names only`;
+        if (status) {
+            const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
+            status.textContent = `${this.localVoiceMetadata.cues.length} WAV clips · ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;
+        }
         this.playAudioSource(source, button, () => {
             if (status) status.textContent = 'Playback failed. Check Edge audio permissions and try again.';
         });
+    }
+
+    playNapoliActionVoice(action, activeCard = null) {
+        const name = typeof action === 'string' ? action.toLowerCase() : '';
+        if (!this.localVoiceMode || !name || /^idle\d*$/.test(name) || name === 'effect') return;
+
+        const mapping = window.NapoliVoiceMap?.resolve(name, this.localVoiceMetadata);
+        if (!mapping || this.voiceVolume <= 0) {
+            this.stopCurrentAudio();
+            this.clearQuotePlayback();
+            return;
+        }
+
+        const card = activeCard || Array.from(document.querySelectorAll('.quote-card[data-motion]'))
+            .find(item => item.dataset.motion === name) || null;
+        this.playLocalVoice(mapping.cue, card);
     }
 
     async loadCharacter(value) {
@@ -1075,7 +1097,11 @@ class Viewer {
                     censored: false,
                     animator: animatorData,
                     onActionChange: (action) => {
-                        this.lastPlayedMotion = action.toLowerCase();
+                        const name = typeof action === 'string' ? action.toLowerCase() : '';
+                        this.lastPlayedMotion = name;
+                        this.controllerActionChangeVersion += 1;
+                        this.lastControllerAction = name;
+                        this.playNapoliActionVoice(name);
                     },
                     onIdleChange: () => {}
                 });
@@ -1514,6 +1540,7 @@ this.nagamiController.endWarmup();
         const exactGroup = allGroups.find(g => g.toLowerCase() === targetGroupName.toLowerCase()) || targetGroupName;
         const lowGroup = exactGroup.toLowerCase();
         this.lastPlayedMotion = lowGroup;
+        const actionChangeVersion = this.controllerActionChangeVersion;
 
         if (this.nagamiController) {
             if (/^idle\d*$/.test(lowGroup)) {
@@ -1536,31 +1563,30 @@ this.nagamiController.endWarmup();
             this.model.motion(exactGroup, 0, 3);
         }
 
-        this.stopCurrentAudio();
-        this.clearQuotePlayback();
-
         const activeCard = document.querySelector(`.quote-card[data-motion="${motionGroup.toLowerCase()}"]`);
 
-        if (this.currentCharFolder && this.voiceVolume > 0) {
-            if (this.localVoiceMode) {
-                const binding = this.localVoiceMetadata?.bindings?.[lowGroup];
-                const cue = binding && this.localVoiceMetadata.cues.find(item =>
-                    item.bank === binding.bank && item.cue === binding.cue);
-                if (cue) this.playLocalVoice(cue, activeCard);
-            } else {
-                const candidates = [];
-                if (isOath) candidates.push(motionGroup + "_ex");
-                candidates.push(motionGroup);
-                if (motionGroup === "get") candidates.push("unlock");
+        if (this.localVoiceMode) {
+            const controllerReportedAction = this.controllerActionChangeVersion !== actionChangeVersion &&
+                this.lastControllerAction === lowGroup;
+            if (!controllerReportedAction) this.playNapoliActionVoice(lowGroup, activeCard);
+        } else {
+            this.stopCurrentAudio();
+            this.clearQuotePlayback();
+        }
 
-                const tryAudioQueue = (list) => {
-                    if (!list.length) return;
-                    const nextName = list[0];
-                    const source = `./assets/${this.currentCharFolder}/sounds/${nextName}.ogg`;
-                    this.playAudioSource(source, activeCard, () => tryAudioQueue(list.slice(1)));
-                };
-                tryAudioQueue(candidates);
-            }
+        if (!this.localVoiceMode && this.currentCharFolder && this.voiceVolume > 0) {
+            const candidates = [];
+            if (isOath) candidates.push(motionGroup + "_ex");
+            candidates.push(motionGroup);
+            if (motionGroup === "get") candidates.push("unlock");
+
+            const tryAudioQueue = (list) => {
+                if (!list.length) return;
+                const nextName = list[0];
+                const source = `./assets/${this.currentCharFolder}/sounds/${nextName}.ogg`;
+                this.playAudioSource(source, activeCard, () => tryAudioQueue(list.slice(1)));
+            };
+            tryAudioQueue(candidates);
         }
 
         let subBox = document.getElementById("l2d-subtitle");
