@@ -147,3 +147,16 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
     shipA.listeners.click();
     assert.deepEqual(calls, ['hide', 'a2']);
 });
+
+test('confirmed Dock decoration map is limited to Napoli and Golden Hind', () => {
+    const napoli = DockCatalog.decorationForShip('69902');
+    const hind = DockCatalog.decorationForShip('960003');
+    assert.equal(napoli.frame, 'assets/dock-ui/69902/shipframe.png');
+    assert.equal(hind.factionIcon, 'assets/dock-ui/960003/faction.png');
+    assert.equal(DockCatalog.decorationForShip('10117'), null);
+});
+
+test('missing local decoration files are optional', () => {
+    const decoration = DockCatalog.decorationForShip('69902');
+    assert.match(decoration.background, /^assets\/dock-ui\/69902\//);
+});

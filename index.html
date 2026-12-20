@@ -21,7 +21,13 @@
         .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
         .dock-card-visual { aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
         .dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
-        .dock-card-portrait { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
+        .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class, .dock-layer-faction { position: absolute; pointer-events: none; }
+        .dock-layer-background { inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+        .dock-layer-frame { inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 3; }
+        .dock-layer-rarity { top: 5%; left: 5%; width: 25%; height: auto; z-index: 4; }
+        .dock-layer-class { left: 6%; bottom: 7%; max-width: 27%; height: auto; z-index: 4; }
+        .dock-layer-faction { right: 6%; bottom: 7%; max-width: 20%; height: auto; z-index: 4; }
         .dock-card-body { padding: 10px 12px 12px; }
         .dock-card-name { font-size: 15px; font-weight: 700; }
         .dock-card-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 5px; color: #94a3b8; font-size: 12px; }

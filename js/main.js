@@ -668,6 +668,18 @@ class Viewer {
             const portrait = skins.find(skin => skin.folder === portraitFolder) || skins[0];
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
+            const decoration = window.DockCatalog.decorationForShip(shipId);
+            const appendDecorationImage = (path, className) => {
+                if (!path) return;
+                const layer = document.createElement('img');
+                layer.className = className;
+                layer.alt = '';
+                layer.setAttribute('aria-hidden', 'true');
+                layer.src = './' + path;
+                layer.onerror = () => layer.remove();
+                visual.appendChild(layer);
+            };
+            appendDecorationImage(decoration?.background, 'dock-layer-background');
             const image = document.createElement('img');
             image.className = 'dock-card-portrait';
             image.alt = portrait.displayName;
@@ -689,6 +701,10 @@ class Viewer {
             };
             setPortrait(portrait);
             visual.appendChild(image);
+            appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+            appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
+            appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
+            appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
             const body = document.createElement('div');
             body.className = 'dock-card-body';
             const name = document.createElement('div');
