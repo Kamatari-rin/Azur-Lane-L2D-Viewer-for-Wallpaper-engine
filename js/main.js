@@ -252,6 +252,7 @@ class Viewer {
         this.selectAnimation = document.querySelector(".selectAnimation");
         this.currentSubtitles = {};
         this.currentCharFolder = "";
+        this.dockCatalog = [];
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
         this.controllerActionChangeVersion = 0;
@@ -266,6 +267,7 @@ class Viewer {
 
         this.initUI();
         this.buildCharacterList();
+        this.buildDockCatalog();
         this.buildQuotesGrid();
 
         this.app = new PIXI.Application({
@@ -286,14 +288,14 @@ class Viewer {
         };
 
         this.bindCanvasInteractions();
+        const dockBack = document.getElementById('dockBackBtn');
+        if (dockBack) dockBack.addEventListener('click', () => this.showDock());
+
 
         if (typeof charData !== 'undefined') {
             const charValues = Object.values(charData);
             const savedChar = localStorage.getItem('selectedCharacter');
-            const initValue = (savedChar && charValues.includes(savedChar)) ? savedChar : charValues[0];
-            if (initValue) {
-                this.loadCharacter(initValue);
-            }
+            // Dock is the initial screen. A model loads only after a ship is selected.
         }
     }
     applyModelTransform() {
@@ -406,6 +408,7 @@ class Viewer {
 
         if (openBtn && charModal) {
             openBtn.addEventListener('click', () => {
+                this.filterCharacterListForCurrentShip();
                 charModal.classList.add('open');
                 if (searchInput) {
                     searchInput.value = '';
@@ -638,6 +641,136 @@ class Viewer {
             });
         }
     }
+    async buildDockCatalog() {
+        const grid = document.getElementById('dockGrid');
+        const summary = document.getElementById('dockSummary');
+        if (!grid) return;
+        try {
+            const response = await fetch('./assets/dock-catalog.json', { cache: 'no-store' });
+            this.dockCatalog = response.ok ? await response.json() : [];
+        } catch (_) {
+            this.dockCatalog = [];
+        }
+        if (!Array.isArray(this.dockCatalog) || !this.dockCatalog.length) {
+            grid.replaceChildren();
+            if (summary) summary.textContent = 'No generated local Live2D catalog. Run the JP importer first.';
+            return;
+        }
+        const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+        grid.replaceChildren();
+        for (const [shipId, skins] of grouped) {
+            const card = document.createElement('article');
+            card.className = 'dock-card';
+            card.tabIndex = 0;
+            const folders = skins.map(skin => skin.folder);
+            const portraitFolder = window.DockCatalog.getPreference(localStorage, 'dockPortrait_' + shipId, skins[0].folder, folders);
+            const portrait = skins.find(s => s.folder === portraitFolder) || skins[0];
+            const selectedFolder = window.DockCatalog.getPreference(localStorage, 'selectedSkin_' + shipId, skins[0].folder, folders);
+            const selected = skins.find(s => s.folder === selectedFolder) || skins[0];
+            const image = document.createElement('img');
+            image.alt = portrait.displayName;
+            const setPortrait = skin => {
+                const candidates = window.DockCatalog.portraitCandidates(skin.folder);
+                let index = 0;
+                image.onerror = () => {
+                    index += 1;
+                    if (index < candidates.length) {
+                        image.src = './' + candidates[index];
+                    } else {
+                        image.onerror = null;
+                        image.removeAttribute('src');
+                        image.alt = 'Portrait unavailable';
+                    }
+                };
+                image.src = './' + candidates[index];
+            };
+            setPortrait(portrait);
+            const body = document.createElement('div');
+            body.className = 'dock-card-body';
+            const name = document.createElement('div');
+            name.className = 'dock-card-name';
+            name.textContent = portrait.displayName.split(' - ')[0] || portrait.displayName;
+            const count = document.createElement('div');
+            count.className = 'dock-card-count';
+            count.textContent = skins.length + ' Live2D skin' + (skins.length === 1 ? '' : 's');
+            const picker = document.createElement('select');
+            picker.className = 'dock-portrait';
+            picker.title = 'Choose portrait';
+            for (const skin of skins) {
+                const option = document.createElement('option');
+                option.value = skin.folder;
+                option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
+                option.selected = skin.folder === portrait.folder;
+                picker.appendChild(option);
+            }
+            picker.addEventListener('click', event => event.stopPropagation());
+            picker.addEventListener('change', () => {
+                const skin = skins.find(item => item.folder === picker.value) || skins[0];
+                window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, skin.folder);
+                setPortrait(skin);
+                name.textContent = skin.displayName.split(' - ')[0] || skin.displayName;
+            });
+            const open = () => {
+                this.hideDock();
+                this.loadCharacter(selected.folder);
+            };
+            card.addEventListener('click', event => { if (event.target !== picker) open(); });
+            card.addEventListener('keydown', event => {
+                if ((event.key === 'Enter' || event.key === ' ') && event.target === card) {
+                    event.preventDefault();
+                    open();
+                }
+            });
+            body.append(name, count, picker);
+            card.append(image, body);
+            grid.appendChild(card);
+        }
+        if (summary) summary.textContent = grouped.size + ' ships · ' + this.dockCatalog.length + ' local Live2D skins';
+    }
+
+    populateShipSkinSelect(shipId) {
+        const select = document.getElementById('shipSkinSelect');
+        if (!select || !shipId) return;
+        const skins = window.DockCatalog.skinsForShip(this.dockCatalog, shipId);
+        select.replaceChildren();
+        for (const skin of skins) {
+            const option = document.createElement('option');
+            option.value = skin.folder;
+            option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
+            option.selected = skin.folder === this.currentCharFolder;
+            select.appendChild(option);
+        }
+        select.hidden = skins.length < 2;
+        select.onchange = () => this.loadCharacter(select.value);
+    }
+
+    hideDock() {
+        const dock = document.getElementById('dockView');
+        const back = document.getElementById('dockBackBtn');
+        if (dock) dock.hidden = true;
+        if (back) back.hidden = false;
+    }
+    showDock() {
+        const dock = document.getElementById('dockView');
+        const back = document.getElementById('dockBackBtn');
+        if (dock) dock.hidden = false;
+        if (back) back.hidden = true;
+        this.buildDockCatalog();
+    }
+
+    filterCharacterListForCurrentShip() {
+        const current = this.dockCatalog.find(item => item.folder === this.currentCharFolder);
+        const allowed = new Set(current
+            ? window.DockCatalog.skinsForShip(this.dockCatalog, current.shipId).map(item => item.folder)
+            : []);
+        this.selectCharacter?.querySelectorAll('.skin-card-wrap').forEach(wrap => {
+            const folder = wrap.querySelector('input[name="selectedCharacter"]')?.value;
+            wrap.style.display = allowed.has(folder) ? 'flex' : 'none';
+        });
+        const alphaBar = document.getElementById('alphaFilterBar');
+        if (alphaBar) alphaBar.hidden = true;
+    }
+
     buildCharacterList() {
         if (!this.selectCharacter || typeof charData === 'undefined') return;
         this.selectCharacter.innerHTML = '';
@@ -968,6 +1101,11 @@ class Viewer {
         if (voiceSession !== this.voiceSession) return;
         this.buildLocalVoiceGrid();
         localStorage.setItem('selectedCharacter', value);
+        const catalogEntry = this.dockCatalog.find(item => item.folder === value);
+        if (catalogEntry) {
+            localStorage.setItem('selectedSkin_' + catalogEntry.shipId, value);
+            this.populateShipSkinSelect(catalogEntry.shipId);
+        }
 
         const labelEl = document.querySelector('.selectCharacter input[value="' + value + '"]');
         const openBtn = document.getElementById('openCharModalBtn');
