@@ -47,6 +47,60 @@ function makeViewer(storage = new Map()) {
     return { viewer, nodes, storage };
 }
 
+function makeDualViewer(storage = new Map([['spineAnimationEnabled_9600032', 'false']])) {
+    const nodes = new Map([
+        ['spineAnimationControl', { hidden: true }],
+        ['spineAnimationCheckbox', { checked: false }],
+        ['spineAnimationStatus', { textContent: '' }],
+        ['spineAnimationLabel', { textContent: '' }],
+        ['staticViewerPainting', { hidden: false }],
+        ['staticViewerNotice', { hidden: true }],
+        ['l2d-subtitle', { textContent: '', style: {}, querySelector: () => null }],
+        ['quotesGrid', { replaceChildren() {} }],
+        ['viewerQuoteStatus', { hidden: true }],
+    ]);
+    const canvasHost = {
+        style: {}, children: [],
+        appendChild(node) { this.children.push(node); },
+    };
+    const document = {
+        getElementById: id => nodes.get(id) || { hidden: true, style: {} },
+        querySelector: selector => selector === '.Canvas' ? canvasHost : { style: {} },
+        querySelectorAll: () => [],
+        createElement: tag => ({ tagName: tag, style: {}, className: '', setAttribute() {},
+            addEventListener() {}, remove() { this.removed = true; } }),
+        body: { classList: { add() {}, remove() {} } },
+    };
+    const context = {
+        window: {
+            DockCatalog,
+            addEventListener() {},
+            SpinePaintingDescriptors: { goldenHind: {} },
+            SpinePaintingAdapter: class {
+                constructor(canvas, assetRoot) { this.canvas = canvas; this.assetRoot = assetRoot; }
+                start() { return Promise.resolve({ started: true }); }
+                dispose() { this.disposed = true; this.canvas.remove(); }
+            },
+        },
+        document,
+        localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(Viewer.prototype), Viewer })', context);
+    Object.assign(viewer, {
+        dockCatalog: [{ shipId: '960003', skinId: '9600032', displayName: 'Golden Hind', folder: 'golden-hind-custom' }],
+        currentViewerShipId: '960003', currentUnifiedSkinId: '9600032',
+        currentCharFolder: 'golden-hind-custom', selectedDualSkinFolder: 'golden-hind-custom',
+        viewerGeneration: 0, modeIntentRevision: 0, spinePainting: null,
+        spinePaintingEnabled: false, currentAudio: null, app: {
+            view: { style: {} }, stop() {}, start() {}, ticker: { remove() {} }, stage: { removeChild() {} },
+        },
+        loadCharacter() { return Promise.resolve(); },
+    });
+    return { viewer, Viewer, nodes, canvasHost, context, storage };
+}
+
 test('only Laffey 131172 is classified as a Spine skin', () => {
     const { viewer } = makeViewer();
     const skins = viewer.unifiedSkinsForShip('10117');
@@ -82,6 +136,41 @@ test('Golden Hind restores its form control after returning to Live2D', async ()
     assert.equal(nodes.get('spineAnimationControl').hidden, false);
     assert.equal(nodes.get('spineAnimationStatus').textContent, '');
     assert.ok(viewer.viewerGeneration > 0);
+});
+
+test('Golden Hind performs a real ON to OFF to ON cycle on the same skin', async () => {
+    const { viewer, nodes, canvasHost } = makeDualViewer();
+    viewer.setSpineAnimationEnabled(true);
+    await Promise.resolve();
+    assert.equal(viewer.spinePainting?.assetRoot, './assets/spine-probe/jinluhao_4/');
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, true);
+
+    viewer.setSpineAnimationEnabled(false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(viewer.spinePainting, null);
+    assert.equal(nodes.get('spineAnimationControl').hidden, false);
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
+
+    viewer.setSpineAnimationEnabled(true);
+    await Promise.resolve();
+    assert.ok(viewer.spinePainting);
+    assert.equal(canvasHost.children.filter(node => !node.removed).length, 1);
+});
+
+test('deferred saved ON cannot restart Dynamic after the user chooses OFF', async () => {
+    const storage = new Map([['spineAnimationEnabled_9600032', 'true']]);
+    const { viewer, nodes } = makeDualViewer(storage);
+    let resolveLoad;
+    viewer.loadCharacter = () => new Promise(resolve => { resolveLoad = resolve; });
+    viewer.selectUnifiedSkin('960003', '9600032');
+    viewer.setSpineAnimationEnabled(false);
+    resolveLoad();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(viewer.spinePainting, null);
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
+    assert.equal(storage.get('spineAnimationEnabled_9600032'), 'false');
 });
 
 test('Animation preference is read and written under the Laffey skin ID', () => {

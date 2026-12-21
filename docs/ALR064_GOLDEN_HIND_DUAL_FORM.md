@@ -1,6 +1,6 @@
 # ALR-064. Golden Hind Live2D и Dynamic в едином Viewer
 
-Дата проверки: 22 декабря 2026. Работа выполнена от актуального `origin/main` после PR #21.
+Дата проверки: 22 декабря 2026. Ветка продолжает PR #22. На момент проверки PR #21 ещё отображался открытым, поэтому это не утверждает его merge.
 
 ## Результат
 
@@ -43,14 +43,16 @@ Golden Hind получает `SkeletonBinary.scale=0.01`, как в Unity `Skele
 
 1. отменяет RAF и освобождает Spine AssetManager и WebGL renderer;
 2. удаляет Spine canvas;
-3. снова вызывает обычный `loadCharacter('golden_hind_the_pale_phantom_s_smile')`;
+3. разрешает точный каталог Golden Hind по `shipId=960003`, `skinId=9600032` и вызывает обычный `loadCharacter`;
 4. восстанавливает Cubism model и voice/subtitle state.
 
 После восстановления Cubism форма не скрывает переключатель. Его visibility принадлежит `dual` skin, а не текущему renderer, поэтому формы можно менять повторно без выбора skin заново.
 
-Переходы к другому skin и в Dock проходят через существующий `stopSpinePainting` и `clearModelForStaticView`. Каждая смена skin, формы и Dock увеличивает `viewerGeneration`. Adapter callbacks и завершение загрузки Cubism проверяют этот token вместе с текущей ссылкой на adapter/session, поэтому старый adapter не может активироваться после смены состояния.
+Переходы к другому skin и в Dock проходят через существующий `stopSpinePainting` и `clearModelForStaticView`. Для выбора формы добавлен `modeIntentRevision`, а загрузка renderer проверяет его вместе с `viewerGeneration`, текущим skin и checkbox/localStorage intent. Adapter callbacks и завершение загрузки Cubism проверяют token и текущую ссылку на adapter/session, поэтому старая загрузка не может активировать Dynamic после нового выбора.
 
 Перед каждым переходом формы вызываются `stopCurrentAudio()` и `clearQuotePlayback()`. Это останавливает старый Audio, очищает subtitle и progress state. Старые audio callbacks отбрасываются проверкой `this.currentAudio === audio`, а смена `voiceSession` инвалидирует асинхронные voice/controller callbacks.
+
+Между уничтожением старого renderer и готовностью нового возможен короткий пустой кадр. Последний Spine frame не сохраняется как bitmap, а Cubism model освобождается до запуска Dynamic, чтобы не держать два тяжёлых renderer. Надёжного статического Golden Hind кадра в этом пути нет, поэтому handoff placeholder в этой итерации не добавлялся.
 
 ## Локальные ресурсы
 
@@ -103,12 +105,19 @@ Edge запускался через локальный сервер `127.0.0.1`
 | Параметр | 2560x1440 / DPR 1.5 | 1366x768 / DPR 1 |
 |---|---:|---:|
 | skeleton bounds | `40.032 x 70.442` | `40.032 x 70.442` |
-| bounds center | `(1.175, -15.291)` | `(1.175, -15.291)` |
-| camera position | `(1.175, 15.291)` | `(1.175, 15.291)` |
-| camera zoom | `0.01479` | `0.04160` |
+| full bounds center | `(1.175, -15.291)` | `(1.175, -15.291)` |
+| sampled visible envelope | `x=-15.879, y=-0.060, 34.275 x 20.002` | same |
+| camera position | `(1.259, 9.941)` | `(1.259, 9.941)` |
+| camera zoom | `0.01479` | `0.03263` |
 | canvas backing size | `3840 x 2160` | `1366 x 768` |
 
-Camera Y инвертируется из-за системы координат Spine WebGL. Zoom вычисляется из bounds и viewport, затем умножается на descriptor factor `0.42`. Это измеренное fit решение сохраняет пропорции и выводит сцену в центральную область Viewer.
+Полные bounds скелета составляют `40.032 x 70.442`, но в течение всей анимации `normal` длительностью 13.33 s видимая композиция занимает envelope `34.275 x 20.002`. Envelope был снят примерно раз в секунду и использован для кадрирования. Для него камера получает положительный Y `9.941`. `invertY` отключён, поскольку инверсия сдвигала изображение выше viewport. Fit zoom рассчитывается по visible envelope и viewport, затем умножается на descriptor factor `1.16`. На 1366x768 итоговый Spine canvas заполняет центральную область Viewer примерно по высоте, сохраняя пропорции и боковые элементы композиции. Laffey descriptor и его камера не менялись.
+
+При 2560x1440 CSS и DPR 1.5 canvas имеет backing `3840x2160`. При 1366x768 и DPR 1 backing равен `1366x768`. Это размер canvas, а не гарантия физического размера панели. Физическая панель LG C3 в среде проверки не подключалась.
+
+### Диагностика Cubism
+
+Для `jinluhao_3` исходная JP painting texture имеет размер `3161x2451` пикселей. Параметры Cubism одинаковы в обоих viewport: `CanvasWidth=14136`, `CanvasHeight=8000`, `PixelsPerUnit=576.509`. При 2560x1440/DPR1.5 PIXI model имеет `2452.000 x 1387.663`, scale `0.173458`, position `(1349.333,733.333)`. При 1366x768/DPR1 model имеет `1307.733 x 740.087`, scale `0.092511`, position `(719.978,391.111)`. Viewer масштабирует модель относительно логического canvas и viewport. Размер исходных текстур влияет на доступную детализацию и внутренний Cubism canvas, но полноэкранное размещение задаётся model scale и canvas geometry. Cubism scaling в этой задаче не изменялся.
 
 В отдельном Edge прогоне после пяти циклов состояние было `model=true`, `adapter=false`, `canvases=0`. После перехода в Dock `model=false`, `adapter=false`, `canvases=0`.
 
@@ -119,7 +128,7 @@ Camera Y инвертируется из-за системы координат 
 Пройдены все Node tests:
 
 ```text
-45 tests passed, 0 failed
+47 tests passed, 0 failed
 ```
 
 Добавлены проверки на:
@@ -129,6 +138,8 @@ Camera Y инвертируется из-за системы координат 
 - binary scale `0.01`;
 - loop `normal`;
 - сохранение одного unified catalog entry и режима `dual`.
+- реальный цикл ON → OFF → ON на одном skin с одним активным canvas;
+- отмену отложенной загрузки при выборе OFF без повторного запуска старого Dynamic.
 
 Python `unittest discover -s tests -p 'test_*.py'`:
 
@@ -140,7 +151,7 @@ Python `unittest discover -s tests -p 'test_*.py'`:
 
 ## Ограничения и лицензия
 
-Реализована только базовая форма Dynamic. Игровые переходы `changeBlack`, Spine `change_out`, touch animation и синхронизация их voice callbacks намеренно не подключались. Cubism остаётся источником японской озвучки и subtitles при переключении формы.
+Реализована только базовая форма Dynamic. Игровые переходы `changeBlack`, Spine `change_out`, touch animation и синхронизация их voice callbacks намеренно не подключались. Доступные имена и `finishDelay=0.5` сами по себе не подтверждают направление перехода, поэтому переходы не запускаются наугад. Cubism остаётся источником японской озвучки и subtitles при переключении формы. При смене формы старое audio и subtitle state очищаются.
 
 Используется ранее проверенный локальный официальный Spine WebGL runtime 3.8.99. Пользователь подтвердил действующую Spine Editor license для локальной разработки. Условия публичного распространения runtime должны быть проверены отдельно. Runtime, license и игровые файлы не отслеживаются Git.
 

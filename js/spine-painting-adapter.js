@@ -12,7 +12,15 @@
         animation: 'normal',
         loop: true,
         scale: 0.01,
-        camera: { fitBounds: true, zoomFactor: 0.42, invertY: true }
+        camera: {
+            fitBounds: true,
+            zoomFactor: 1.16,
+            // The sampled visible envelope is already in the runtime's world
+            // coordinates. Its centre has a positive Y value, so inverting
+            // this camera would move the artwork above the viewport.
+            invertY: false,
+            visibleBounds: { x: -15.879, y: -0.06, width: 34.275, height: 20.002 }
+        }
     };
     let runtimePromise = null;
 
@@ -208,7 +216,10 @@
             this.renderer.camera.viewportWidth = width;
             this.renderer.camera.viewportHeight = height;
             const camera = this.descriptor.camera;
-            const worldBounds = this.worldBounds;
+            const worldBounds = camera?.visibleBounds ? {
+                offset: { x: camera.visibleBounds.x, y: camera.visibleBounds.y },
+                size: { x: camera.visibleBounds.width, y: camera.visibleBounds.height }
+            } : this.worldBounds;
             const worldWidth = camera?.worldWidth || worldBounds?.size.x || 1864;
             const worldHeight = camera?.worldHeight || worldBounds?.size.y || 1393;
             const fitZoom = Math.max(worldWidth / width, worldHeight / height) * 1.08;
