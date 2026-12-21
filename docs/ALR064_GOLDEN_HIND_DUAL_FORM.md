@@ -46,7 +46,11 @@ Golden Hind получает `SkeletonBinary.scale=0.01`, как в Unity `Skele
 3. снова вызывает обычный `loadCharacter('golden_hind_the_pale_phantom_s_smile')`;
 4. восстанавливает Cubism model и voice/subtitle state.
 
-Переходы к другому skin и в Dock проходят через существующий `stopSpinePainting` и `clearModelForStaticView`, поэтому старый adapter не может активироваться после смены состояния.
+После восстановления Cubism форма не скрывает переключатель. Его visibility принадлежит `dual` skin, а не текущему renderer, поэтому формы можно менять повторно без выбора skin заново.
+
+Переходы к другому skin и в Dock проходят через существующий `stopSpinePainting` и `clearModelForStaticView`. Каждая смена skin, формы и Dock увеличивает `viewerGeneration`. Adapter callbacks и завершение загрузки Cubism проверяют этот token вместе с текущей ссылкой на adapter/session, поэтому старый adapter не может активироваться после смены состояния.
+
+Перед каждым переходом формы вызываются `stopCurrentAudio()` и `clearQuotePlayback()`. Это останавливает старый Audio, очищает subtitle и progress state. Старые audio callbacks отбрасываются проверкой `this.currentAudio === audio`, а смена `voiceSession` инвалидирует асинхронные voice/controller callbacks.
 
 ## Локальные ресурсы
 
@@ -94,6 +98,18 @@ Edge запускался через локальный сервер `127.0.0.1`
 | JavaScript exceptions | 0 |
 | Laffey `131172` | существующий adapter и `normal` loop сохранились |
 
+Измеренные параметры Golden Hind при `SkeletonBinary.scale=0.01`:
+
+| Параметр | 2560x1440 / DPR 1.5 | 1366x768 / DPR 1 |
+|---|---:|---:|
+| skeleton bounds | `40.032 x 70.442` | `40.032 x 70.442` |
+| bounds center | `(1.175, -15.291)` | `(1.175, -15.291)` |
+| camera position | `(1.175, 15.291)` | `(1.175, 15.291)` |
+| camera zoom | `0.01479` | `0.04160` |
+| canvas backing size | `3840 x 2160` | `1366 x 768` |
+
+Camera Y инвертируется из-за системы координат Spine WebGL. Zoom вычисляется из bounds и viewport, затем умножается на descriptor factor `0.42`. Это измеренное fit решение сохраняет пропорции и выводит сцену в центральную область Viewer.
+
 В отдельном Edge прогоне после пяти циклов состояние было `model=true`, `adapter=false`, `canvases=0`. После перехода в Dock `model=false`, `adapter=false`, `canvases=0`.
 
 Физическая панель LG C3 в среде проверки не подключалась. Результат для Windows 150% подтверждён через DPR 1.5 и backing size, а параметры конкретной панели и overscan не измерялись.
@@ -103,7 +119,7 @@ Edge запускался через локальный сервер `127.0.0.1`
 Пройдены все Node tests:
 
 ```text
-44 tests passed, 0 failed
+45 tests passed, 0 failed
 ```
 
 Добавлены проверки на:

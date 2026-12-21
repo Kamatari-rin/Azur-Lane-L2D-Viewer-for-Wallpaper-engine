@@ -264,6 +264,7 @@ class Viewer {
         this.model = null;
         this.spinePainting = null;
         this.spinePaintingEnabled = false;
+        this.viewerGeneration = 0;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
 		this.focusTarget = { x: 0, y: 0 };
         this.focusCurrent = { x: 0, y: 0 };
@@ -1068,6 +1069,7 @@ class Viewer {
     }
 
     selectUnifiedSkin(shipId, skinId) {
+        this.viewerGeneration += 1;
         const id = String(shipId);
         const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(skinId));
         if (!skin) return false;
@@ -1136,6 +1138,7 @@ class Viewer {
     }
 
     setSpineAnimationEnabled(enabled) {
+        const generation = ++this.viewerGeneration;
         const skinId = String(this.currentUnifiedSkinId || '');
         const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
         const isGoldenHindDual = this.currentViewerShipId === '960003' && skinId === '9600032';
@@ -1152,9 +1155,15 @@ class Viewer {
         this.spinePaintingEnabled = on;
         if (!on) {
             this.stopSpinePainting();
+            this.stopStaticViewerPlayback();
             localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
             if (isGoldenHindDual) {
-                this.loadCharacter(this.currentCharFolder || 'golden_hind_the_pale_phantom_s_smile');
+                const folder = this.currentCharFolder || 'golden_hind_the_pale_phantom_s_smile';
+                Promise.resolve(this.loadCharacter(folder)).then(() => {
+                    if (this.currentViewerShipId === '960003' && this.currentUnifiedSkinId === '9600032') {
+                        this.showSpineAnimationControl('', 'Live2D / Dynamic');
+                    }
+                });
                 return;
             }
             const painting = document.getElementById('staticViewerPainting');
@@ -1170,6 +1179,7 @@ class Viewer {
             return;
         }
         if (isGoldenHindDual) {
+            this.stopStaticViewerPlayback();
             this.clearModelForStaticView();
             this.currentCharFolder = 'golden_hind_the_pale_phantom_s_smile';
             this.currentStaticSkin = null;
@@ -1188,7 +1198,7 @@ class Viewer {
         const adapter = new adapterClass(canvas, assetRoot, descriptor);
         this.spinePainting = adapter;
         adapter.onContextLost = () => {
-            if (this.spinePainting === adapter) {
+            if (this.viewerGeneration === generation && this.spinePainting === adapter) {
                 this.fallbackSpinePainting('WebGL was lost. Showing the static illustration.');
             }
         };
@@ -1197,13 +1207,13 @@ class Viewer {
         const painting = document.getElementById('staticViewerPainting');
         if (painting) painting.hidden = true;
         adapter.start().then(() => {
-            if (this.spinePainting !== adapter || !this.spinePaintingEnabled) {
+            if (this.viewerGeneration !== generation || this.spinePainting !== adapter || !this.spinePaintingEnabled) {
                 adapter.dispose();
                 return;
             }
             this.showSpineAnimationControl('Spine 3.8.99 · normal loop', controlLabel);
         }).catch(error => {
-            if (this.spinePainting !== adapter) return;
+            if (this.viewerGeneration !== generation || this.spinePainting !== adapter) return;
             console.warn('Laffey Spine animation unavailable. Showing the static JP illustration.', error);
             this.fallbackSpinePainting('Animation unavailable. Showing the static illustration.');
         });
@@ -1362,6 +1372,7 @@ class Viewer {
         if (back) back.hidden = false;
     }
     showDock() {
+        this.viewerGeneration += 1;
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         // Invalidate pending model/voice loads and release the active scene while Dock is visible.
@@ -1775,9 +1786,10 @@ class Viewer {
     }
 
     async loadCharacter(value) {
+        const generation = ++this.viewerGeneration;
         this.stopSpinePainting();
         this.app?.start?.();
-        const loadSession = this.modelLoadSession = {};
+        const loadSession = this.modelLoadSession = { generation };
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         this.currentCharFolder = value;

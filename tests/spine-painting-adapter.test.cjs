@@ -45,7 +45,11 @@ function harness({ webgl = true, loadError = false, runtimeAvailable = true, loa
         constructor() { this.scale = 1; }
         readSkeletonData() { calls.push(['scale', this.scale]); return { findAnimation: name => ({ name }), bones: [] }; }
     }
-    class Skeleton { constructor(data) { this.data = data; this.name = 'skeleton'; } updateWorldTransform() {} }
+    class Skeleton {
+        constructor(data) { this.data = data; this.name = 'skeleton'; }
+        updateWorldTransform() {}
+        getBounds(offset, size) { offset.x = -20; offset.y = -50; size.x = 40; size.y = 70; }
+    }
     class AnimationState {
         constructor() {}
         setAnimationWith(track, animation, loop) { calls.push(['animation', track, animation.name, loop]); }
@@ -57,6 +61,7 @@ function harness({ webgl = true, loadError = false, runtimeAvailable = true, loa
         spine: runtimeAvailable ? {
             webgl: { AssetManager, SceneRenderer },
             SkeletonBinary, Skeleton, AnimationState, AnimationStateData,
+            Vector2: class { constructor(x = 0, y = 0) { this.x = x; this.y = y; } },
             AtlasAttachmentLoader: class {},
         } : undefined,
         requestAnimationFrame(callback) { const id = nextFrame++; queued.set(id, callback); return id; },
@@ -112,6 +117,7 @@ test('loads the Golden Hind descriptor as one scaled normal-loop skeleton', asyn
         animation: 'normal',
         loop: true,
         scale: 0.01,
+        camera: { fitBounds: true, zoomFactor: 0.42, invertY: true },
     };
     const adapter = new h.adapters(h.canvas, './assets/spine-probe/jinluhao_4/', descriptor);
     const started = adapter.start();
@@ -125,6 +131,9 @@ test('loads the Golden Hind descriptor as one scaled normal-loop skeleton', asyn
     assert.deepEqual(h.calls.filter(call => call[0] === 'animation'), [
         ['animation', 0, 'normal', true],
     ]);
+    assert.equal(adapter.renderer.camera.position.x, 0);
+    assert.equal(adapter.renderer.camera.position.y, 15);
+    assert.ok(adapter.renderer.camera.zoom < 0.1);
     adapter.dispose();
 });
 

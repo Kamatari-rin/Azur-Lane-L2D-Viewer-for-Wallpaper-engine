@@ -24,6 +24,7 @@ function makeViewer(storage = new Map()) {
     const viewer = vm.runInNewContext(source + '\nObject.create(Viewer.prototype)', context);
     Object.assign(viewer, {
         dockCatalog: [],
+        viewerGeneration: 0,
         staticSkinCatalog: [{
             shipId: '10117',
             skins: [
@@ -66,6 +67,21 @@ test('Golden Hind 9600032 remains one catalog entry with a dual display mode', (
     assert.equal(skins[0].skinId, '9600032');
     assert.equal(skins[0].mode, 'dual');
     assert.equal(skins[0].folder, 'golden_hind_the_pale_phantom_s_smile');
+});
+
+test('Golden Hind restores its form control after returning to Live2D', async () => {
+    const { viewer, nodes } = makeViewer();
+    viewer.dockCatalog = [{
+        shipId: '960003', skinId: '9600032',
+        displayName: 'Golden Hind - The Pale Phantom\'s Smile',
+        folder: 'golden_hind_the_pale_phantom_s_smile',
+    }];
+    viewer.loadCharacter = () => Promise.resolve();
+    assert.equal(viewer.selectUnifiedSkin('960003', '9600032'), true);
+    await Promise.resolve();
+    assert.equal(nodes.get('spineAnimationControl').hidden, false);
+    assert.equal(nodes.get('spineAnimationStatus').textContent, '');
+    assert.ok(viewer.viewerGeneration > 0);
 });
 
 test('Animation preference is read and written under the Laffey skin ID', () => {
