@@ -226,6 +226,8 @@ test('decorated card layers stay inside the card and missing layers are removed'
 test('HD portrait preview is limited to the two experimental skins and preserves card layers', async () => {
     class Element {
         constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {} }; this.hidden = false; }
+        set src(value) { this._src = new URL(value, 'http://127.0.0.1:8000/viewer/').href; }
+        get src() { return this._src; }
         appendChild(item) { item.parentNode = this; this.children.push(item); }
         append(...items) { items.forEach(item => this.appendChild(item)); }
         replaceChildren(...items) { this.children = items; }
@@ -280,12 +282,19 @@ test('HD portrait preview is limited to the two experimental skins and preserves
     const other = portraitForShip('10145');
     assert.equal(comparisonButton.hidden, false);
     comparisonButton.onclick();
-    assert.equal(napoli.src, './assets/hd-portrait-prototype/napoli-hd.png');
-    assert.equal(hind.src, './assets/hd-portrait-prototype/golden-hind-hd.png');
+    assert.equal(napoli.src, 'http://127.0.0.1:8000/viewer/assets/hd-portrait-prototype/napoli-hd.png');
+    assert.equal(hind.src, 'http://127.0.0.1:8000/viewer/assets/hd-portrait-prototype/golden-hind-hd.png');
+    napoli.onerror();
+    assert.equal(napoli.src, 'http://127.0.0.1:8000/viewer/assets/nabulesi_3/icon.png');
+    assert.equal(comparisonButton.textContent, 'Portrait comparison: HD (some originals)');
+    for (const extension of ['webp', 'jpg', 'jpeg']) {
+        napoli.onerror();
+        assert.equal(napoli.src, 'http://127.0.0.1:8000/viewer/assets/nabulesi_3/icon.' + extension);
+    }
     comparisonButton.onclick();
-    assert.equal(napoli.src, './assets/nabulesi_3/icon.png');
-    assert.equal(hind.src, './assets/golden_hind_the_pale_phantom_s_smile/icon.png');
-    assert.equal(other.src, './assets/allen_m_sumner_charming_rabbit/icon.png');
+    assert.equal(napoli.src, 'http://127.0.0.1:8000/viewer/assets/nabulesi_3/icon.png');
+    assert.equal(hind.src, 'http://127.0.0.1:8000/viewer/assets/golden_hind_the_pale_phantom_s_smile/icon.png');
+    assert.equal(other.src, 'http://127.0.0.1:8000/viewer/assets/allen_m_sumner_charming_rabbit/icon.png');
     const napoliLayers = grid.children[0].children[0].children.map(layer => layer.className);
     assert.deepEqual(napoliLayers, ['dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-class', 'dock-layer-faction', 'dock-card-name']);
 });

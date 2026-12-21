@@ -691,6 +691,7 @@ class Viewer {
                 showHdPortraits = !showHdPortraits;
                 comparisonButton.textContent = 'Portrait comparison: ' + (showHdPortraits ? 'HD' : 'Original');
                 for (const portraitImage of grid.querySelectorAll('.dock-card-portrait[data-hd-src]')) {
+                    portraitImage.dataset.showingHd = showHdPortraits ? 'true' : 'false';
                     portraitImage.src = showHdPortraits ? portraitImage.dataset.hdSrc : portraitImage.dataset.originalSrc;
                 }
             };
@@ -732,24 +733,26 @@ class Viewer {
                 let index = 0;
                 image.dataset.originalSrc = './' + candidates[0];
                 if (portraitPreview && hd) image.dataset.hdSrc = hd;
-                image.src = showHdPortraits && image.dataset.hdSrc ? image.dataset.hdSrc : image.dataset.originalSrc;
+                image.dataset.showingHd = showHdPortraits && image.dataset.hdSrc ? 'true' : 'false';
                 image.onerror = () => {
-                    if (image.dataset.hdSrc && image.src.endsWith(image.dataset.hdSrc)) {
-                        image.onerror = null;
-                        image.src = image.dataset.originalSrc;
-                        return;
-                    }
-                    index += 1;
-                    if (index < candidates.length) {
+                    if (image.dataset.showingHd === 'true') {
+                        image.dataset.showingHd = 'false';
+                        index = 0;
+                        if (comparisonButton && showHdPortraits) comparisonButton.textContent = 'Portrait comparison: HD (some originals)';
                         image.src = './' + candidates[index];
                     } else {
-                        image.onerror = null;
-                        image.removeAttribute('src');
-                        image.alt = 'Portrait unavailable';
-                        visual.dataset.portraitUnavailable = 'true';
+                        index += 1;
+                        if (index < candidates.length) {
+                            image.src = './' + candidates[index];
+                        } else {
+                            image.onerror = null;
+                            image.removeAttribute('src');
+                            image.alt = 'Portrait unavailable';
+                            visual.dataset.portraitUnavailable = 'true';
+                        }
                     }
                 };
-                image.src = './' + candidates[index];
+                image.src = image.dataset.showingHd === 'true' ? image.dataset.hdSrc : image.dataset.originalSrc;
             };
             setPortrait(portrait);
             visual.appendChild(image);

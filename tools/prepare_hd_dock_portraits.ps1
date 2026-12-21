@@ -1,8 +1,79 @@
+param(
+    [string]$PrototypeRoot
+)
+
 Add-Type -AssemblyName System.Drawing
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$prototypeRoot = Join-Path $projectRoot 'assets\hd-portrait-prototype'
+if (-not $PrototypeRoot) {
+    $PrototypeRoot = Join-Path $projectRoot 'assets\hd-portrait-prototype'
+}
+$prototypeRoot = $PrototypeRoot
 $sourceRoot = Join-Path $prototypeRoot 'source'
+$maximumSourceBytes = 52428800
+
+function Test-PortraitSource {
+    param($Portrait, [string]$Path)
+
+    $file = [System.IO.File]::OpenRead($Path)
+    try {
+        if ($file.Length -lt 33 -or $file.Length -gt $maximumSourceBytes) {
+            throw "Invalid source size for $($Portrait.SkinCode): $($file.Length) bytes."
+        }
+        $signature = New-Object byte[] 8
+        if ($file.Read($signature, 0, 8) -ne 8 -or [System.BitConverter]::ToString($signature) -ne '89-50-4E-47-0D-0A-1A-0A') {
+            throw "Source is not a PNG for $($Portrait.SkinCode)."
+        }
+    }
+    finally {
+        $file.Dispose()
+    }
+
+    $bitmap = [System.Drawing.Bitmap]::new($Path)
+    try {
+        if ($bitmap.Width -ne $Portrait.SourceWidth -or $bitmap.Height -ne $Portrait.SourceHeight) {
+            throw "Unexpected source dimensions for $($Portrait.SkinCode): $($bitmap.Width)x$($bitmap.Height)."
+        }
+    }
+    finally {
+        $bitmap.Dispose()
+    }
+}
+
+function Save-BoundedPortraitDownload {
+    param([string]$Uri, [string]$Path, [long]$MaximumBytes)
+
+    $request = [System.Net.HttpWebRequest]::Create($Uri)
+    $request.Timeout = 90000
+    $request.ReadWriteTimeout = 90000
+    $request.AllowWriteStreamBuffering = $false
+    $response = $request.GetResponse()
+    try {
+        if ($response.ContentLength -gt $MaximumBytes) {
+            throw "Download exceeds the $MaximumBytes byte limit."
+        }
+        $input = $response.GetResponseStream()
+        $output = [System.IO.File]::Create($Path)
+        try {
+            $buffer = New-Object byte[] 65536
+            [long]$total = 0
+            while (($read = $input.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $total += $read
+                if ($total -gt $MaximumBytes) {
+                    throw "Download exceeds the $MaximumBytes byte limit."
+                }
+                $output.Write($buffer, 0, $read)
+            }
+        }
+        finally {
+            $output.Dispose()
+            $input.Dispose()
+        }
+    }
+    finally {
+        $response.Dispose()
+    }
+}
 
 $portraits = @(
     @{
@@ -30,7 +101,8 @@ foreach ($portrait in $portraits) {
         New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
         $downloadPath = $portrait.Source + '.part'
         try {
-            Invoke-WebRequest -Uri $portrait.Url -OutFile $downloadPath -TimeoutSec 90
+            Save-BoundedPortraitDownload -Uri $portrait.Url -Path $downloadPath -MaximumBytes $maximumSourceBytes
+            Test-PortraitSource -Portrait $portrait -Path $downloadPath
             Move-Item -LiteralPath $downloadPath -Destination $portrait.Source
         }
         finally {
@@ -40,11 +112,9 @@ foreach ($portrait in $portraits) {
         }
     }
 
+    Test-PortraitSource -Portrait $portrait -Path $portrait.Source
     $source = [System.Drawing.Bitmap]::new($portrait.Source)
     try {
-        if ($source.Width -ne $portrait.SourceWidth -or $source.Height -ne $portrait.SourceHeight) {
-            throw "Unexpected source dimensions for $($portrait.SkinCode): $($source.Width)x$($source.Height)."
-        }
         $crop = $portrait.Crop
         if ($crop.Right -gt $source.Width -or $crop.Bottom -gt $source.Height) {
             throw "The configured crop exceeds the source bounds for $($portrait.SkinCode)."

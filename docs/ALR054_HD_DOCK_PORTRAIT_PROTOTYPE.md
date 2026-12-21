@@ -25,7 +25,7 @@ The reproducible preparation command is:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/prepare_hd_dock_portraits.ps1
 ```
 
-The script downloads only the two named JP painting sources when their ignored local copies are absent. It verifies source dimensions and crop bounds, writes temporary files, and atomically places the generated derivatives in the ignored prototype folder.
+The script downloads only the two named JP painting sources when their ignored local copies are absent. Each download is capped at 50 MiB while streaming. Before a downloaded source can enter the cache, the script checks its PNG signature, decodes it, and confirms its expected dimensions in the temporary file. Existing cached sources receive the same validation before cropping. A damaged cached source stops preparation and remains untouched for inspection. Generated derivatives are written to temporary files and then moved into the ignored prototype folder.
 
 ## A/B comparison and display checks
 
@@ -33,7 +33,7 @@ The browser comparison was captured from the local Dock using the explicit compa
 
 Visual inspection confirmed that the HD portraits render in the same card slot and the approved background, frame, icons and Japanese names remain visible. Napoli’s face and bust framing is close to the current icon. Golden Hind’s HD image has clearer face detail at DPR 2, while the visible hat and horn crop differs from the icon. An exact match would require a different source illustration or manually reconstructed composition. The provided `painting` source does not supply the same tight crop without including or clipping pose-specific details.
 
-The A/B query and button do not write to localStorage or alter the selected portrait preference. They only change the displayed image source for the two exact skin folders. Any missing HD file falls back to the existing icon.
+The A/B query and button do not write to localStorage or alter the selected portrait preference. They only change the displayed image source for the two exact skin folders. HD failure is tracked as display state instead of comparing the browser's absolute `image.src` with a relative path. A failed HD image returns to the PNG icon candidate and resumes the existing PNG, WebP, JPG, JPEG fallback chain. The comparison button reports `HD (some originals)` when an HD failure falls back to an original.
 
 ## Recommendation
 
@@ -41,8 +41,11 @@ The Napoli derivative is suitable for owner review as a visual-quality prototype
 
 ## Verification
 
-- `powershell -NoProfile -ExecutionPolicy Bypass -File tools/prepare_hd_dock_portraits.ps1` — generated both 432×576 files from the local JP paintings.
-- `node --test tests/dock-catalog.test.cjs` — 12 passed, including A/B selection, restoration of originals, scope limited to the two exact skins, and preservation of card layers.
+- `powershell -NoProfile -ExecutionPolicy Bypass -File tools/prepare_hd_dock_portraits.ps1` — generated both 432×576 files from the local JP paintings. A separate temporary-cache check confirmed damaged cached data is rejected without mutation, then two consecutive preparations passed after restoring valid sources. This exercised cached-file validation and repeat preparation without a network request.
+- `python -m unittest discover -s tests -p 'test_*.py' -v` — 36 passed.
+- `node --test` for every `tests/*.test.cjs` file — 18 passed. The Dock test models browser URL resolution to absolute URLs, triggers HD `onerror`, and checks the PNG → WebP → JPG → JPEG fallback sequence and the comparison button label.
+- `node --check js/main.js`, `node --check tests/dock-catalog.test.cjs`, Python compilation checks, PowerShell parse check, and `git diff --check` — passed.
 - Edge headless screenshot comparison — original and HD portrait for both ships at forced DPR 1 and DPR 2.
 - Edge visual inspection — confirmed card composition and the distinct framing of each HD image.
-- `git diff --check` — passed.
+
+The automated and controlled checks above were run in this workspace. HQ's review comment stated that its earlier review did not independently reproduce the browser captures or tests. The damaged-cache check used a temporary copy of the already downloaded sources. It did not simulate an oversized response from the remote host.
