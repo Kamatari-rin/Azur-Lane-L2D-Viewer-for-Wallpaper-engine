@@ -12,6 +12,8 @@
 
         #dockView { position: fixed; inset: 0; z-index: 3000; overflow-y: auto; padding: clamp(18px, 3vw, 42px); background: #0f1117; }
         #dockView[hidden] { display: none; }
+        #dockPortraitABToggle { position: fixed; top: 14px; right: 14px; z-index: 3002; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }
+        #dockPortraitABToggle[hidden] { display: none; }
         .dock-shell { width: 100%; max-width: 1440px; margin: 0 auto; }
         .dock-title { font-size: 28px; font-weight: 800; margin-bottom: 6px; }
         .dock-subtitle { color: #94a3b8; margin-bottom: 22px; text-align: center; }
@@ -666,6 +668,7 @@
 <body>
 
     <section id="dockView">
+        <button id="dockPortraitABToggle" type="button" hidden>Portrait comparison</button>
         <div class="dock-shell">
             <h1 class="dock-title" style="text-align:center">Dock</h1>
             <p class="dock-subtitle" id="dockSummary">Loading local JP Live2D ships...</p>

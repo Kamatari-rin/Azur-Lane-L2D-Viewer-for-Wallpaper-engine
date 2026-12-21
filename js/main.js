@@ -681,6 +681,20 @@ class Viewer {
             return;
         }
         const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+        const portraitPreview = Boolean(window.location && /(?:^|[?&])dockPortraitAB=1(?:&|$)/.test(window.location.search || ''));
+        const comparisonButton = document.getElementById('dockPortraitABToggle');
+        let showHdPortraits = false;
+        if (comparisonButton) {
+            comparisonButton.hidden = !portraitPreview;
+            comparisonButton.textContent = 'Portrait comparison: Original';
+            comparisonButton.onclick = () => {
+                showHdPortraits = !showHdPortraits;
+                comparisonButton.textContent = 'Portrait comparison: ' + (showHdPortraits ? 'HD' : 'Original');
+                for (const portraitImage of grid.querySelectorAll('.dock-card-portrait[data-hd-src]')) {
+                    portraitImage.src = showHdPortraits ? portraitImage.dataset.hdSrc : portraitImage.dataset.originalSrc;
+                }
+            };
+        }
         grid.replaceChildren();
         for (const [shipId, skins] of grouped) {
             const card = document.createElement('article');
@@ -709,9 +723,22 @@ class Viewer {
             image.className = 'dock-card-portrait';
             image.alt = portrait.displayName;
             const setPortrait = skin => {
+                const hd = shipId === '69902' && skin.folder === 'nabulesi_3'
+                    ? './assets/hd-portrait-prototype/napoli-hd.png'
+                    : shipId === '960003' && skin.folder === 'golden_hind_the_pale_phantom_s_smile'
+                        ? './assets/hd-portrait-prototype/golden-hind-hd.png'
+                        : null;
                 const candidates = window.DockCatalog.portraitCandidates(skin.folder);
                 let index = 0;
+                image.dataset.originalSrc = './' + candidates[0];
+                if (portraitPreview && hd) image.dataset.hdSrc = hd;
+                image.src = showHdPortraits && image.dataset.hdSrc ? image.dataset.hdSrc : image.dataset.originalSrc;
                 image.onerror = () => {
+                    if (image.dataset.hdSrc && image.src.endsWith(image.dataset.hdSrc)) {
+                        image.onerror = null;
+                        image.src = image.dataset.originalSrc;
+                        return;
+                    }
                     index += 1;
                     if (index < candidates.length) {
                         image.src = './' + candidates[index];

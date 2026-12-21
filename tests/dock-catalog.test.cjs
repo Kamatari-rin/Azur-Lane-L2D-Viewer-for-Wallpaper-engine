@@ -39,7 +39,7 @@ test('legacy ship-page modal hides every other ship', () => {
         getElementById: () => null,
     };
     const context = {
-        window: { addEventListener() {}, DockCatalog },
+        window: { addEventListener() {}, DockCatalog, location: { search: '' } },
         document,
         PIXI: { utils: {} },
     };
@@ -221,6 +221,73 @@ test('decorated card layers stay inside the card and missing layers are removed'
     assert.equal(decorated.children.at(-1).textContent, 'ナポリ');
     assert.equal(decorated.children.at(-1).className, 'dock-card-name');
     assert.equal(grid.children[2].decorated, undefined);
+});
+
+test('HD portrait preview is limited to the two experimental skins and preserves card layers', async () => {
+    class Element {
+        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {} }; this.hidden = false; }
+        appendChild(item) { item.parentNode = this; this.children.push(item); }
+        append(...items) { items.forEach(item => this.appendChild(item)); }
+        replaceChildren(...items) { this.children = items; }
+        addEventListener(name, fn) { this.listeners[name] = fn; }
+        setAttribute() {}
+        querySelectorAll(selector) {
+            const matches = [];
+            const visit = node => {
+                for (const child of node.children) {
+                    if (selector === '.dock-card-portrait[data-hd-src]' && child.className === 'dock-card-portrait' && child.dataset.hdSrc) matches.push(child);
+                    visit(child);
+                }
+            };
+            visit(this);
+            return matches;
+        }
+    }
+    const grid = new Element('div');
+    const summary = new Element('p');
+    const comparisonButton = new Element('button');
+    const catalogRows = [
+        { shipId: '69902', skinId: '699022', displayName: 'Napoli - Lost White Bird', folder: 'nabulesi_3' },
+        { shipId: '69902', skinId: '699021', displayName: 'Napoli - Dreamy Night', folder: 'napoli_dreamy_night' },
+        { shipId: '960003', skinId: '9600032', displayName: 'Golden Hind - The Pale Phantom', folder: 'golden_hind_the_pale_phantom_s_smile' },
+        { shipId: '10145', skinId: '101451', displayName: 'Allen M. Sumner - Charming Rabbit', folder: 'allen_m_sumner_charming_rabbit' },
+    ];
+    const values = new Map();
+    const context = {
+        window: { addEventListener() {}, DockCatalog, location: { search: '?dockPortraitAB=1' } },
+        document: {
+            getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? summary : id === 'dockPortraitABToggle' ? comparisonButton : null,
+            createElement: tag => new Element(tag),
+        },
+        localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+        fetch: async url => ({ ok: true, json: async () => {
+            if (url.includes('dock-catalog')) return catalogRows;
+            if (url.includes('dock-decorations')) return {
+                '69902': { background: 'bg', frame: 'frame', classIcon: 'class', factionIcon: 'faction' },
+                '960003': { background: 'bg2', frame: 'frame2', classIcon: 'class2', factionIcon: 'faction2' },
+            };
+            return {};
+        } }),
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, { dockCatalog: [], hideDock() {}, loadCharacter() {} });
+    await viewer.buildDockCatalog();
+    const portraitForShip = id => grid.children.find(card => card.children[0].children.at(-1).textContent.startsWith(id === '69902' ? 'Napoli' : id === '960003' ? 'Golden Hind' : 'Allen')).children[0].children.find(layer => layer.className === 'dock-card-portrait');
+    const napoli = portraitForShip('69902');
+    const hind = portraitForShip('960003');
+    const other = portraitForShip('10145');
+    assert.equal(comparisonButton.hidden, false);
+    comparisonButton.onclick();
+    assert.equal(napoli.src, './assets/hd-portrait-prototype/napoli-hd.png');
+    assert.equal(hind.src, './assets/hd-portrait-prototype/golden-hind-hd.png');
+    comparisonButton.onclick();
+    assert.equal(napoli.src, './assets/nabulesi_3/icon.png');
+    assert.equal(hind.src, './assets/golden_hind_the_pale_phantom_s_smile/icon.png');
+    assert.equal(other.src, './assets/allen_m_sumner_charming_rabbit/icon.png');
+    const napoliLayers = grid.children[0].children[0].children.map(layer => layer.className);
+    assert.deepEqual(napoliLayers, ['dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-class', 'dock-layer-faction', 'dock-card-name']);
 });
 
 test('viewer rarity badge maps verified metadata and hides without data', () => {
