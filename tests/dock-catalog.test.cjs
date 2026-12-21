@@ -175,7 +175,7 @@ test('static scene cleanup preserves shared Cubism textures and is idempotent', 
     const viewer = Object.create({});
     const context = {
         window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} },
-        document: { querySelector: () => ({ style: {} }) },
+        document: { getElementById: () => null, querySelector: () => ({ style: {} }) },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
