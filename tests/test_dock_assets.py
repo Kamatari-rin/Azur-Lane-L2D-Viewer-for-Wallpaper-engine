@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import get_dock_assets
+import prepare_full_dock
 from get_dock_names import load_names
 from get_dock_assets import DECORATIONS, OUTPUT_NAMES, fetch_current_metadata, load_metadata, metadata_spec, prepare
 
@@ -26,6 +27,45 @@ class FakeResponse:
 
 
 class DockAssetPreparationTests(unittest.TestCase):
+    def test_full_catalog_counts_unique_groups_and_preserves_installed_model_rows(self):
+        rows = [
+            {"groupId": 1, "templateId": 11, "name": "既存", "painting": "existing"},
+            {"groupId": "1", "templateId": 12, "name": "duplicate", "painting": "duplicate"},
+            {"groupId": 2, "templateId": 21, "name": "静的", "painting": "static"},
+        ]
+        metadata = prepare_full_dock.unique_metadata_rows(rows)
+        catalog = prepare_full_dock.make_catalog(metadata, {"1"})
+        self.assertEqual(len(metadata), 2)
+        self.assertEqual(catalog[0]["modelAvailable"], True)
+        self.assertEqual(catalog[1]["modelAvailable"], False)
+        self.assertEqual(catalog[1]["displayName"], "静的")
+        self.assertEqual(prepare_full_dock.painting_candidates(catalog[1]), ["static", "static_n", "static_g"])
+
+    def test_full_catalog_dry_run_uses_original_shipyardicon_and_separate_paths(self):
+        catalog = [
+            {"shipId": "1", "modelAvailable": False, "painting": "test_name"},
+            {"shipId": "2", "modelAvailable": True, "painting": "unused"},
+        ]
+        records = prepare_full_dock.prepare_portraits(catalog, dry_run=True)
+        self.assertTrue(records["1"]["url"].startswith("https://azlassets.nagami.moe/JP/shipyardicon/test_name.png"))
+        self.assertTrue(records["1"]["path"].startswith("assets/dock-full/portraits/"))
+        self.assertEqual(records["2"]["status"], "uses-installed-live2d-portrait")
+
+    def test_full_catalog_decoration_preparation_is_metadata_scoped_and_deduplicated(self):
+        metadata = {str(index): {"groupId": index, "name": f"Ship {index}", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0} for index in range(4)}
+        with tempfile.TemporaryDirectory() as temporary:
+            assets = Path(temporary) / "assets"
+            def write_png(_url, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(png_bytes())
+                return destination.stat().st_size
+            with patch.object(prepare_full_dock, "ASSETS", assets), patch.object(get_dock_assets, "ASSETS_DIR", assets / "dock-ui"), patch.object(get_dock_assets, "fetch_png", side_effect=write_png) as fetch:
+                decorations, manifest = prepare_full_dock.prepare_decorations(metadata)
+        self.assertEqual(fetch.call_count, 5)
+        self.assertEqual(decorations["0"], decorations["3"])
+        self.assertIn("frame", decorations["0"])
+        self.assertEqual(len(manifest["ships"]), 4)
+
     def test_jp_names_join_strictly_on_group_id(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "ships.json"
