@@ -14,12 +14,12 @@
         scale: 0.01,
         camera: {
             fitBounds: true,
-            zoomFactor: 1.16,
+            zoomFactor: 0.85,
             // The sampled visible envelope is already in the runtime's world
             // coordinates. Its centre has a positive Y value, so inverting
             // this camera would move the artwork above the viewport.
             invertY: false,
-            visibleBounds: { x: -15.879, y: -0.06, width: 34.275, height: 20.002 }
+            visibleBounds: { x: -12.879, y: -0.06, width: 34.275, height: 20.002 }
         }
     };
     let runtimePromise = null;
