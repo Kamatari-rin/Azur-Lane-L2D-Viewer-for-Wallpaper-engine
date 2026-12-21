@@ -1,7 +1,27 @@
 (function (root) {
     'use strict';
 
-    const LAYERS = ['lafei_12B', 'lafei_12T'];
+    const LAFFEY_DESCRIPTOR = {
+        layers: ['lafei_12B', 'lafei_12T'].map(name => ({ name })),
+        animation: 'normal',
+        scale: 1,
+        camera: { worldWidth: 1864, worldHeight: 1393, x: -1, y: 330 }
+    };
+    const GOLDEN_HIND_DESCRIPTOR = {
+        layers: [{ name: 'jinluhao_4' }],
+        animation: 'normal',
+        loop: true,
+        scale: 0.01,
+        camera: {
+            fitBounds: true,
+            zoomFactor: 0.85,
+            // The sampled visible envelope is already in the runtime's world
+            // coordinates. Its centre has a positive Y value, so inverting
+            // this camera would move the artwork above the viewport.
+            invertY: false,
+            visibleBounds: { x: -12.879, y: -0.06, width: 34.275, height: 20.002 }
+        }
+    };
     let runtimePromise = null;
 
     function loadRuntime() {
@@ -35,9 +55,10 @@
     }
 
     class SpinePaintingAdapter {
-        constructor(canvas, assetRoot) {
+        constructor(canvas, assetRoot, descriptor = LAFFEY_DESCRIPTOR) {
             this.canvas = canvas;
             this.assetRoot = assetRoot;
+            this.descriptor = descriptor || LAFFEY_DESCRIPTOR;
             this.runtime = root.spine;
             this.raf = 0;
             this.disposed = false;
@@ -52,6 +73,7 @@
             this.lastCanvasWidth = 0;
             this.lastCanvasHeight = 0;
             this.lastDevicePixelRatio = 0;
+            this.worldBounds = null;
             this.handleContextLost = event => {
                 event.preventDefault();
                 this.dispose();
@@ -121,9 +143,9 @@
             try {
                 this.renderer = new this.runtime.webgl.SceneRenderer(this.canvas, gl, true);
                 this.assetManager = new this.runtime.webgl.AssetManager(this.renderer.context, this.assetRoot);
-                for (const name of LAYERS) {
-                    this.assetManager.loadBinary(name + '.skel.bytes');
-                    this.assetManager.loadTextureAtlas(name + '.atlas');
+                for (const layer of this.descriptor.layers) {
+                    this.assetManager.loadBinary(layer.skeleton || layer.name + '.skel.bytes');
+                    this.assetManager.loadTextureAtlas(layer.atlas || layer.name + '.atlas');
                 }
             } catch (error) {
                 this.settleStartup(error);
@@ -144,21 +166,28 @@
                         return;
                     }
                     try {
-                        for (const name of LAYERS) {
-                            const atlas = this.assetManager.get(name + '.atlas');
-                            const binary = this.assetManager.get(name + '.skel.bytes');
-                            const data = new this.runtime.SkeletonBinary(
+                        for (const layer of this.descriptor.layers) {
+                            const name = layer.name;
+                            const atlasName = layer.atlas || name + '.atlas';
+                            const binaryName = layer.skeleton || name + '.skel.bytes';
+                            const atlas = this.assetManager.get(atlasName);
+                            const binary = this.assetManager.get(binaryName);
+                            const binaryReader = new this.runtime.SkeletonBinary(
                                 new this.runtime.AtlasAttachmentLoader(atlas)
-                            ).readSkeletonData(binary);
+                            );
+                            if (typeof this.descriptor.scale === 'number') binaryReader.scale = this.descriptor.scale;
+                            const data = binaryReader.readSkeletonData(binary);
                             const skeleton = new this.runtime.Skeleton(data);
                             const state = new this.runtime.AnimationState(
                                 new this.runtime.AnimationStateData(data)
                             );
-                            const normal = data.findAnimation('normal');
-                            if (!normal) throw new Error(name + ' has no normal animation.');
-                            state.setAnimationWith(0, normal, true);
+                            const animationName = this.descriptor.animation || 'normal';
+                            const animation = data.findAnimation(animationName);
+                            if (!animation) throw new Error(name + ' has no ' + animationName + ' animation.');
+                            state.setAnimationWith(0, animation, this.descriptor.loop !== false);
                             this.layers.push({ skeleton, state });
                         }
+                        this.worldBounds = this.measureBounds();
                         this.resize();
                         this.previousTime = performance.now();
                         this.raf = root.requestAnimationFrame(time => this.draw(time));
@@ -186,10 +215,30 @@
             if (this.canvas.height !== height) this.canvas.height = height;
             this.renderer.camera.viewportWidth = width;
             this.renderer.camera.viewportHeight = height;
-            this.renderer.camera.zoom = Math.max(1864 / width, 1393 / height) * 1.08;
-            this.renderer.camera.position.x = -1;
-            this.renderer.camera.position.y = 330;
+            const camera = this.descriptor.camera;
+            const worldBounds = camera?.visibleBounds ? {
+                offset: { x: camera.visibleBounds.x, y: camera.visibleBounds.y },
+                size: { x: camera.visibleBounds.width, y: camera.visibleBounds.height }
+            } : this.worldBounds;
+            const worldWidth = camera?.worldWidth || worldBounds?.size.x || 1864;
+            const worldHeight = camera?.worldHeight || worldBounds?.size.y || 1393;
+            const fitZoom = Math.max(worldWidth / width, worldHeight / height) * 1.08;
+            this.renderer.camera.zoom = fitZoom * (camera?.zoomFactor || 1);
+            const centerX = worldBounds ? worldBounds.offset.x + worldBounds.size.x / 2 : -1;
+            const centerY = worldBounds ? worldBounds.offset.y + worldBounds.size.y / 2 : 330;
+            this.renderer.camera.position.x = camera?.x ?? centerX;
+            this.renderer.camera.position.y = camera?.y ?? (camera?.invertY ? -centerY : centerY);
             this.renderer.camera.update();
+        }
+
+        measureBounds() {
+            const skeleton = this.layers[0]?.skeleton;
+            if (!skeleton || typeof skeleton.getBounds !== 'function') return null;
+            const offset = new this.runtime.Vector2();
+            const size = new this.runtime.Vector2();
+            skeleton.updateWorldTransform();
+            skeleton.getBounds(offset, size);
+            return { offset, size };
         }
 
         draw(now) {
@@ -233,4 +282,8 @@
     }
 
     root.SpinePaintingAdapter = SpinePaintingAdapter;
+    root.SpinePaintingDescriptors = {
+        laffey: LAFFEY_DESCRIPTOR,
+        goldenHind: GOLDEN_HIND_DESCRIPTOR
+    };
 })(typeof window !== 'undefined' ? window : globalThis);

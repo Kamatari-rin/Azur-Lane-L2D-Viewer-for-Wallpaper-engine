@@ -264,6 +264,8 @@ class Viewer {
         this.model = null;
         this.spinePainting = null;
         this.spinePaintingEnabled = false;
+        this.viewerGeneration = 0;
+        this.modeIntentRevision = 0;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
 		this.focusTarget = { x: 0, y: 0 };
         this.focusCurrent = { x: 0, y: 0 };
@@ -981,10 +983,10 @@ class Viewer {
             choice.dataset.skinId = skin.skinId;
             choice.setAttribute('aria-current', String(skin.skinId === activeId));
             choice.textContent = skin.displayName;
-            if (skin.mode === 'live2d') {
+            if (skin.mode === 'live2d' || skin.mode === 'dual') {
                 const badge = document.createElement('span');
                 badge.className = 'viewer-skin-badge';
-                badge.textContent = ' Live2D';
+                badge.textContent = skin.mode === 'dual' ? ' Live2D / Dynamic' : ' Live2D';
                 choice.appendChild(badge);
             }
             choice.addEventListener('click', () => {
@@ -1024,7 +1026,8 @@ class Viewer {
                 shipId: id,
                 skinId: key,
                 displayName: skin.name,
-                mode: key === '131172' && id === '10117' ? 'spine' : (live ? 'live2d' : 'static'),
+                mode: key === '131172' && id === '10117' ? 'spine' :
+                    (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
@@ -1042,7 +1045,7 @@ class Viewer {
                 shipId: id,
                 skinId: key,
                 displayName: skin.displayName,
-                mode: 'live2d',
+                mode: key === '9600032' && id === '960003' ? 'dual' : 'live2d',
                 folder: skin.folder,
                 imagePath: null,
                 imageAvailable: false,
@@ -1067,6 +1070,8 @@ class Viewer {
     }
 
     selectUnifiedSkin(shipId, skinId) {
+        this.viewerGeneration += 1;
+        const modeIntentRevision = ++this.modeIntentRevision;
         const id = String(shipId);
         const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(skinId));
         if (!skin) return false;
@@ -1074,7 +1079,7 @@ class Viewer {
         this.currentViewerShipId = id;
         this.stopSpinePainting();
         const animationControl = document.getElementById('spineAnimationControl');
-        if (animationControl) animationControl.hidden = skin.mode !== 'spine';
+        if (animationControl) animationControl.hidden = skin.mode !== 'spine' && skin.mode !== 'dual';
         if (skin.mode === 'live2d' && skin.folder) {
             this.currentStaticSkin = null;
             document.body.classList.remove('static-viewer-mode');
@@ -1082,6 +1087,29 @@ class Viewer {
             document.getElementById('staticViewerNotice').hidden = true;
             document.querySelector('.Canvas').style.visibility = 'visible';
             this.loadCharacter(skin.folder);
+            return true;
+        }
+        if (skin.mode === 'dual' && skin.folder) {
+            this.currentStaticSkin = null;
+            this.selectedDualSkinFolder = skin.folder;
+            document.body.classList.remove('static-viewer-mode');
+            this.showSpineAnimationControl('', 'Live2D / Dynamic');
+            const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
+            const checkbox = document.getElementById('spineAnimationCheckbox');
+            if (checkbox) checkbox.checked = saved;
+            Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
+                if (this.modeIntentRevision !== modeIntentRevision ||
+                    this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId ||
+                    document.getElementById('spineAnimationCheckbox')?.checked !== saved ||
+                    (localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true') !== saved) return;
+                this.showSpineAnimationControl('', 'Live2D / Dynamic');
+                if (saved) this.setSpineAnimationEnabled(true);
+            }).catch(() => {
+                if (this.modeIntentRevision === modeIntentRevision &&
+                    this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId) {
+                    this.showSpineAnimationControl('Live2D is unavailable.', 'Live2D / Dynamic');
+                }
+            });
             return true;
         }
         if (skin.mode === 'spine') {
@@ -1097,11 +1125,13 @@ class Viewer {
         return true;
     }
 
-    showSpineAnimationControl(message = '') {
+    showSpineAnimationControl(message = '', label = 'Animation') {
         const control = document.getElementById('spineAnimationControl');
         const status = document.getElementById('spineAnimationStatus');
+        const labelNode = document.getElementById('spineAnimationLabel');
         if (control) control.hidden = false;
         if (status) status.textContent = message;
+        if (labelNode) labelNode.textContent = label;
     }
 
     stopSpinePainting() {
@@ -1118,22 +1148,55 @@ class Viewer {
         if (control) control.hidden = true;
     }
 
+    resolveGoldenHindFolder() {
+        const selected = (this.dockCatalog || []).find(item =>
+            String(item.shipId) === '960003' && String(item.skinId) === '9600032' &&
+            typeof item.folder === 'string' && item.folder
+        );
+        return selected?.folder || this.selectedDualSkinFolder || null;
+    }
+
     setSpineAnimationEnabled(enabled) {
+        const generation = ++this.viewerGeneration;
+        const modeIntentRevision = ++this.modeIntentRevision;
         const skinId = String(this.currentUnifiedSkinId || '');
         const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
+        const isGoldenHindDual = this.currentViewerShipId === '960003' && skinId === '9600032';
         const checkbox = document.getElementById('spineAnimationCheckbox');
-        if (!isLaffeySpine) {
+        if (!isLaffeySpine && !isGoldenHindDual) {
             if (checkbox) checkbox.checked = false;
             return;
         }
         const on = Boolean(enabled);
         if (checkbox) checkbox.checked = on;
         localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
-        this.showSpineAnimationControl(on ? 'Loading local Spine animation…' : '');
+        const controlLabel = isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation';
+        this.showSpineAnimationControl(on ? 'Loading local Spine animation…' : '', controlLabel);
         this.spinePaintingEnabled = on;
         if (!on) {
             this.stopSpinePainting();
+            this.stopStaticViewerPlayback();
             localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
+            if (isGoldenHindDual) {
+                const folder = this.resolveGoldenHindFolder();
+                if (!folder) {
+                    this.fallbackSpinePainting('Golden Hind Live2D package is unavailable.');
+                    return;
+                }
+                Promise.resolve(this.loadCharacter(folder)).then(() => {
+                    if (this.modeIntentRevision === modeIntentRevision &&
+                        this.currentViewerShipId === '960003' && this.currentUnifiedSkinId === '9600032' &&
+                        document.getElementById('spineAnimationCheckbox')?.checked === false &&
+                        localStorage.getItem('spineAnimationEnabled_9600032') !== 'true') {
+                        this.showSpineAnimationControl('', 'Live2D / Dynamic');
+                    }
+                }).catch(() => {
+                    if (this.modeIntentRevision === modeIntentRevision) {
+                        this.showSpineAnimationControl('Live2D is unavailable.', 'Live2D / Dynamic');
+                    }
+                });
+                return;
+            }
             const painting = document.getElementById('staticViewerPainting');
             if (painting) painting.hidden = false;
             document.querySelector('.Canvas').style.visibility = 'hidden';
@@ -1146,14 +1209,32 @@ class Viewer {
             this.fallbackSpinePainting('Spine adapter is unavailable.');
             return;
         }
+        if (isGoldenHindDual) {
+            this.stopStaticViewerPlayback();
+            const folder = this.resolveGoldenHindFolder();
+            if (!folder) {
+                this.fallbackSpinePainting('Golden Hind Dynamic resources are unavailable.');
+                return;
+            }
+            this.clearModelForStaticView();
+            this.currentCharFolder = folder;
+            this.currentStaticSkin = null;
+            this.spinePaintingEnabled = true;
+            if (checkbox) checkbox.checked = true;
+            document.body.classList.remove('static-viewer-mode');
+        }
         const canvas = document.createElement('canvas');
         canvas.className = 'spine-painting-canvas';
         canvas.setAttribute('aria-hidden', 'true');
         document.querySelector('.Canvas').appendChild(canvas);
-        const adapter = new adapterClass(canvas, './assets/spine-probe/lafei_12/');
+        const descriptor = isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
+            window.SpinePaintingDescriptors?.laffey;
+        const assetRoot = isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' :
+            './assets/spine-probe/lafei_12/';
+        const adapter = new adapterClass(canvas, assetRoot, descriptor);
         this.spinePainting = adapter;
         adapter.onContextLost = () => {
-            if (this.spinePainting === adapter) {
+            if (this.viewerGeneration === generation && this.spinePainting === adapter) {
                 this.fallbackSpinePainting('WebGL was lost. Showing the static illustration.');
             }
         };
@@ -1162,27 +1243,46 @@ class Viewer {
         const painting = document.getElementById('staticViewerPainting');
         if (painting) painting.hidden = true;
         adapter.start().then(() => {
-            if (this.spinePainting !== adapter || !this.spinePaintingEnabled) {
+            if (this.viewerGeneration !== generation || this.spinePainting !== adapter || !this.spinePaintingEnabled) {
                 adapter.dispose();
                 return;
             }
-            this.showSpineAnimationControl('Spine 3.8.99 · normal loop');
+            this.showSpineAnimationControl('Spine 3.8.99 · normal loop', controlLabel);
         }).catch(error => {
-            if (this.spinePainting !== adapter) return;
+            if (this.viewerGeneration !== generation || this.spinePainting !== adapter) return;
             console.warn('Laffey Spine animation unavailable. Showing the static JP illustration.', error);
             this.fallbackSpinePainting('Animation unavailable. Showing the static illustration.');
         });
     }
 
     fallbackSpinePainting(message) {
+        const modeIntentRevision = ++this.modeIntentRevision;
+        const isGoldenHindDual = this.currentViewerShipId === '960003' &&
+            String(this.currentUnifiedSkinId) === '9600032';
         this.stopSpinePainting();
-        localStorage.setItem('spineAnimationEnabled_131172', 'false');
+        localStorage.setItem('spineAnimationEnabled_' + String(this.currentUnifiedSkinId || ''), 'false');
         const checkbox = document.getElementById('spineAnimationCheckbox');
         if (checkbox) checkbox.checked = false;
+        if (isGoldenHindDual) {
+            const folder = this.resolveGoldenHindFolder();
+            if (!folder) {
+                this.showSpineAnimationControl(message, 'Live2D / Dynamic');
+                return;
+            }
+            Promise.resolve(this.loadCharacter(folder)).then(() => {
+                if (this.modeIntentRevision === modeIntentRevision &&
+                    this.currentViewerShipId === '960003' && this.currentUnifiedSkinId === '9600032') {
+                    this.showSpineAnimationControl(message, 'Live2D / Dynamic');
+                }
+            }).catch(() => {});
+            return;
+        }
         const painting = document.getElementById('staticViewerPainting');
         if (painting) painting.hidden = false;
         document.querySelector('.Canvas').style.visibility = 'hidden';
-        this.showSpineAnimationControl(message);
+        this.showSpineAnimationControl(message,
+            this.currentViewerShipId === '960003' && String(this.currentUnifiedSkinId) === '9600032'
+                ? 'Live2D / Dynamic' : 'Animation');
     }
 
     stopStaticViewerPlayback() {
@@ -1191,6 +1291,11 @@ class Viewer {
     }
 
     clearModelForStaticView() {
+        // Invalidate an in-flight Cubism load before disposing the current
+        // model. Otherwise a request started for Live2D can install a model
+        // after Dynamic has already taken over the canvas.
+        this.modelLoadSession = {};
+        this.voiceSession = this.modelLoadSession;
         this.stopSpinePainting();
         this.app?.stop?.();
         if (this._nagamiTicker) {
@@ -1318,6 +1423,8 @@ class Viewer {
         if (back) back.hidden = false;
     }
     showDock() {
+        this.viewerGeneration += 1;
+        this.modeIntentRevision += 1;
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         // Invalidate pending model/voice loads and release the active scene while Dock is visible.
@@ -1731,9 +1838,10 @@ class Viewer {
     }
 
     async loadCharacter(value) {
+        const generation = ++this.viewerGeneration;
         this.stopSpinePainting();
         this.app?.start?.();
-        const loadSession = this.modelLoadSession = {};
+        const loadSession = this.modelLoadSession = { generation };
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         this.currentCharFolder = value;
