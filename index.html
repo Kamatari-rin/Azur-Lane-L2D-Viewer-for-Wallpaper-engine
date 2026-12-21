@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:,">
     <title>Azur Lane Live2D Viewer</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
@@ -37,10 +38,47 @@
         .dock-layer-class { top: 9%; left: 3%; max-width: 27%; height: auto; z-index: 4; }
         .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
-        .dock-card-model-status { position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; padding: 4px; background: rgba(15, 23, 42, 0.9); color: #cbd5e1; font-size: clamp(9px, 6cqw, 12px); text-align: center; }
-        .ship-option-row { display: grid; gap: 6px; margin: 0 0 8px; }
-        .ship-option-row label { color: #94a3b8; font-size: 11px; font-weight: 700; text-align: left; }
-        .ship-option-row select { width: 100%; margin: 0; }
+        #staticViewerPainting { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; object-fit: contain; pointer-events: none; }
+        #staticViewerPainting[hidden] { display: none; }
+        :root { --sidebar: min(340px, calc(100vw - 52px)); --rail: clamp(218px, 16vw, 260px); }
+        #skinRail {
+            position: fixed; top: 54px; right: var(--sidebar); z-index: 998;
+            width: var(--rail); color: #eef6ff; background: rgb(14 22 36 / 74%);
+            backdrop-filter: blur(14px); border: 1px solid #ffffff21; border-radius: 12px 0 0 12px;
+        }
+        #skinRail.collapsed { width: 0; border: 0; }
+        #sidebar.collapsed ~ #skinRail { display: none; }
+        #skinRailToggle {
+            position: absolute; right: 100%; top: 12px; padding: 10px 7px;
+            writing-mode: vertical-rl; letter-spacing: 1px; border-radius: 8px 0 0 8px;
+            background: rgb(15 26 43 / 84%); border: 1px solid #ffffff30; color: #e0f2fe; cursor: pointer;
+        }
+        #skinRailContent { padding: 9px; }
+        #skinRailContent header { padding: 2px 6px 8px; color: #bae6fd; font-size: 12px; font-weight: 600; }
+        .viewer-skin-list {
+            display: grid; gap: 3px; max-height: min(58vh, 420px); overflow-y: auto;
+            overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #94a3b866 transparent;
+        }
+        .viewer-skin-row { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: stretch; }
+        .viewer-skin-choice, .viewer-skin-default {
+            padding: 6px; border: 1px solid transparent; border-radius: 6px; background: #ffffff08;
+            color: #f1f5f9; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+        }
+        .viewer-skin-choice { display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+        .viewer-skin-choice > :first-child { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+        .viewer-skin-default { background: transparent; color: #cbd5e1; font-size: 16px; padding: 3px; text-align: center; }
+        #skinRail button:hover { background-color: #ffffff22; }
+        #skinRail button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
+        .viewer-skin-choice[aria-current="true"] { border-color: #7dd3fc88; background: #0284c744; }
+        .viewer-skin-default[aria-pressed="true"] { color: #fcd34d; }
+        .viewer-skin-badge { margin-left: 5px; color: #7dd3fc; font-size: 10px; font-weight: 700; }
+        @media (max-width: 620px) {
+            body:has(#skinRail:not(.collapsed, [hidden])) #sidebar { visibility: hidden; }
+            #skinRail:not(.collapsed) { right: 0; width: min(260px, 80vw); }
+        }
+        .static-viewer-mode #viewerModelSettings, .static-viewer-mode #tab-animations-button, .static-viewer-mode #tab-animations { display: none !important; }
+        #staticViewerNotice { position: fixed; left: 50%; bottom: 18px; z-index: 5; transform: translateX(-50%); max-width: min(620px, 90vw); padding: 9px 14px; border: 1px solid #92400e; border-radius: 7px; background: rgba(30, 20, 10, .9); color: #fde68a; text-align: center; }
+        #viewerQuoteStatus { padding: 8px; color: #fbbf24; }
         @media (max-width: 560px) {
             #dockView { padding: 14px 10px 22px; }
             .dock-density-controls { margin-bottom: 10px; }
@@ -69,8 +107,8 @@
 
         /* Nagami.moe Style Sidebar */
         #sidebar {
-            position: fixed; top: 0; right: 0; width: 340px; height: 100vh; z-index: 1000;
-            background: #14171f; border-left: 1px solid #232836;
+            position: fixed; top: 0; right: 0; width: var(--sidebar); height: 100vh; z-index: 1000;
+            background: rgb(16 21 32 / 86%); backdrop-filter: blur(14px); border-left: 1px solid #ffffff1c;
             display: flex; flex-direction: column; padding: 54px 16px 16px 16px;
             transition: transform 0.25s ease; box-shadow: -8px 0 24px rgba(0,0,0,0.5);
         }
@@ -80,8 +118,8 @@
 
         /* Select Live2D Button */
         #openCharModalBtn {
-            width: 100%; background: #26a9e0; color: #0b131e; border: none; border-radius: 6px;
-            padding: 11px 14px; font-size: 15px; font-weight: 700; cursor: pointer;
+            width: 100%; background: #38bdf826; color: #e0f2fe; border: 1px solid #7dd3fc44; border-radius: 6px;
+            padding: 8px 12px; font-size: 15px; font-weight: 700; cursor: pointer;
             transition: background 0.15s; margin-bottom: 14px; text-align: center;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         }
@@ -230,12 +268,12 @@
 		.quote-card {
 			position: relative;
 			overflow: hidden;
-			background: #1e222d;
+			background: #ffffff0c;
 			color: #f1f5f9;
-			border: 1px solid #2b303e;
-			border-left: 4px solid #64748b; /* Standard: Grau */
+			border: 1px solid #ffffff17;
+			border-left: 3px solid #64748b; /* Standard: Grau */
 			border-radius: 4px;
-			padding: 10px 12px;
+			padding: 8px 9px;
 			text-align: left;
 			font-size: 13px;
 			font-weight: 600;
@@ -369,11 +407,11 @@
 		}
 
 		.anim-btn {
-			background: #1e222d;
+			background: #ffffff0c;
 			color: #f1f5f9;
-			border: 1px solid #2b303e;
+			border: 1px solid #ffffff17;
 			border-radius: 6px;
-			padding: 10px 12px;
+			padding: 8px 9px;
 			text-align: left;
 			font-size: 13px;
 			font-weight: 600;
@@ -392,10 +430,10 @@
 		}
 		#l2d-subtitle {
 			position: fixed;
-			bottom: 85px;
-			left: calc(50% - 170px);
+			bottom: 28px;
+			left: calc((100vw - var(--sidebar)) / 2);
 			transform: translateX(-50%);
-			width: min(820px, calc(100vw - 380px));
+			width: min(820px, calc(100vw - var(--sidebar) - 32px));
 			min-height: 76px;
 			display: flex;
 			align-items: center;
@@ -404,7 +442,7 @@
 			backdrop-filter: blur(10px);
 			-webkit-backdrop-filter: blur(10px);
 			color: #ffffff;
-			padding: 24px 42px;
+			padding: 16px 24px;
 			border-radius: 16px;
 			border: 1px solid rgba(255, 255, 255, 0.14);
 			box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
@@ -420,7 +458,14 @@
 			box-sizing: border-box;
 		}
 
-		#sidebar.collapsed ~ #l2d-subtitle {
+		#skinRail:not(.collapsed, [hidden]) ~ #l2d-subtitle {
+            left: calc((100vw - var(--sidebar) - var(--rail)) / 2);
+            width: min(820px, calc(100vw - var(--sidebar) - var(--rail) - 32px));
+        }
+        @media (max-width: 700px) {
+            body #l2d-subtitle { left: 50% !important; width: 94vw !important; font-size: 15px; bottom: 8px; }
+        }
+        #sidebar.collapsed ~ #l2d-subtitle {
 			left: 50%;
 			width: min(860px, 85vw);
 		}
@@ -456,7 +501,7 @@
 
         /* Action Buttons */
         .action-btn {
-            width: 100%; background: #222632; border: 1px solid #32384a; color: #e2e8f0;
+            width: 100%; background: #ffffff09; border: 1px solid #ffffff20; color: #e2e8f0;
             padding: 9px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer;
             margin-top: 8px; transition: 0.15s;
         }
@@ -529,7 +574,7 @@
 			display: flex;
 			flex-direction: column;
 			background: #1b1f2a;
-			border: 1px solid #2b303e;
+			border: 1px solid #ffffff17;
 			border-radius: 10px;
 			overflow: hidden;
 			cursor: pointer;
@@ -688,30 +733,34 @@
     <button id="dockBackBtn" hidden>← Dock</button>
 
     <div id="backgroundImagePosition">
-        <img id="backgroundImage" class="backgroundimage" src="./assets/bg/zgreen.png" alt="bg">
+        <img id="backgroundImage" class="backgroundimage" alt="bg">
     </div>
     <div class="Canvas"></div>
+    <img id="staticViewerPainting" hidden alt="">
+    <div id="staticViewerNotice" hidden>Full skin illustration is not prepared locally. Showing the Dock portrait.</div>
 
     <button id="toggleSidebarBtn">☰ UI</button>
 
     <aside id="sidebar">
         <button id="openCharModalBtn">Select Live2D</button>
-        <div class="ship-option-row">
-            <label for="shipSkinSelect">Live2D skin</label>
-            <select id="shipSkinSelect" class="action-btn" aria-label="Live2D skin for selected ship" hidden></select>
-        </div>
-        <div class="ship-option-row">
-            <label for="dockPortraitSelect">Dock portrait</label>
-            <select id="dockPortraitSelect" class="action-btn" aria-label="Dock portrait for selected ship" hidden></select>
-        </div>
-
         <div class="tab-bar">
             <button class="tab-btn active" data-tab="tab-viewer">Viewer</button>
             <button class="tab-btn" data-tab="tab-quotes">Quotes</button>
-            <button class="tab-btn" data-tab="tab-animations">Animations</button>
+            <button id="tab-animations-button" class="tab-btn" data-tab="tab-animations">Animations</button>
         </div>
 
         <div id="tab-viewer" class="tab-pane active">
+            <div class="sec-title">Volume</div>
+            <div class="slider-row">
+                <label>Voice</label>
+                <input type="range" id="voiceVolumeSlider" min="0" max="100" value="70">
+                <span class="slider-val" id="voiceVolumeVal">70</span>
+            </div>
+            <div class="toggle-item">
+                <span>Subtitles</span>
+                <label class="switch"><input type="checkbox" id="showSubtitlesCheckbox" checked><span class="slider"></span></label>
+            </div>
+        <div id="viewerModelSettings">
             <div class="sec-title">Playback</div>
         <div class="toggle-grid">
             <div class="toggle-item">
@@ -742,20 +791,10 @@
                 <span>Oath Mode</span>
                 <label class="switch"><input type="checkbox" id="oathModeCheckbox"><span class="slider"></span></label>
             </div>
-            <div class="toggle-item">
-                <span>Subtitles</span>
-                <label class="switch"><input type="checkbox" id="showSubtitlesCheckbox" checked><span class="slider"></span></label>
-            </div>
+
 
         </div>
-            <div class="sec-title">Volume &amp; Scale</div>
-			
-            <div class="slider-row">
-                <label>Voice</label>
-                <input type="range" id="voiceVolumeSlider" min="0" max="100" value="70">
-                <span class="slider-val" id="voiceVolumeVal">70</span>
-            </div>
-			
+            <div class="sec-title">Scale &amp; Actions</div>
             <div class="slider-row">
                 <label>Model Size</label>
                 <input type="range" id="modelSizeSlider" min="20" max="200" value="100">
@@ -775,6 +814,7 @@
             <button class="action-btn" onclick="reloadAnimation()">Reload Animation</button>
             <button class="action-btn" onclick="localStorage.clear(); location.reload();">Reset All Settings</button>
         </div>
+        </div>
 
         <div id="tab-quotes" class="tab-pane">
             <div class="quotes-header">
@@ -784,6 +824,7 @@
                     <span class="legend-item"><span class="legend-bar default"></span>Default</span>
                 </div>
             </div>
+            <p id="viewerQuoteStatus" role="status" hidden></p>
             <div id="quotesGrid"></div>
             <div class="local-voice-heading">
                 <div class="sec-title" style="margin: 0;">Local Japanese voices</div>
@@ -794,6 +835,13 @@
 
         <div id="tab-animations" class="tab-pane">
             <div class="selectAnimation"></div>
+        </div>
+    </aside>
+    <aside id="skinRail" aria-label="JP skins" hidden>
+        <button id="skinRailToggle" aria-controls="skinRailContent" aria-expanded="true">Skins</button>
+        <div id="skinRailContent">
+            <header>JP skins</header>
+            <div id="viewerSkinList" class="viewer-skin-list"></div>
         </div>
     </aside>
     <div id="shipRarityBadge" hidden aria-live="polite" aria-label="Ship rarity"></div>
