@@ -23,6 +23,7 @@ GITHUB_API = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/ma
 RAW_BASE = "https://raw.githubusercontent.com/AzurLaneTools/AzurLaneData/{revision}/JP/ShareCfg/ship_skin_template.json"
 HEADERS = {"User-Agent": "ALR-057 local JP skin preparation", "Referer": "https://azurlane.nagami.moe"}
 MAX_IMAGE_BYTES = 48 * 1024 * 1024
+MAX_DOCK_ICON_BYTES = 8 * 1024 * 1024
 MAX_AUDIO_BYTES = 24 * 1024 * 1024
 SAMPLE_SHIPS = ("10000", "10102", "10117")
 
@@ -53,6 +54,14 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 def valid_image(data: bytes) -> bool:
     return len(data) <= MAX_IMAGE_BYTES and png_dimensions(data) is not None
+
+
+def dock_icon_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Accept only complete, transparent original JP shipyard icons."""
+    if len(data) > MAX_DOCK_ICON_BYTES or len(data) < 26 or data[25] != 6:
+        return None
+    dimensions = png_dimensions(data)
+    return dimensions if dimensions == (216, 288) else None
 
 
 def valid_ogg(data: bytes) -> bool:
@@ -137,12 +146,17 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             ship["name"] = row.get("name") or ship["name"]
         image_rel = f"assets/static-skins/images/{painting}.png"
         image_url = f"{ASSET_BASE}/JP/painting/{painting}.png"
+        portrait_rel = f"assets/static-skins/dock-icons/{painting}.png"
+        portrait_url = f"{ASSET_BASE}/JP/shipyardicon/{painting}.png"
         skin = {
             "skinId": skin_id,
             "name": row.get("name") or f"Skin {skin_id}",
             "painting": painting,
             "imagePath": image_rel,
             "imageSource": image_url,
+            "dockPortraitPath": portrait_rel,
+            "dockPortraitSource": portrait_url,
+            "dockPortraitAvailable": False,
             "kind": "live2d" if bool(row.get("l2d_animations")) else "static",
             "isDefault": row.get("group_index") == 0,
             "voices": [],
@@ -171,6 +185,13 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
                     continue
             skin["voices"].append(voice)
         if download:
+            try:
+                portrait_bytes = local_media(ROOT / portrait_rel, portrait_url, MAX_DOCK_ICON_BYTES, dock_icon_dimensions)
+                skin["dockPortraitAvailable"] = True
+                skin["dockPortraitWidth"], skin["dockPortraitHeight"] = dock_icon_dimensions(portrait_bytes)
+                skin["dockPortraitSha256"] = hashlib.sha256(portrait_bytes).hexdigest()
+            except (OSError, ValueError, urllib.error.URLError):
+                skin["dockPortraitAvailable"] = False
             image_path = ROOT / image_rel
             try:
                 image_bytes = local_media(image_path, image_url, MAX_IMAGE_BYTES, valid_image)
@@ -187,6 +208,7 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             "skinCatalog": f"https://github.com/AzurLaneTools/AzurLaneData/blob/{revision}/JP/ShareCfg/ship_skin_template.json",
             "voiceMetadata": f"{DATA_BASE}/voices/JP/<skinId>.json",
             "painting": f"{ASSET_BASE}/JP/painting/<painting>.png",
+            "shipyardIcon": f"{ASSET_BASE}/JP/shipyardicon/<painting>.png",
             "voiceAudio": f"{ASSET_BASE}/JP/voicelines/<cue>.ogg",
             "revision": revision,
         },

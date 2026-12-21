@@ -87,6 +87,114 @@ test('unified skin default preference overrides base and remains per ship', () =
     assert.equal(values.get('viewerDefaultSkin_1'), '102');
 });
 
+test('default skin selects its matching Dock icon and falls back without changing legacy settings', () => {
+    const values = new Map([
+        ['viewerDefaultSkin_1', '11'],
+        ['dockPortrait_1', 'other'],
+        ['viewerDefaultSkin_2', 'stale-id'],
+        ['dockPortrait_2', 'legacy-two'],
+    ]);
+    const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.dockCatalog = [
+        { shipId: '1', skinId: '11', displayName: 'Ship - Installed', folder: 'installed' },
+        { shipId: '1', skinId: '13', displayName: 'Ship - Other L2D', folder: 'other' },
+    ];
+    viewer.staticSkinCatalog = [{ shipId: '1', skins: [
+        { skinId: '11', name: 'Installed', isDefault: true, dockPortraitPath: 'assets/static-skins/dock-icons/base.png', dockPortraitAvailable: true, voices: [] },
+        { skinId: '12', name: 'Ordinary', dockPortraitPath: 'assets/static-skins/dock-icons/ordinary.png', dockPortraitAvailable: false, voices: [] },
+        { skinId: '13', name: 'L2D', dockPortraitPath: 'assets/static-skins/dock-icons/l2d.png', dockPortraitAvailable: true, voices: [] },
+    ] }];
+    viewer.fullDockNames = { '1': 'JP Ship', '2': 'JP Other' };
+    let resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
+    values.set('viewerDefaultSkin_1', '12');
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.skinId, '12');
+    assert.deepEqual(Array.from(resolution.paths), [
+        'assets/other/icon.png', 'assets/other/icon.webp', 'assets/other/icon.jpg', 'assets/other/icon.jpeg',
+    ]);
+    values.set('viewerDefaultSkin_1', '13');
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.skinId, '13');
+    assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/l2d.png');
+    values.delete('viewerDefaultSkin_1');
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.skinId, null);
+    assert.equal(resolution.paths[0], 'assets/other/icon.png');
+    values.set('viewerDefaultSkin_1', '11');
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
+    values.set('viewerDefaultSkin_2', 'stale-id');
+    resolution = viewer.dockPortraitResolution('2', [], 'assets/dock-full/2.png');
+    assert.equal(resolution.skinId, null);
+    assert.deepEqual(Array.from(resolution.paths), ['assets/dock-full/2.png']);
+    assert.equal(values.get('dockPortrait_1'), 'other');
+    assert.equal(values.get('dockPortrait_2'), 'legacy-two');
+    assert.equal(values.get('viewerDefaultSkin_1'), '11');
+    assert.equal(values.get('viewerDefaultSkin_2'), 'stale-id');
+});
+
+test('static default-skin icon is applied to its Dock card while other ships use old portraits', async () => {
+    class Element {
+        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {} }; }
+        appendChild(item) { item.parentNode = this; this.children.push(item); }
+        append(...items) { items.forEach(item => this.appendChild(item)); }
+        replaceChildren(...items) { this.children = items; }
+        addEventListener(name, fn) { this.listeners[name] = fn; }
+        setAttribute(name, value) { this[name] = value; }
+        removeAttribute(name) { delete this[name]; }
+    }
+    const grid = new Element('div');
+    const values = new Map([['viewerDefaultSkin_2', '21']]);
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: { getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? new Element('p') : null, createElement: tag => new Element(tag) },
+        localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+        PIXI: { utils: {} },
+        fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? [
+            { shipId: '2', displayName: 'Other Ship', portraitPath: 'assets/dock-full/2.png' },
+            { shipId: '3', displayName: 'Untouched Ship', portraitPath: 'assets/dock-full/3.png' },
+        ] : url.includes('static-skin-catalog') ? { ships: [{ shipId: '2', skins: [
+            { skinId: '21', name: '普通', dockPortraitPath: 'assets/static-skins/dock-icons/painting.png', dockPortraitAvailable: true, voices: [] },
+        ] }] } : [] }),
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.dockCatalog = [];
+    await viewer.buildDockCatalog();
+    assert.equal(grid.children[0].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/static-skins/dock-icons/painting.png');
+    assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/3.png');
+});
+
+test('static scene cleanup preserves shared Cubism textures and is idempotent', () => {
+    const calls = [];
+    const model = { destroy: options => calls.push(['destroy', options]) };
+    const viewer = Object.create({});
+    const context = {
+        window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} },
+        document: { querySelector: () => ({ style: {} }) },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(target, {
+        app: { ticker: { remove: () => calls.push(['ticker']) }, stage: { removeChild: () => calls.push(['remove']) } },
+        _nagamiTicker: () => {}, nagamiController: { destroy: () => calls.push(['controller']) }, model,
+    });
+    target.clearModelForStaticView();
+    target.clearModelForStaticView();
+    assert.equal(target.model, null);
+    assert.equal(calls.filter(([name]) => name === 'destroy').length, 1);
+    const destroyOptions = calls.find(([name]) => name === 'destroy')[1];
+    assert.equal(destroyOptions.children, true);
+    assert.equal(destroyOptions.texture, false);
+    assert.equal(destroyOptions.baseTexture, false);
+    assert.match(source, /this\.model\.destroy\(\{ children: true, texture: false, baseTexture: false \}\)/);
+    assert.match(source, /model\.destroy\(\{ children: true, texture: false, baseTexture: false \}\)/);
+});
+
 test('unified skin list labels installed Live2D and stores a ship-specific default', () => {
     class Element {
         constructor() { this.children = []; this.attributes = {}; this.dataset = {}; }
@@ -284,7 +392,7 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
     }
     const grid = new Element('div');
     const summary = new Element('p');
-    const values = new Map([['selectedSkin_1', 'a2']]);
+    const values = new Map([['selectedSkin_1', 'a2'], ['viewerDefaultSkin_1', '102']]);
     const localStorage = {
         getItem: key => values.get(key) ?? null,
         setItem: (key, value) => values.set(key, value),
@@ -309,7 +417,8 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
     assert.equal(shipA.children.length, 1);
     assert.equal(shipA.children[0].children.at(-1).className, 'dock-card-name');
     const portrait = shipA.children[0].children[0];
-    for (let i = 0; i < 4; i += 1) portrait.onerror();
+    assert.equal(portrait.src, './assets/a2/icon.png');
+    for (let i = 0; i < 8; i += 1) portrait.onerror();
     assert.equal(portrait.alt, 'Portrait unavailable');
     assert.equal(shipA.children[0].dataset.portraitUnavailable, 'true');
     shipA.listeners.click();

@@ -728,9 +728,7 @@ class Viewer {
             card.setAttribute('role', 'button');
             if (window.DockCatalog.decorationForShip(shipId, this.dockDecorations)) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
-            const folders = skins.map(skin => skin.folder);
-            const portraitFolder = window.DockCatalog.getPreference(localStorage, 'dockPortrait_' + shipId, skins[0].folder, folders);
-            const portrait = skins.find(skin => skin.folder === portraitFolder) || skins[0];
+            const portrait = this.dockPortraitResolution(shipId, skins, null);
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
             const decoration = window.DockCatalog.decorationForShip(shipId, this.dockDecorations);
@@ -752,23 +750,7 @@ class Viewer {
             image.alt = portrait.displayName;
             image.loading = 'lazy';
             image.decoding = 'async';
-            const setPortrait = skin => {
-                const candidates = window.DockCatalog.portraitCandidates(skin.folder);
-                let index = 0;
-                image.onerror = () => {
-                    index += 1;
-                    if (index < candidates.length) {
-                        image.src = './' + candidates[index];
-                    } else {
-                        image.onerror = null;
-                        image.removeAttribute('src');
-                        image.alt = 'Portrait unavailable';
-                        visual.dataset.portraitUnavailable = 'true';
-                    }
-                };
-                image.src = './' + candidates[index];
-            };
-            setPortrait(portrait);
+            this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
             visual.appendChild(image);
             appendDecorationImage(decoration?.frame, 'dock-layer-frame');
             appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
@@ -822,17 +804,8 @@ class Viewer {
             image.alt = fullNames[shipId] || item.displayName;
             image.loading = 'lazy';
             image.decoding = 'async';
-            if (item.portraitPath) {
-                image.src = './' + item.portraitPath;
-                image.onerror = () => {
-                    image.removeAttribute('src');
-                    image.alt = 'Portrait unavailable';
-                    visual.dataset.portraitUnavailable = 'true';
-                };
-            } else {
-                image.alt = 'Portrait unavailable';
-                visual.dataset.portraitUnavailable = 'true';
-            }
+            const portrait = this.dockPortraitResolution(shipId, [], item.portraitPath);
+            this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
             visual.appendChild(image);
             appendStaticLayer(decoration.frame, 'dock-layer-frame');
             appendStaticLayer(decoration.classIcon, 'dock-layer-class');
@@ -857,6 +830,62 @@ class Viewer {
         }
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
+    }
+
+    dockPortraitResolution(shipId, installedSkins, fallbackPath) {
+        const id = String(shipId);
+        const skins = this.unifiedSkinsForShip(id);
+        const defaultId = localStorage.getItem('viewerDefaultSkin_' + id);
+        const selected = skins.find(skin => skin.skinId === defaultId);
+        let preferredPaths = [];
+        if (selected?.dockPortraitAvailable === true &&
+            /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || '')) {
+            preferredPaths = [selected.dockPortraitPath];
+        } else if (selected?.mode === 'live2d' && selected.folder) {
+            preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);
+        }
+
+        let fallbackPaths = [];
+        if (installedSkins.length) {
+            const folders = installedSkins.map(skin => skin.folder);
+            const legacyFolder = window.DockCatalog.getPreference(
+                localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
+            );
+            fallbackPaths = window.DockCatalog.portraitCandidates(legacyFolder);
+        } else if (fallbackPath) {
+            fallbackPaths = [fallbackPath];
+        }
+
+        const displayName = selected?.displayName ||
+            installedSkins[0]?.displayName || this.fullDockNames?.[id] || id;
+        return {
+            skinId: selected?.skinId || null,
+            displayName,
+            paths: [...new Set([...preferredPaths, ...fallbackPaths])],
+        };
+    }
+
+    setDockPortraitImage(image, visual, paths, displayName) {
+        const candidates = Array.isArray(paths) ? paths.filter(path => typeof path === 'string' && path) : [];
+        let index = 0;
+        image.alt = displayName;
+        image.onerror = () => {
+            index += 1;
+            if (index < candidates.length) {
+                image.src = './' + candidates[index];
+                return;
+            }
+            image.onerror = null;
+            image.removeAttribute('src');
+            image.alt = 'Portrait unavailable';
+            visual.dataset.portraitUnavailable = 'true';
+        };
+        if (candidates.length) image.src = './' + candidates[0];
+        else {
+            image.removeAttribute('src');
+            image.alt = 'Portrait unavailable';
+            visual.dataset.portraitUnavailable = 'true';
+        }
     }
 
     setDockDensity(density) {
@@ -928,26 +957,6 @@ class Viewer {
     populateShipSkinSelect(shipId) {
         this.currentViewerShipId = String(shipId);
         const skins = this.unifiedSkinsForShip(shipId);
-        const portraitSelect = document.getElementById('dockPortraitSelect');
-        if (portraitSelect) {
-            const installed = window.DockCatalog.skinsForShip(this.dockCatalog, shipId);
-            const portraitFolder = window.DockCatalog.getPreference(
-                localStorage, 'dockPortrait_' + shipId, installed[0]?.folder || '', installed.map(skin => skin.folder)
-            );
-            portraitSelect.replaceChildren();
-            for (const skin of installed) {
-                const option = document.createElement('option');
-                option.value = skin.folder;
-                option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
-                option.selected = skin.folder === portraitFolder;
-                portraitSelect.appendChild(option);
-            }
-            portraitSelect.hidden = installed.length === 0;
-        }
-        if (portraitSelect) portraitSelect.onchange = () => {
-            if (!portraitSelect.value) return;
-            window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, portraitSelect.value);
-        };
         const list = document.getElementById('viewerSkinList');
         const rail = document.getElementById('skinRail');
         if (rail) rail.hidden = !skins.length;
@@ -1010,6 +1019,8 @@ class Viewer {
                 folder: live?.folder || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
+                dockPortraitPath: skin.dockPortraitPath || null,
+                dockPortraitAvailable: skin.dockPortraitAvailable === true,
                 isDefault: skin.isDefault === true,
                 voices: live ? [] : this.staticQuotes(prepared, skin)
             });
@@ -1083,7 +1094,7 @@ class Viewer {
             const model = this.model;
             this.model = null;
             try { this.app.stage.removeChild(model); } catch (_) {}
-            try { model.destroy({ children: true }); } catch (_) {}
+            try { model.destroy({ children: true, texture: false, baseTexture: false }); } catch (_) {}
         }
     }
 

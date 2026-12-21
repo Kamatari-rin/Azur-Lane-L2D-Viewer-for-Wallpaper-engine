@@ -76,12 +76,9 @@
             body:has(#skinRail:not(.collapsed, [hidden])) #sidebar { visibility: hidden; }
             #skinRail:not(.collapsed) { right: 0; width: min(260px, 80vw); }
         }
-        .static-viewer-mode #viewerModelSettings, .static-viewer-mode #tab-animations-button, .static-viewer-mode #tab-animations, .static-viewer-mode #dockPortraitRow { display: none !important; }
+        .static-viewer-mode #viewerModelSettings, .static-viewer-mode #tab-animations-button, .static-viewer-mode #tab-animations { display: none !important; }
         #staticViewerNotice { position: fixed; left: 50%; bottom: 18px; z-index: 5; transform: translateX(-50%); max-width: min(620px, 90vw); padding: 9px 14px; border: 1px solid #92400e; border-radius: 7px; background: rgba(30, 20, 10, .9); color: #fde68a; text-align: center; }
         #viewerQuoteStatus { padding: 8px; color: #fbbf24; }
-        .ship-option-row { display: grid; gap: 6px; margin: 0 0 8px; }
-        .ship-option-row label { color: #94a3b8; font-size: 11px; font-weight: 700; text-align: left; }
-        .ship-option-row select { width: 100%; margin: 0; }
         @media (max-width: 560px) {
             #dockView { padding: 14px 10px 22px; }
             .dock-density-controls { margin-bottom: 10px; }
@@ -746,11 +743,6 @@
 
     <aside id="sidebar">
         <button id="openCharModalBtn">Select Live2D</button>
-        <div id="dockPortraitRow" class="ship-option-row">
-            <label for="dockPortraitSelect">Dock portrait</label>
-            <select id="dockPortraitSelect" class="action-btn" aria-label="Dock portrait for selected ship" hidden></select>
-        </div>
-
         <div class="tab-bar">
             <button class="tab-btn active" data-tab="tab-viewer">Viewer</button>
             <button class="tab-btn" data-tab="tab-quotes">Quotes</button>

@@ -9,12 +9,14 @@ from unittest.mock import patch
 import prepare_static_skin_mvp as mvp
 
 
-def png_bytes():
+def png_bytes(width=1, height=1, color_type=6):
     def chunk(name, payload):
         body = name + payload
         return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
-    header = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0\0\0\0\0")) + chunk(b"IEND", b"")
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
+    row = bytes([0]) + bytes(width * channels)
+    header = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b"")
 
 
 def ogg_page(flags, sequence, packet=b""):
@@ -70,6 +72,9 @@ class StaticSkinMvpTests(unittest.TestCase):
             result = mvp.prepare(("7",), download=False)
         skin = result["ships"][0]["skins"][0]
         self.assertEqual(skin["imageSource"], "https://azlassets.nagami.moe/JP/painting/painting_7.png")
+        self.assertEqual(skin["dockPortraitPath"], "assets/static-skins/dock-icons/painting_7.png")
+        self.assertEqual(skin["dockPortraitSource"], "https://azlassets.nagami.moe/JP/shipyardicon/painting_7.png")
+        self.assertFalse(skin["dockPortraitAvailable"])
         self.assertEqual(skin["voices"][0]["audioSource"], "https://azlassets.nagami.moe/JP/voicelines/cv-7/touch.ogg")
         self.assertEqual(skin["voices"][0]["text"], "声")
         self.assertIs(skin["voices"][0]["own"], True)
@@ -112,6 +117,8 @@ class StaticSkinMvpTests(unittest.TestCase):
         def valid_media(url, _limit):
             if "/voices/JP/78.json" in url:
                 return metadata
+            if "/shipyardicon/painting_8.png" in url:
+                return png_bytes(216, 288)
             if url.endswith("painting_8.png"):
                 return png_bytes()
             return ogg_bytes()
@@ -123,9 +130,36 @@ class StaticSkinMvpTests(unittest.TestCase):
                 result = mvp.prepare(("8",), download=True)
             skin = result["ships"][0]["skins"][0]
             self.assertTrue(skin["imageAvailable"])
+            self.assertTrue(skin["dockPortraitAvailable"])
+            self.assertEqual((skin["dockPortraitWidth"], skin["dockPortraitHeight"]), (216, 288))
             self.assertTrue(skin["voices"][0]["available"])
             self.assertTrue(mvp.valid_image((root / skin["imagePath"]).read_bytes()))
+            self.assertEqual(mvp.dock_icon_dimensions((root / skin["dockPortraitPath"]).read_bytes()), (216, 288))
             self.assertTrue(mvp.valid_ogg((root / skin["voices"][0]["audioPath"]).read_bytes()))
+
+    def test_shipyard_icons_require_transparent_216x288_png_and_cache_by_painting(self):
+        self.assertEqual(mvp.dock_icon_dimensions(png_bytes(216, 288)), (216, 288))
+        self.assertIsNone(mvp.dock_icon_dimensions(png_bytes(216, 288, color_type=2)))
+        self.assertIsNone(mvp.dock_icon_dimensions(png_bytes(215, 288)))
+        rows = [{"id": 91, "ship_group": 9, "name": "JP", "painting": "painting_9"}]
+        seen = []
+        def media(url, _limit):
+            seen.append(url)
+            if "/voices/JP/91.json" in url:
+                return b"{}"
+            if "/shipyardicon/" in url:
+                return png_bytes(216, 288)
+            return png_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(mvp, "ROOT", root), patch.object(mvp, "OUTPUT", root / "catalog.json"), patch.object(
+                mvp, "load_source", return_value=(rows, "e" * 40)
+            ), patch.object(mvp, "request_bytes", side_effect=media):
+                first = mvp.prepare(("9",), download=True)
+                second = mvp.prepare(("9",), download=True)
+            icon_url = "https://azlassets.nagami.moe/JP/shipyardicon/painting_9.png"
+            self.assertEqual(seen.count(icon_url), 1)
+            self.assertEqual(first["ships"][0]["skins"][0]["dockPortraitSha256"], second["ships"][0]["skins"][0]["dockPortraitSha256"])
 
 
 if __name__ == "__main__":
