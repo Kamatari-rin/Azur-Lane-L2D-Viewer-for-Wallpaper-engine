@@ -384,9 +384,11 @@ class Viewer {
 				}
 			});
 		}
+        this.initSkinRail();
         const toggleBtn = document.getElementById('toggleSidebarBtn');
         const sidebar = document.getElementById('sidebar');
-        if (toggleBtn && sidebar) {
+        if (toggleBtn && sidebar && !this.sidebarToggleInitialized) {
+            this.sidebarToggleInitialized = true;
             toggleBtn.addEventListener('click', () => {
                 sidebar.classList.toggle('collapsed');
             });
@@ -635,10 +637,7 @@ class Viewer {
             subCb.checked = savedSub === null ? true : (savedSub === 'true');
             subCb.addEventListener('change', () => {
                 localStorage.setItem('showSubtitles', subCb.checked);
-                if (!subCb.checked) {
-                    const subBox = document.getElementById("l2d-subtitle");
-                    if (subBox) subBox.style.opacity = "0";
-                }
+                this.renderSubtitle(this.subtitleText);
             });
         }
     }
@@ -712,12 +711,8 @@ class Viewer {
         } catch (_) {
             this.staticSkinCatalog = [];
         }
-        const skinShips = new Map((this.staticSkinCatalog || []).map(ship => [String(ship.shipId), ship]));
         this.fullDockCatalog = fullCatalog;
         this.fullDockNames = fullNames;
-        this.fullSkinNames = Object.fromEntries((this.staticSkinCatalog || []).flatMap(ship =>
-            (ship.skins || []).map(skin => [String(skin.skinId), skin.name])
-        ));
         if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
         const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
         if (!grouped.size && !fullCatalog.length) {
@@ -879,6 +874,57 @@ class Viewer {
         return selected;
     }
 
+    initSkinRail() {
+        if (this.skinRailInitialized) return;
+        this.skinRailInitialized = true;
+        const rail = document.getElementById('skinRail');
+        const toggle = document.getElementById('skinRailToggle');
+        const content = document.getElementById('skinRailContent');
+        const narrow = window.matchMedia('(max-width: 1366px)');
+        const setCollapsed = collapsed => {
+            rail.classList.toggle('collapsed', collapsed);
+            content.hidden = collapsed;
+            toggle.setAttribute('aria-expanded', String(!collapsed));
+            toggle.textContent = collapsed ? '‹ Skins' : '› Skins';
+            toggle.title = collapsed ? 'Show JP skins' : 'Hide JP skins';
+            if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+        };
+        const restore = () => {
+            const saved = localStorage.getItem('viewerSkinRailCollapsed');
+            setCollapsed(saved === null ? narrow.matches : saved === 'true');
+        };
+        restore();
+        narrow.addEventListener('change', restore);
+        toggle.addEventListener('click', () => {
+            setCollapsed(!content.hidden);
+            localStorage.setItem('viewerSkinRailCollapsed', String(content.hidden));
+        });
+        rail.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !content.hidden) {
+                toggle.click();
+                toggle.focus();
+            }
+        });
+    }
+
+    // JP group_index 0 identifies the ship base independently of the user's preferred skin.
+    staticQuotes(ship, skin) {
+        const base = ship.skins.find(item => item.isDefault === true);
+        const lines = new Map();
+        for (const voice of base?.voices || []) {
+            lines.set(voice.key, { ...voice, specific: false, sourceSkinId: base.skinId });
+        }
+        for (const voice of skin.voices || []) {
+            const original = lines.get(voice.key);
+            const comparable = Boolean(original?.cue && voice.cue);
+            const specific = skin !== base && (voice.own === true || (
+                voice.own !== false && comparable && voice.cue !== original.cue
+            ));
+            lines.set(voice.key, { ...voice, specific, sourceSkinId: skin.skinId });
+        }
+        return Array.from(lines.values());
+    }
+
     populateShipSkinSelect(shipId) {
         this.currentViewerShipId = String(shipId);
         const skins = this.unifiedSkinsForShip(shipId);
@@ -903,19 +949,18 @@ class Viewer {
             window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, portraitSelect.value);
         };
         const list = document.getElementById('viewerSkinList');
-        const notice = document.getElementById('viewerSkinNotice');
+        const rail = document.getElementById('skinRail');
+        if (rail) rail.hidden = !skins.length;
         if (!list) return;
         list.replaceChildren();
         const activeId = String(this.currentUnifiedSkinId || '');
         for (const skin of skins) {
             const row = document.createElement('div');
             row.className = 'viewer-skin-row';
-            row.setAttribute('role', 'presentation');
             const choice = document.createElement('button');
             choice.type = 'button';
             choice.className = 'viewer-skin-choice';
             choice.dataset.skinId = skin.skinId;
-            choice.setAttribute('role', 'option');
             choice.setAttribute('aria-current', String(skin.skinId === activeId));
             choice.textContent = skin.displayName;
             if (skin.mode === 'live2d') {
@@ -924,27 +969,27 @@ class Viewer {
                 badge.textContent = ' Live2D';
                 choice.appendChild(badge);
             }
-            choice.addEventListener('click', () => this.selectUnifiedSkin(shipId, skin.skinId));
+            choice.addEventListener('click', () => {
+                this.selectUnifiedSkin(shipId, skin.skinId);
+                list.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+            });
             const setDefault = document.createElement('button');
             setDefault.type = 'button';
             setDefault.className = 'viewer-skin-default';
             const isDefault = localStorage.getItem('viewerDefaultSkin_' + shipId) === skin.skinId;
             setDefault.setAttribute('aria-pressed', String(isDefault));
-            setDefault.textContent = isDefault ? 'Default' : 'Set default';
+            setDefault.textContent = isDefault ? '★' : '☆';
+            setDefault.title = 'Use as default for this ship · ' + skin.displayName;
+            setDefault.setAttribute('aria-label', setDefault.title);
             setDefault.addEventListener('click', () => {
                 localStorage.setItem('viewerDefaultSkin_' + shipId, skin.skinId);
                 this.populateShipSkinSelect(shipId);
+                list.querySelector?.('[aria-pressed="true"]')?.focus();
             });
             row.append(choice, setDefault);
             list.appendChild(row);
         }
-        if (notice) {
-            const staticSkins = skins.filter(skin => skin.mode === 'static');
-            notice.hidden = staticSkins.length > 0 && staticSkins.every(skin => skin.imageAvailable);
-            notice.textContent = staticSkins.length
-                ? 'Some full skin illustrations are not prepared. The Dock portrait is used for those entries.'
-                : 'Full skin assets are not prepared for this ship. Showing its local Dock portrait.';
-        }
+        list.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
     }
 
     unifiedSkinsForShip(shipId) {
@@ -966,7 +1011,7 @@ class Viewer {
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
                 isDefault: skin.isDefault === true,
-                voices: live ? [] : (skin.voices || [])
+                voices: live ? [] : this.staticQuotes(prepared, skin)
             });
             seen.add(key);
         }
@@ -976,7 +1021,7 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
-                displayName: this.fullSkinNames?.[key] || skin.displayName,
+                displayName: skin.displayName,
                 mode: 'live2d',
                 folder: skin.folder,
                 imagePath: null,
@@ -1110,7 +1155,7 @@ class Viewer {
         this.voiceSession = this.modelLoadSession;
         this.stopStaticViewerPlayback();
         this.clearModelForStaticView();
-        this.currentStaticSkin = null;
+        this.currentStaticSkin = { voices: [] };
         this.currentCharFolder = null;
         this.currentViewerShipId = String(shipId);
         this.currentUnifiedSkinId = '';
@@ -1305,7 +1350,7 @@ class Viewer {
         });
     }
 
-    buildQuotesGrid() {
+    async buildQuotesGrid() {
         const grid = document.getElementById('quotesGrid');
         if (!grid) return;
         grid.innerHTML = '';
@@ -1313,33 +1358,46 @@ class Viewer {
         if (this.currentStaticSkin) {
             const quoteStatus = document.getElementById('viewerQuoteStatus');
             if (quoteStatus) quoteStatus.hidden = true;
-            const voices = this.currentStaticSkin.voices || [];
+            const session = this.voiceSession;
+            const skin = this.currentStaticSkin;
+            const candidates = skin.voices || [];
+            const checked = await Promise.all(candidates.map(async voice => {
+                if (!voice.available || !/^assets\/static-skins\/audio\/(?:[\w-]+\/)*[\w-]+\.ogg$/.test(voice.audioPath)) return null;
+                try {
+                    const response = await fetch('./' + voice.audioPath, { method: 'HEAD', cache: 'no-store' });
+                    return response.ok && response.headers.get('Content-Length') !== '0' ? voice : null;
+                } catch (_) { return null; }
+            }));
+            if (session !== this.voiceSession || skin !== this.currentStaticSkin) return;
+            const voices = checked.filter(Boolean);
+            if (quoteStatus && voices.length < candidates.length) {
+                quoteStatus.hidden = false;
+                quoteStatus.textContent = 'Some local Japanese voices are unavailable.';
+            }
             for (const voice of voices) {
                 const button = document.createElement('button');
                 button.type = 'button';
-                button.className = 'quote-card';
+                button.className = voice.specific ? 'quote-card skin-specific' : 'quote-card';
                 button.dataset.voice = voice.key;
                 const label = document.createElement('span');
-                label.textContent = voice.text ? `${voice.key} · ${voice.text}` : voice.key;
+                const action = QUOTE_BUTTONS.find(item => item.motion === voice.key);
+                label.textContent = action?.label || voice.key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
                 const progress = document.createElement('div');
                 progress.className = 'quote-progress';
                 button.append(label, progress);
                 button.addEventListener('click', () => {
-                    const version = this.staticVoiceVersion = (this.staticVoiceVersion || 0) + 1;
+                    if (session !== this.voiceSession) return;
                     this.playAudioSource('./' + voice.audioPath, button, () => {
-                        if (this.staticVoiceVersion === version) {
-                            const status = document.getElementById('viewerQuoteStatus');
-                            status.hidden = false;
-                            status.textContent = 'This Japanese voice file could not be played locally.';
-                        }
-                    });
+                        quoteStatus.hidden = false;
+                        quoteStatus.textContent = 'This Japanese voice file could not be played locally.';
+                    }, voice.text);
                 });
                 grid.appendChild(button);
             }
             const heading = document.querySelector('.quotes-header .sec-title');
-            if (heading) heading.textContent = 'Japanese skin lines';
+            if (heading) heading.textContent = 'Quotes';
             const legend = document.querySelector('.quotes-legend');
-            if (legend) legend.hidden = true;
+            if (legend) legend.hidden = false;
             const localHeading = document.querySelector('.local-voice-heading');
             if (localHeading) localHeading.hidden = true;
             const localGrid = document.getElementById('localVoiceGrid');
@@ -1359,7 +1417,7 @@ class Viewer {
         const legend = document.querySelector('.quotes-legend');
         if (legend) legend.hidden = false;
         const localHeading = document.querySelector('.local-voice-heading');
-        if (localHeading) localHeading.hidden = false;
+        if (localHeading) localHeading.hidden = !this.localVoiceMode;
 
         const defs = (this.model && this.model.internalModel && this.model.internalModel.motionManager.definitions) || {};
         const motionKeys = Object.keys(defs).map(k => k.toLowerCase());
@@ -1445,13 +1503,16 @@ class Viewer {
     }
 
     stopCurrentAudio() {
-        if (!this.currentAudio) return;
-        this.currentAudio.pause();
-        this.currentAudio.currentTime = 0;
+        this.renderSubtitle('');
+        const audio = this.currentAudio;
+        if (!audio) return;
         this.currentAudio = null;
+        audio.pause();
+        audio.currentTime = 0;
+        this.clearQuotePlayback();
     }
 
-    playAudioSource(source, activeCard, onRejected = null) {
+    playAudioSource(source, activeCard, onRejected = null, transcript = '') {
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         if (activeCard) activeCard.classList.add('playing');
@@ -1461,18 +1522,23 @@ class Viewer {
         this.currentAudio = audio;
         let settled = false;
         const finish = (rejected = false) => {
-            if (settled) return;
+            if (settled || this.currentAudio !== audio) return;
             settled = true;
             if (activeCard) {
                 activeCard.classList.remove('playing');
                 const bar = activeCard.querySelector('.quote-progress');
                 if (bar) bar.style.width = '0%';
             }
-            if (this.currentAudio === audio) this.currentAudio = null;
+            this.currentAudio = null;
+            this.renderSubtitle('');
             if (rejected && onRejected) onRejected();
         };
 
+        audio.addEventListener('playing', () => {
+            if (transcript && this.currentAudio === audio) this.renderSubtitle(transcript);
+        });
         audio.addEventListener('timeupdate', () => {
+            if (this.currentAudio !== audio) return;
             if (activeCard && audio.duration > 0) {
                 const bar = activeCard.querySelector('.quote-progress');
                 if (bar) bar.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;
@@ -1556,6 +1622,8 @@ class Viewer {
         }
         this.currentStaticSkin = null;
         this.currentStaticShipId = null;
+        document.getElementById('quotesGrid').replaceChildren();
+        document.getElementById('viewerQuoteStatus').hidden = true;
         document.body.classList.remove('static-viewer-mode');
         document.getElementById('staticViewerPainting').hidden = true;
         document.getElementById('staticViewerNotice').hidden = true;
@@ -1591,9 +1659,6 @@ class Viewer {
         this.buildLocalVoiceGrid();
         localStorage.setItem('selectedCharacter', value);
         this.updateRarityBadge(catalogEntry?.shipId);
-        if (catalogEntry) {
-            localStorage.setItem('selectedSkin_' + catalogEntry.shipId, value);
-        }
 
         const labelEl = document.querySelector('.selectCharacter input[value="' + value + '"]');
         const openBtn = document.getElementById('openCharModalBtn');
@@ -1609,6 +1674,7 @@ class Viewer {
             const fileName = value + "." + exts[idx];
             const img = new Image();
             img.onload = () => {
+                if (voiceSession !== this.voiceSession) return;
                 selectBG(fileName);
                 localStorage.setItem('selectedBg', fileName);
             };
@@ -1620,18 +1686,19 @@ class Viewer {
         this.currentSubtitles = {};
         fetch("./assets/" + value + "/subtitles.json")
             .then(res => res.ok ? res.json() : {})
-            .then(data => { this.currentSubtitles = data; })
-            .catch(() => { this.currentSubtitles = {}; });
+            .then(data => { if (voiceSession === this.voiceSession) this.currentSubtitles = data; })
+            .catch(() => {});
 
         this.currentStates = null;
         this.paramOverrides = {};
         try {
             const stRes = await fetch("./assets/" + value + "/states.json");
             if (stRes.ok) {
-                this.currentStates = await stRes.json();
+                const states = await stRes.json();
+                if (voiceSession === this.voiceSession) this.currentStates = states;
             }
         } catch (e) {
-            this.currentStates = null;
+            if (voiceSession === this.voiceSession) this.currentStates = null;
         }
         if (voiceSession !== this.voiceSession) return;
 
@@ -1769,7 +1836,7 @@ class Viewer {
 this.nagamiController.endWarmup();
                 await this.nagamiController.trigger("idle", { force: true });
                 if (voiceSession !== this.voiceSession) return;
-                setTimeout(() => this.startAnimation("login"), 250);
+                setTimeout(() => { if (voiceSession === this.voiceSession) this.startAnimation("login"); }, 250);
 
 		this._nagamiTicker = () => {
 			if (!this.nagamiController) return;
@@ -2056,7 +2123,7 @@ this.nagamiController.endWarmup();
 
         document.addEventListener('mousedown', (e) => {
             if (e.button !== 0) return;
-            if (e.target.closest('#sidebar, #charModal, #selector, #toggleSidebarBtn')) return;
+            if (e.target.closest('#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn')) return;
 
             dragStart = { x: e.clientX, y: e.clientY };
             hasMoved = false;
@@ -2230,15 +2297,6 @@ this.nagamiController.endWarmup();
             this.playActionVoice(lowGroup, activeCard);
         }
 
-        let subBox = document.getElementById("l2d-subtitle");
-        if (!subBox) {
-            subBox = document.createElement("div");
-            subBox.id = "l2d-subtitle";
-            subBox.innerHTML = `<span class="sub-text"></span><div class="sub-wave">${'<span></span>'.repeat(18)}</div>`;
-            document.body.appendChild(subBox);
-        }
-
-        clearTimeout(this.subtitleTimeout);
         let text = null;
         if (this.currentSubtitles) {
             if (isOath && this.currentSubtitles[motionGroup + "_ex"]) {
@@ -2248,18 +2306,28 @@ this.nagamiController.endWarmup();
             }
         }
 
-        const subCb = document.getElementById('showSubtitlesCheckbox');
-        const showSubs = !subCb || subCb.checked;
+        this.renderSubtitle(text);
+    }
+
+    renderSubtitle(text) {
+        this.subtitleText = text || '';
+        if (this.subtitleTimeout) clearTimeout(this.subtitleTimeout);
+        const enabled = document.getElementById('showSubtitlesCheckbox')?.checked !== false;
+        const visible = enabled && !!text;
+        let subBox = document.getElementById("l2d-subtitle");
+        if (!subBox && !visible) return;
+        if (!subBox) {
+            subBox = document.createElement("div");
+            subBox.id = "l2d-subtitle";
+            subBox.innerHTML = `<span class="sub-text"></span><div class="sub-wave">${'<span></span>'.repeat(18)}</div>`;
+            document.body.appendChild(subBox);
+        }
+
 
         const textEl = subBox.querySelector(".sub-text");
-        if (text && showSubs) {
-            if (textEl) textEl.textContent = text;
-            else subBox.textContent = text;
-            subBox.style.opacity = "1";
-            this.subtitleTimeout = setTimeout(() => { subBox.style.opacity = "0"; }, 5500);
-        } else {
-            subBox.style.opacity = "0";
-        }
+        if (textEl) textEl.textContent = visible ? text : '';
+        subBox.style.opacity = visible ? '1' : '0';
+        if (text && !this.currentAudio) this.subtitleTimeout = setTimeout(() => this.renderSubtitle(''), 5500);
     }
 }
 function selectBG(id) {
@@ -2278,7 +2346,9 @@ function selectBG(id) {
 }
 
 if (typeof backgroundData !== "undefined" && backgroundData.length > 0) {
-    selectBG(localStorage.getItem('selectedBg') || backgroundData[0]);
+    const initialBackground = () => selectBG(localStorage.getItem('selectedBg') || backgroundData[0]);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialBackground, { once: true });
+    else initialBackground();
 }
 
 function reloadAnimation() {

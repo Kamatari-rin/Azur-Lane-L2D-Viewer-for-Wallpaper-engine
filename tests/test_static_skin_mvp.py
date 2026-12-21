@@ -65,13 +65,14 @@ class StaticSkinMvpTests(unittest.TestCase):
     def test_source_urls_are_derived_from_confirmed_skin_and_voice_fields(self):
         rows = [{"id": 77, "ship_group": 7, "name": "JP", "painting": "painting_7"}]
         with patch.object(mvp, "load_source", return_value=(rows, "b" * 40)), patch.object(
-            mvp, "request_bytes", return_value='{"touch":{"text":"声","cue":"cv-7/touch"}}'.encode("utf-8")
+            mvp, "request_bytes", return_value='{"touch":{"text":"声","cue":"cv-7/touch","own":true}}'.encode("utf-8")
         ):
             result = mvp.prepare(("7",), download=False)
         skin = result["ships"][0]["skins"][0]
         self.assertEqual(skin["imageSource"], "https://azlassets.nagami.moe/JP/painting/painting_7.png")
         self.assertEqual(skin["voices"][0]["audioSource"], "https://azlassets.nagami.moe/JP/voicelines/cv-7/touch.ogg")
         self.assertEqual(skin["voices"][0]["text"], "声")
+        self.assertIs(skin["voices"][0]["own"], True)
 
     def test_rejects_untrusted_painting_and_cue_paths(self):
         good_ogg = ogg_bytes()

@@ -120,6 +120,71 @@ test('unified skin list labels installed Live2D and stores a ship-specific defau
     assert.equal(values.get('viewerDefaultSkin_1'), '101');
 });
 
+test('skin rail restores collapse state, toggles with a keyboard-accessible handle and scrolls selection', () => {
+    const values = new Map([['viewerSkinRailCollapsed', 'true']]);
+    const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const rail = {
+        classList: { toggle(name, enabled) { rail.collapsed = enabled; } },
+        addEventListener() {},
+        querySelector() { return { scrollIntoView: ({ block }) => { rail.scrolled = block; } }; },
+    };
+    const content = { hidden: false };
+    const toggle = {
+        attributes: {}, listeners: {}, setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); },
+        click() { for (const listener of this.listeners.click || []) listener(); }, focus() {},
+    };
+    const context = {
+        window: { addEventListener() {}, DockCatalog, matchMedia: () => ({ matches: true, addEventListener() {} }) },
+        localStorage: storage, PIXI: { utils: {} },
+        document: { getElementById: id => ({ skinRail: rail, skinRailToggle: toggle, skinRailContent: content }[id] || null) },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.initSkinRail();
+    viewer.initSkinRail();
+    assert.equal(rail.collapsed, true);
+    assert.equal(content.hidden, true);
+    assert.equal(toggle.attributes['aria-expanded'], 'false');
+    toggle.click();
+    assert.equal(rail.collapsed, false);
+    assert.equal(content.hidden, false);
+    assert.equal(rail.scrolled, 'nearest');
+    assert.equal(values.get('viewerSkinRailCollapsed'), 'false');
+    toggle.click();
+    assert.equal(values.get('viewerSkinRailCollapsed'), 'true');
+});
+
+test('static JP quotes merge base actions once and use confirmed ownership only', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const ship = { skins: [{ skinId: '10', isDefault: true, voices: [
+        { key: 'main_1', cue: 'base/main_1', text: 'base' },
+        { key: 'main_2', cue: 'base/main_2', text: 'base 2' },
+    ] }] };
+    ship.skins.push({ skinId: '11', voices: [
+        { key: 'main_1', cue: 'base/main_1_2', text: 'specific' },
+        { key: 'main_2', cue: 'base/main_2', text: 'inherited', own: false },
+        { key: 'main_3', cue: 'base/main_3', text: 'unconfirmed' },
+        { key: 'main_4', cue: 'base/main_4', text: 'explicit', own: true },
+    ] });
+    const lines = Array.from(viewer.staticQuotes(ship, ship.skins[1]));
+    assert.deepEqual(Array.from(lines, line => [line.key, line.text, line.specific]), [
+        ['main_1', 'specific', true], ['main_2', 'inherited', false],
+        ['main_3', 'unconfirmed', false], ['main_4', 'explicit', true],
+    ]);
+});
+
+test('static skin list and quote controls use compact, independent layouts', () => {
+    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+    assert.match(html, /#skinRail\s*\{[^}]*right:\s*var\(--sidebar\)/s);
+    assert.match(html, /\.viewer-skin-list\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(html, /overscroll-behavior:\s*contain/);
+    assert.match(html, /grid-template-columns:\s*repeat\(2,\s*1fr\)/);
+    assert.match(html, /\.quote-card\.skin-specific\s*\{[^}]*border-left-color:\s*#eab308/s);
+});
+
 test('skin transitions stop audio, and returning to Dock invalidates pending model loads', () => {
     const events = [];
     const bodyClasses = new Set(['static-viewer-mode']);
@@ -338,7 +403,7 @@ test('full JP Dock renders when installed Live2D catalog is empty', async () => 
     assert.equal(summary.textContent, '1 JP ships · 0 local Live2D skins');
 });
 
-test('static JP lines use the existing quote audio player', () => {
+test('static JP lines use compact buttons, the existing audio player and subtitles', async () => {
     class Element {
         constructor() { this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {}, remove() {} }; this.style = {}; }
         append(...items) { this.children.push(...items); }
@@ -348,20 +413,33 @@ test('static JP lines use the existing quote audio player', () => {
     }
     const grid = new Element();
     const headings = new Map([['.quotes-header .sec-title', new Element()], ['.quotes-legend', new Element()], ['.local-voice-heading', new Element()]]);
+    const subtitleText = { textContent: '' };
+    const subtitle = { style: {}, querySelector: () => subtitleText };
     const context = {
         window: { addEventListener() {}, NapoliVoiceMap: {} },
-        document: { getElementById: id => id === 'quotesGrid' ? grid : id === 'localVoiceGrid' ? new Element() : null, createElement: () => new Element(), querySelector: selector => headings.get(selector), querySelectorAll: () => [] },
+        document: {
+            getElementById: id => id === 'quotesGrid' ? grid : id === 'localVoiceGrid' ? new Element() : id === 'showSubtitlesCheckbox' ? { checked: true } : id === 'l2d-subtitle' ? subtitle : null,
+            createElement: () => new Element(), querySelector: selector => headings.get(selector), querySelectorAll: () => [],
+            body: { appendChild() {} },
+        },
+        fetch: async () => ({ ok: true, headers: { get: () => '12' } }),
         Audio: class { constructor(src) { this.src = src; this.events = {}; this.volume = 0; this.currentTime = 0; this.duration = 2; this.addEventListener = (name, fn) => { this.events[name] = fn; }; this.play = () => Promise.resolve(); this.pause = () => {}; } },
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
-    Object.assign(viewer, { currentStaticSkin: { voices: [{ key: 'main_1', text: '??????', audioPath: 'assets/static-skins/audio/cue.ogg' }] }, voiceVolume: 0.65 });
-    viewer.buildQuotesGrid();
+    Object.assign(viewer, { currentStaticSkin: { voices: [{ key: 'main_1', text: '日本語の台詞', audioPath: 'assets/static-skins/audio/cue.ogg', available: true, specific: true }] }, voiceVolume: 0.65 });
+    await viewer.buildQuotesGrid();
     assert.equal(grid.children.length, 1);
+    assert.equal(grid.children[0].className, 'quote-card skin-specific');
+    assert.equal(grid.children[0].children[0].textContent, 'Main screen 1');
     grid.children[0].listeners.click();
     assert.equal(viewer.currentAudio.src, './assets/static-skins/audio/cue.ogg');
     assert.equal(viewer.currentAudio.volume, 0.65);
+    viewer.currentAudio.events.playing();
+    assert.equal(subtitleText.textContent, '日本語の台詞');
+    viewer.stopCurrentAudio();
+    assert.equal(subtitleText.textContent, '');
 });
 
 

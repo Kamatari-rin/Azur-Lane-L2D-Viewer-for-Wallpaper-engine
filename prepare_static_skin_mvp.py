@@ -160,6 +160,8 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             audio_rel = f"assets/static-skins/audio/{cue}.ogg"
             audio_url = f"{ASSET_BASE}/JP/voicelines/{cue}.ogg"
             voice = {"key": voice_key, "text": value.get("text", ""), "cue": cue, "audioPath": audio_rel, "audioSource": audio_url}
+            if isinstance(value.get("own"), bool):
+                voice["own"] = value["own"]
             if download:
                 try:
                     audio = local_media(ROOT / audio_rel, audio_url, MAX_AUDIO_BYTES, valid_ogg)
