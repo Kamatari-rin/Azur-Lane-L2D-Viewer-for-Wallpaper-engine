@@ -28,6 +28,12 @@
         return runtimePromise;
     }
 
+    function createAbortError() {
+        const error = new Error('Spine startup was cancelled.');
+        error.name = 'AbortError';
+        return error;
+    }
+
     class SpinePaintingAdapter {
         constructor(canvas, assetRoot) {
             this.canvas = canvas;
@@ -39,23 +45,61 @@
             this.assetManager = null;
             this.renderer = null;
             this.previousTime = 0;
+            this.startupPromise = null;
+            this.startupResolve = null;
+            this.startupReject = null;
+            this.startupSettled = false;
+            this.lastCanvasWidth = 0;
+            this.lastCanvasHeight = 0;
+            this.lastDevicePixelRatio = 0;
             this.handleContextLost = event => {
                 event.preventDefault();
                 this.dispose();
                 this.onContextLost?.();
             };
+            this.handleResize = () => this.resize();
             this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
+            root.addEventListener?.('resize', this.handleResize);
         }
 
         start() {
-            return loadRuntime().then(runtime => {
-                this.runtime = runtime;
-                return this.startWithRuntime();
+            if (this.startupPromise) return this.startupPromise;
+            this.startupPromise = new Promise((resolve, reject) => {
+                this.startupResolve = resolve;
+                this.startupReject = reject;
             });
+            if (this.disposed) {
+                this.settleStartup(createAbortError());
+                return this.startupPromise;
+            }
+            loadRuntime().then(runtime => {
+                if (this.disposed) return;
+                this.runtime = runtime;
+                this.startWithRuntime();
+            }).catch(error => {
+                if (this.disposed) return;
+                this.settleStartup(error);
+                this.dispose();
+            });
+            return this.startupPromise;
+        }
+
+        settleStartup(error = null, value = undefined) {
+            if (this.startupSettled) return;
+            this.startupSettled = true;
+            const resolve = this.startupResolve;
+            const reject = this.startupReject;
+            this.startupResolve = null;
+            this.startupReject = null;
+            if (error) reject?.(error);
+            else resolve?.(value);
         }
 
         startWithRuntime() {
-            if (this.disposed) return Promise.resolve();
+            if (this.disposed) {
+                this.settleStartup(createAbortError());
+                return;
+            }
             let gl;
             try {
                 gl = this.canvas.getContext('webgl', {
@@ -67,7 +111,12 @@
             } catch (_) {
                 gl = null;
             }
-            if (!gl) return Promise.reject(new Error('WebGL is unavailable.'));
+            if (!gl) {
+                const error = new Error('WebGL is unavailable.');
+                this.settleStartup(error);
+                this.dispose();
+                return;
+            }
 
             try {
                 this.renderer = new this.runtime.webgl.SceneRenderer(this.canvas, gl, true);
@@ -77,15 +126,16 @@
                     this.assetManager.loadTextureAtlas(name + '.atlas');
                 }
             } catch (error) {
+                this.settleStartup(error);
                 this.dispose();
-                return Promise.reject(error);
+                return;
             }
 
-            return new Promise((resolve, reject) => {
-                const poll = () => {
+            const poll = () => {
                     if (this.disposed) return;
                     if (this.assetManager.hasErrors()) {
-                        reject(new Error(JSON.stringify(this.assetManager.getErrors())));
+                        const error = new Error(JSON.stringify(this.assetManager.getErrors()));
+                        this.settleStartup(error);
                         this.dispose();
                         return;
                     }
@@ -112,14 +162,13 @@
                         this.resize();
                         this.previousTime = performance.now();
                         this.raf = root.requestAnimationFrame(time => this.draw(time));
-                        resolve();
+                        this.settleStartup(null, { started: true });
                     } catch (error) {
-                        reject(error);
+                        this.settleStartup(error);
                         this.dispose();
                     }
                 };
                 this.raf = root.requestAnimationFrame(poll);
-            });
         }
 
         resize() {
@@ -128,6 +177,11 @@
             const ratio = Math.min(root.devicePixelRatio || 1, 2);
             const width = Math.max(1, Math.round(bounds.width * ratio));
             const height = Math.max(1, Math.round(bounds.height * ratio));
+            if (width === this.lastCanvasWidth && height === this.lastCanvasHeight &&
+                ratio === this.lastDevicePixelRatio) return;
+            this.lastCanvasWidth = width;
+            this.lastCanvasHeight = height;
+            this.lastDevicePixelRatio = ratio;
             if (this.canvas.width !== width) this.canvas.width = width;
             if (this.canvas.height !== height) this.canvas.height = height;
             this.renderer.camera.viewportWidth = width;
@@ -147,7 +201,6 @@
                 layer.state.apply(layer.skeleton);
                 layer.skeleton.updateWorldTransform();
             }
-            this.resize();
             const gl = this.renderer.context.gl;
             gl.viewport(0, 0, this.canvas.width, this.canvas.height);
             gl.clearColor(0, 0, 0, 0);
@@ -161,6 +214,7 @@
         dispose() {
             if (this.disposed) return;
             this.disposed = true;
+            this.settleStartup(createAbortError());
             if (this.raf) root.cancelAnimationFrame(this.raf);
             this.raf = 0;
             if (this.assetManager) {
@@ -170,6 +224,7 @@
                 try { this.renderer.dispose(); } catch (_) {}
             }
             this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+            root.removeEventListener?.('resize', this.handleResize);
             this.layers = [];
             this.assetManager = null;
             this.renderer = null;

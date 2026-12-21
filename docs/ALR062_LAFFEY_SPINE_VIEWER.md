@@ -32,6 +32,12 @@ PIXI ticker останавливается в Dock и статическом р�
 
 Автоматические тесты `tests/spine-painting-adapter.test.cjs` и `tests/spine-viewer-integration.test.cjs` покрывают порядок слоёв, loop `normal`, точное skin mapping, настройку на skinId, отсутствие WebGL, отсутствующие файлы и очистку после потери контекста.
 
+### Исправление жизненного цикла загрузки
+
+После HQ review startup promise адаптера получил idempotent cancellation contract. `dispose()` завершает ожидающую инициализацию через `AbortError`, отменяет последний RAF и удаляет listener контекста и resize. Позднее завершение runtime fetch или resource polling проверяет `disposed` до создания renderer, AssetManager и animation loop. Добавлены регрессии для отмены до первого RAF, во время загрузки atlas и skeleton, во время загрузки runtime, повторного `dispose()` и отсутствия пересчёта камеры на каждом кадре.
+
+Edge повторно проверен с очищенным localStorage. Animation OFF показывает статическую иллюстрацию, ON показывает `Spine 3.8.99 · normal loop`, выключение удаляет canvas, переходы Spine → Live2D и десять быстрых переключений не оставляют старую анимацию, возврат в Dock оставляет нулевой Spine canvas и остановленный Pixi ticker. При искусственно зависшем runtime fetch возврат в Dock также завершает текущий режим без поздней активации. В этих прогонах JavaScript ошибок и внешних запросов не было.
+
 ## Spine Runtime и лицензия
 
 Локальный Runtime собран из официального `EsotericSoftware/spine-runtimes`, ветка `3.8`, commit `8b4844bd4b193ba9e54487ed397a777993cbad56`. Skeleton data проверены в ALR-061 как Spine 3.8.99.
