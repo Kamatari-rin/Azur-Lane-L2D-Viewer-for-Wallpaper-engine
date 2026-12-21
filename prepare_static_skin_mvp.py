@@ -10,6 +10,7 @@ import struct
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 
 from prepare_full_dock import png_dimensions
@@ -22,7 +23,7 @@ ASSET_BASE = "https://azlassets.nagami.moe"
 GITHUB_API = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/main"
 RAW_BASE = "https://raw.githubusercontent.com/AzurLaneTools/AzurLaneData/{revision}/JP/ShareCfg/ship_skin_template.json"
 HEADERS = {"User-Agent": "ALR-057 local JP skin preparation", "Referer": "https://azurlane.nagami.moe"}
-MAX_IMAGE_BYTES = 128 * 1024 * 1024
+MAX_IMAGE_BYTES = 512 * 1024 * 1024
 MAX_DOCK_ICON_BYTES = 8 * 1024 * 1024
 MAX_AUDIO_BYTES = 24 * 1024 * 1024
 SAMPLE_SHIPS = ("10000", "10102", "10117")
@@ -53,7 +54,7 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 def valid_image(data: bytes) -> bool:
-    return len(data) <= MAX_IMAGE_BYTES and png_dimensions(data) is not None
+    return len(data) <= MAX_IMAGE_BYTES and png_dimensions(data, max_decoded_bytes=MAX_IMAGE_BYTES) is not None
 
 
 def dock_icon_dimensions(data: bytes) -> tuple[int, int] | None:
@@ -64,20 +65,19 @@ def dock_icon_dimensions(data: bytes) -> tuple[int, int] | None:
     return dimensions if dimensions == (216, 288) else None
 
 
+_REVERSE_BITS = bytes(int(f"{n:08b}"[::-1], 2) for n in range(256))
+
+
 def valid_ogg(data: bytes) -> bool:
     """Check Vorbis identification and complete Ogg page boundaries through EOS."""
     if len(data) > MAX_AUDIO_BYTES or not data.startswith(b"OggS\x00\x02"):
         return False
 
     def checksum(page: bytes) -> int:
-        crc = 0
-        for index, value in enumerate(page):
-            if 22 <= index < 26:
-                value = 0
-            crc ^= value << 24
-            for _ in range(8):
-                crc = ((crc << 1) ^ (0x04C11DB7 if crc & 0x80000000 else 0)) & 0xffffffff
-        return crc
+        # Ogg uses the non-reflected CRC-32 polynomial with no initial/final XOR.
+        raw = page[:22] + bytes(4) + page[26:]
+        crc = zlib.crc32(raw.translate(_REVERSE_BITS), 0xffffffff) ^ 0xffffffff
+        return int.from_bytes(crc.to_bytes(4, "little").translate(_REVERSE_BITS), "big")
 
     offset = 0
     serial = None

@@ -53,13 +53,15 @@ def valid_png(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def png_dimensions(data: bytes, *, require_transparency=False) -> tuple[int, int] | None:
+def png_dimensions(data: bytes, *, require_transparency=False,
+                   max_decoded_bytes=256 * 1024 * 1024) -> tuple[int, int] | None:
     try:
         if data[:8] != PNG_SIGNATURE:
             return None
         offset = 8
         width = height = bit_depth = color_type = interlace = None
-        compressed = bytearray()
+        compressed = []
+        view = memoryview(data)
         saw_iend = False
         while offset + 12 <= len(data):
             length = int.from_bytes(data[offset:offset + 4], "big")
@@ -67,9 +69,9 @@ def png_dimensions(data: bytes, *, require_transparency=False) -> tuple[int, int
             chunk_end = offset + 12 + length
             if chunk_end > len(data):
                 return None
-            chunk_data = data[offset + 8:offset + 8 + length]
+            chunk_data = view[offset + 8:offset + 8 + length]
             expected_crc = int.from_bytes(data[offset + 8 + length:chunk_end], "big")
-            if zlib.crc32(chunk_type + chunk_data) & 0xffffffff != expected_crc:
+            if zlib.crc32(chunk_data, zlib.crc32(chunk_type)) != expected_crc:
                 return None
             if offset == 8:
                 if chunk_type != b"IHDR" or length != 13:
@@ -78,7 +80,7 @@ def png_dimensions(data: bytes, *, require_transparency=False) -> tuple[int, int
                 if compression != 0 or filtering != 0 or interlace != 0:
                     return None
             elif chunk_type == b"IDAT":
-                compressed.extend(chunk_data)
+                compressed.append(chunk_data)
             elif chunk_type == b"IEND":
                 if length != 0 or chunk_end != len(data):
                     return None
@@ -92,11 +94,21 @@ def png_dimensions(data: bytes, *, require_transparency=False) -> tuple[int, int
             return None
         row_bytes = (width * channels * bit_depth + 7) // 8
         expected_size = (row_bytes + 1) * height
-        if expected_size > 256 * 1024 * 1024:
+        if expected_size > max_decoded_bytes:
             return None
         decoder = zlib.decompressobj()
-        decoded = decoder.decompress(bytes(compressed), expected_size + 1)
-        if len(decoded) != expected_size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        # Only icons need pixel access. Count painting bytes without holding
+        # another full-size copy of the artwork for each worker.
+        decoded = bytearray()
+        size = 0
+        for chunk in compressed:
+            block = decoder.decompress(chunk, expected_size - size + 1)
+            size += len(block)
+            if size > expected_size or decoder.unused_data or decoder.unconsumed_tail:
+                return None
+            if require_transparency:
+                decoded.extend(block)
+        if size != expected_size or not decoder.eof:
             return None
         if require_transparency:
             if color_type != 6 or bit_depth != 8:

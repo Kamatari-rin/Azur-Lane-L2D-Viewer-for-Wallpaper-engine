@@ -5,6 +5,7 @@ import unittest
 import zlib
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import alr065_prepare_jp as library
 import prepare_static_skin_mvp as mvp
@@ -39,6 +40,20 @@ def ogg_bytes():
 
 
 class StaticSkinMvpTests(unittest.TestCase):
+    @patch("alr065_prepare_jp.time.sleep")
+    @patch.object(mvp, "request_bytes")
+    def test_bounded_retries_and_permanent_missing(self, request, sleep):
+        request.side_effect = HTTPError("url", 429, "slow down", {"Retry-After": "9"}, None)
+        with self.assertRaises(HTTPError):
+            library.download("url", 1)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual([call.args for call in sleep.call_args_list], [(9,), (9,)])
+        request.reset_mock()
+        request.side_effect = HTTPError("url", 404, "missing", {}, None)
+        with self.assertRaises(HTTPError):
+            library.download("url", 1)
+        request.assert_called_once()
+
     def test_bulk_portrait_rejects_painting_and_opaque_rgba(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -47,7 +62,7 @@ class StaticSkinMvpTests(unittest.TestCase):
             mvp.atomic_write(root / skin["dockPortraitPath"], png_bytes(216, 288, fill=255))
             _, portrait = library.jobs_for(skin, {}, root)
             with patch.object(mvp, "ROOT", root), patch.object(mvp, "request_bytes", return_value=png_bytes(512, 512)):
-                self.assertEqual(library.fetch(portrait), ("missing", None))
+                self.assertEqual(library.fetch(portrait), ("invalid media", None))
                 mvp.atomic_write(root / "shipyardicon/test.png", png_bytes(216, 288))
                 self.assertEqual(library.fetch(portrait)[0], "mumu")
                 self.assertEqual(library.fetch(portrait)[0], "cached")

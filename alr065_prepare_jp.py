@@ -5,6 +5,10 @@ import argparse
 import hashlib
 import json
 import re
+import time
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException
+from urllib.error import HTTPError
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,23 +28,45 @@ def save(path, value):
     nagami.atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2).encode())
 
 
+def download(url, limit):
+    for attempt in range(3):
+        delay = 2 ** (attempt + 1)
+        try:
+            return nagami.request_bytes(url, limit)
+        except HTTPError as exc:
+            if attempt == 2 or (exc.code not in (408, 429) and exc.code < 500):
+                raise
+            retry = exc.headers.get("Retry-After")
+            if retry:
+                try:
+                    seconds = int(retry) if retry.isdigit() else parsedate_to_datetime(retry).timestamp() - time.time()
+                    delay = max(delay, seconds)
+                except (ValueError, OverflowError):
+                    pass
+        except (OSError, HTTPException):
+            if attempt == 2:
+                raise
+        print(f"Retry {attempt + 1} in {delay:.1f}s {url}", flush=True)
+        time.sleep(delay)
+
+
 def metadata(skin_id):
     path = OUT / "voices" / f"{skin_id}.json"
     try:
         cached = json.loads(path.read_bytes())
         if isinstance(cached, dict):
-            return cached
+            return cached, "cached"
     except (OSError, ValueError):
         pass
     try:
         url = f"{nagami.DATA_BASE}/voices/JP/{skin_id}.json"
-        data = json.loads(nagami.request_bytes(url, 2 * 1024 * 1024))
+        data = json.loads(download(url, 2 * 1024 * 1024))
         if isinstance(data, dict):
             save(path, data)
-            return data
-    except (OSError, ValueError):
-        pass
-    return None
+            return data, "nagami"
+        return None, "invalid JSON structure"
+    except (OSError, ValueError, HTTPException) as exc:
+        return None, str(exc)
 
 
 def fetch(job):
@@ -58,13 +84,13 @@ def fetch(job):
         except OSError:
             continue
     try:
-        data = nagami.request_bytes(url, limit)
+        data = download(url, limit)
         if validate(data):
             nagami.atomic_write(dest, data)
             return "nagami", hashlib.sha256(data).hexdigest()
-    except (OSError, ValueError):
-        pass
-    return "missing", None
+    except (OSError, ValueError, HTTPException) as exc:
+        return str(exc), None
+    return "invalid media", None
 
 
 def jobs_for(skin, dock, mumu):
@@ -124,7 +150,7 @@ def prepare(mumu=None, workers=8, limit=None, dry_run=False, ships=None):
                   key=lambda r: (str(r["ship_group"]), int(r["id"])))[:limit]
     skins = [dict(nagami.skin_record(row), shipId=str(row["ship_group"]),
                   animationPrefab=row.get("prefab")) for row in rows]
-    summary = {"dockGroups": len(dock), "matchedGroups": len(matched), "currentSkins": len(current),
+    summary = {"revision": revision, "dockGroups": len(dock), "matchedGroups": len(matched), "currentSkins": len(current),
                "unmatchedGroups": sorted(dock.keys() - matched), "selectedSkins": len(skins)}
     manifest = {"schemaVersion": 1, "revision": revision, "skins": skins, "summary": summary}
     if dry_run or not skins:
@@ -134,11 +160,16 @@ def prepare(mumu=None, workers=8, limit=None, dry_run=False, ships=None):
     existing = {(str(ship["shipId"]), str(s["skinId"])): s
                 for ship in previous.get("ships", []) for s in ship["skins"]}
     jobs = {}
+    errors = {}
+    summary["errors"] = errors
+    print(f"JP {revision}: {len(skins)} skins", flush=True)
     counts = {role: Counter() for role in MEDIA}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for skin, data in zip(skins, pool.map(metadata, (s["skinId"] for s in skins))):
+        for skin, (data, status) in zip(skins, pool.map(metadata, (s["skinId"] for s in skins))):
+            skin["metadataStatus"] = status
             skin["metadataAvailable"] = data is not None
             if data is None:
+                errors[f"voices/JP/{skin['skinId']}.json"] = status
                 old = existing.get((skin["shipId"], skin["skinId"]), {})
                 data = {v["key"]: v for v in old.get("voices", [])}
             skin["voices"] = list(nagami.voice_records(data))
@@ -147,11 +178,16 @@ def prepare(mumu=None, workers=8, limit=None, dry_run=False, ships=None):
                 if path not in jobs:
                     jobs[path] = (job[0], pool.submit(fetch, job))
 
-    results = {}
-    for path, (role, future) in jobs.items():
-        source, digest = future.result()
-        counts[role][source] += 1
-        results[path] = source, digest
+        results = {}
+        for path, (role, future) in jobs.items():
+            source, digest = future.result()
+            if not digest:
+                errors[path] = source
+                source = "missing"
+            counts[role][source] += 1
+            results[path] = source, digest
+            if len(results) % 500 == 0:
+                print(f"{len(results)}/{len(jobs)} media, {len(errors)} errors", flush=True)
     for skin in skins:
         for field in ("image", "dockPortrait"):
             source, digest = results[skin[field + "Path"]]
@@ -185,7 +221,7 @@ def main():
     if args.workers < 1 or (args.limit is not None and args.limit < 1):
         parser.error("--workers and --limit must be positive")
     result = prepare(args.mumu_root, args.workers, args.limit, args.dry_run, args.ships)
-    print(json.dumps(result["summary"]))
+    print(json.dumps({k: v for k, v in result["summary"].items() if k != "errors"}))
 
 
 if __name__ == "__main__":
