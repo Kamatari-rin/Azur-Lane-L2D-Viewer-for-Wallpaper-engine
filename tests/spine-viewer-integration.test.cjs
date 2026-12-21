@@ -31,6 +31,9 @@ function makeViewer(storage = new Map()) {
                 { skinId: '131172', name: 'Lazy Daytime', voices: [] },
                 { skinId: '131171', name: 'Another skin', voices: [] },
             ],
+        }, {
+            shipId: '960003',
+            skins: [{ skinId: '9600032', name: 'Golden Hind - The Pale Phantom\'s Smile', voices: [] }],
         }],
         loadStaticShipSkin(shipId, skin) { this.loadedStatic = [shipId, skin.skinId]; },
         showSpineAnimationControl(message) {
@@ -49,6 +52,20 @@ test('only Laffey 131172 is classified as a Spine skin', () => {
     assert.equal(skins.find(skin => skin.skinId === '131172').mode, 'spine');
     assert.equal(skins.find(skin => skin.skinId === '131171').mode, 'static');
     assert.equal(viewer.unifiedSkinsForShip('10118').length, 0);
+});
+
+test('Golden Hind 9600032 remains one catalog entry with a dual display mode', () => {
+    const { viewer } = makeViewer();
+    viewer.dockCatalog = [{
+        shipId: '960003', skinId: '9600032',
+        displayName: 'Golden Hind - The Pale Phantom\'s Smile',
+        folder: 'golden_hind_the_pale_phantom_s_smile',
+    }];
+    const skins = viewer.unifiedSkinsForShip('960003');
+    assert.equal(skins.length, 1);
+    assert.equal(skins[0].skinId, '9600032');
+    assert.equal(skins[0].mode, 'dual');
+    assert.equal(skins[0].folder, 'golden_hind_the_pale_phantom_s_smile');
 });
 
 test('Animation preference is read and written under the Laffey skin ID', () => {

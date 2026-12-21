@@ -42,7 +42,8 @@ function harness({ webgl = true, loadError = false, runtimeAvailable = true, loa
         dispose() { this.disposed = true; calls.push(['renderer-dispose']); }
     }
     class SkeletonBinary {
-        readSkeletonData() { return { findAnimation: name => ({ name }), bones: [] }; }
+        constructor() { this.scale = 1; }
+        readSkeletonData() { calls.push(['scale', this.scale]); return { findAnimation: name => ({ name }), bones: [] }; }
     }
     class Skeleton { constructor(data) { this.data = data; this.name = 'skeleton'; } updateWorldTransform() {} }
     class AnimationState {
@@ -102,6 +103,29 @@ test('loads both Laffey layers in B then T order and loops normal', async () => 
     assert.equal(h.canvas.removed, true);
     assert.equal(adapter.renderer, null);
     assert.equal(h.windowEvents.size, 0);
+});
+
+test('loads the Golden Hind descriptor as one scaled normal-loop skeleton', async () => {
+    const h = harness();
+    const descriptor = {
+        layers: [{ name: 'jinluhao_4' }],
+        animation: 'normal',
+        loop: true,
+        scale: 0.01,
+    };
+    const adapter = new h.adapters(h.canvas, './assets/spine-probe/jinluhao_4/', descriptor);
+    const started = adapter.start();
+    await Promise.resolve();
+    h.flush();
+    await started;
+    assert.deepEqual(h.calls.slice(0, 2), [
+        ['binary', 'jinluhao_4.skel.bytes'], ['atlas', 'jinluhao_4.atlas'],
+    ]);
+    assert.deepEqual(h.calls.filter(call => call[0] === 'scale'), [['scale', 0.01]]);
+    assert.deepEqual(h.calls.filter(call => call[0] === 'animation'), [
+        ['animation', 0, 'normal', true],
+    ]);
+    adapter.dispose();
 });
 
 test('settles cancellation before the first resource polling frame', async () => {
