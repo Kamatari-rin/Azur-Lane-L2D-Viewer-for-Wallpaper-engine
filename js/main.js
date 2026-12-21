@@ -707,12 +707,13 @@ class Viewer {
         } catch (_) {
             fullDecorations = {};
         }
-        if (!Array.isArray(this.dockCatalog) || !this.dockCatalog.length) {
+        if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
+        const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+        if (!grouped.size && !fullCatalog.length) {
             grid.replaceChildren();
-            if (summary) summary.textContent = 'No generated local Live2D catalog. Run the JP importer first.';
+            if (summary) summary.textContent = 'No generated local Dock catalog. Prepare the local JP Dock assets first.';
             return;
         }
-        const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
         grid.replaceChildren();
         for (const [shipId, skins] of grouped) {
             const card = document.createElement('article');
@@ -790,14 +791,15 @@ class Viewer {
         const installedIds = new Set(grouped.keys());
         for (const item of fullCatalog) {
             const shipId = String(item.shipId);
-            if (installedIds.has(shipId) || item.modelAvailable) continue;
+            if (installedIds.has(shipId)) continue;
             const card = document.createElement('article');
             card.className = 'dock-card dock-card-static';
+            const decoration = fullDecorations[shipId] || {};
+            if (decoration.background || decoration.frame) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
             card.setAttribute('role', 'button');
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
-            const decoration = fullDecorations[shipId] || {};
             const appendStaticLayer = (path, className) => {
                 if (!path) return;
                 const layer = document.createElement('img');
@@ -811,7 +813,6 @@ class Viewer {
                 visual.appendChild(layer);
             };
             appendStaticLayer(decoration.background, 'dock-layer-background');
-            appendStaticLayer(decoration.rarity, 'dock-layer-rarity');
             const image = document.createElement('img');
             image.className = 'dock-card-portrait';
             image.alt = fullNames[shipId] || item.displayName;

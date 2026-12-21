@@ -6,9 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
+import struct
 import tempfile
 import urllib.error
 import urllib.request
+import zlib
+import hashlib
 from pathlib import Path
 
 import get_dock_assets
@@ -38,26 +41,68 @@ def painting_candidates(row: dict) -> list[str]:
     painting = row.get("painting")
     if not isinstance(painting, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", painting):
         return []
-    return list(dict.fromkeys((painting, painting.lower(), painting + "_n", painting + "_g")))
+    return [painting]
 
 
 def valid_png(path: Path) -> tuple[int, int] | None:
     try:
         if not path.is_file() or path.stat().st_size < 33 or path.stat().st_size > MAX_PORTRAIT_BYTES:
             return None
-        with path.open("rb") as stream:
-            header = stream.read(24)
-        if len(header) != 24 or header[:8] != PNG_SIGNATURE or header[12:16] != b"IHDR":
+        data = path.read_bytes()
+        if data[:8] != PNG_SIGNATURE:
             return None
-        width = int.from_bytes(header[16:20], "big")
-        height = int.from_bytes(header[20:24], "big")
-        return (width, height) if width > 0 and height > 0 else None
+        offset = 8
+        width = height = bit_depth = color_type = interlace = None
+        compressed = bytearray()
+        saw_iend = False
+        while offset + 12 <= len(data):
+            length = int.from_bytes(data[offset:offset + 4], "big")
+            chunk_type = data[offset + 4:offset + 8]
+            chunk_end = offset + 12 + length
+            if chunk_end > len(data):
+                return None
+            chunk_data = data[offset + 8:offset + 8 + length]
+            expected_crc = int.from_bytes(data[offset + 8 + length:chunk_end], "big")
+            if zlib.crc32(chunk_type + chunk_data) & 0xffffffff != expected_crc:
+                return None
+            if offset == 8:
+                if chunk_type != b"IHDR" or length != 13:
+                    return None
+                width, height, bit_depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", chunk_data)
+                if compression != 0 or filtering != 0 or interlace != 0:
+                    return None
+            elif chunk_type == b"IDAT":
+                compressed.extend(chunk_data)
+                if len(compressed) > MAX_PORTRAIT_BYTES:
+                    return None
+            elif chunk_type == b"IEND":
+                if length != 0 or chunk_end != len(data):
+                    return None
+                saw_iend = True
+                break
+            offset = chunk_end
+        if not saw_iend or not width or not height:
+            return None
+        channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+        if channels is None or bit_depth not in {1, 2, 4, 8, 16}:
+            return None
+        row_bytes = (width * channels * bit_depth + 7) // 8
+        expected_size = (row_bytes + 1) * height
+        if expected_size > 256 * 1024 * 1024:
+            return None
+        decoder = zlib.decompressobj()
+        decoded = decoder.decompress(bytes(compressed), expected_size + 1)
+        if len(decoded) != expected_size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            return None
+        return width, height
     except OSError:
+        return None
+    except (ValueError, struct.error, zlib.error, OverflowError):
         return None
 
 
-def fetch_png(url: str, destination: Path) -> int:
-    if valid_png(destination):
+def fetch_png(url: str, destination: Path, force: bool = False) -> int:
+    if not force and valid_png(destination):
         return destination.stat().st_size
     request = urllib.request.Request(url, headers={"User-Agent": "ALR-056 local full JP Dock preparation"})
     with urllib.request.urlopen(request, timeout=25) as response:
@@ -107,7 +152,7 @@ def prepare_decorations(metadata: dict[str, dict], dry_run: bool = False) -> tup
     for ship_id, spec in specs.items():
         record = {}
         files = {}
-        for key in ("rarity", "shipframe", "shipbg", "class", "faction"):
+        for key in ("shipframe", "shipbg", "class", "faction"):
             route = spec.get(key)
             if not route:
                 continue
@@ -137,7 +182,7 @@ def prepare_decorations(metadata: dict[str, dict], dry_run: bool = False) -> tup
                 asset = routes[selected] if selected in routes else {"status": "planned", "url": f"{get_dock_assets.BASE_URL}/{selected}"}
                 files[key] = dict(asset)
                 asset_path = asset.get("path", f"dock-ui/shared/{Path(selected).name}")
-                record[{"rarity": "rarity", "shipframe": "frame", "shipbg": "background", "class": "classIcon", "faction": "factionIcon"}[key]] = asset_path if asset_path.startswith("assets/") else "assets/" + asset_path
+                record[{"shipframe": "frame", "shipbg": "background", "class": "classIcon", "faction": "factionIcon"}[key]] = asset_path if asset_path.startswith("assets/") else "assets/" + asset_path
         decorations[ship_id] = record
         manifest["ships"][ship_id] = {"shipName": spec["shipName"], "rarity": spec["_rarity"], "files": files}
     return decorations, manifest
@@ -156,22 +201,33 @@ def atomic_json(path: Path, value: object) -> None:
             os.remove(temporary)
 
 
-def prepare_portraits(catalog: list[dict], dry_run: bool = False) -> dict:
+def prepare_portraits(catalog: list[dict], dry_run: bool = False, previous_catalog: list[dict] | None = None) -> dict:
+    previous = {str(item.get("shipId")): item for item in previous_catalog or [] if isinstance(item, dict)}
     def prepare_one(item: dict) -> tuple[str, dict]:
         if item["modelAvailable"]:
             return item["shipId"], {"status": "uses-installed-live2d-portrait"}
         found = None
         errors = []
+        prior = previous.get(item["shipId"], {})
+        expected_source = f"{PORTRAIT_BASE_URL}/JP/shipyardicon/{item.get('painting')}.png"
+        same_source = prior.get("painting") == item.get("painting") and prior.get("portraitSource") == expected_source and prior.get("portraitPath")
+        if same_source:
+            previous_path = Path(prior["portraitPath"])
+            if previous_path.is_file() and valid_png(previous_path):
+                payload_hash = hashlib.sha256(previous_path.read_bytes()).hexdigest()
+                return item["shipId"], {"status": "ready", "url": f"{PORTRAIT_BASE_URL}/JP/shipyardicon/{item['painting']}.png", "path": prior["portraitPath"], "painting": item.get("painting"), "sha256": payload_hash, "width": valid_png(previous_path)[0], "height": valid_png(previous_path)[1], "cached": True}
+        painting = item.get("painting")
         for candidate in painting_candidates(item):
             relative = f"JP/shipyardicon/{candidate}.png"
-            path = PORTRAIT_DIR / f"{item['shipId']}.png"
+            safe_painting = re.sub(r"[^A-Za-z0-9_-]", "_", painting or "unknown")
+            path = PORTRAIT_DIR / f"{item['shipId']}_{safe_painting}.png"
             if dry_run:
                 found = {"status": "planned", "url": f"{PORTRAIT_BASE_URL}/{relative}", "path": "assets/" + str(path.relative_to(ASSETS)).replace("\\", "/")}
                 break
             try:
-                size = fetch_png(f"{PORTRAIT_BASE_URL}/{relative}", path)
+                size = fetch_png(f"{PORTRAIT_BASE_URL}/{relative}", path, force=True)
                 width, height = valid_png(path)
-                found = {"status": "ready", "url": f"{PORTRAIT_BASE_URL}/{relative}", "path": "assets/" + str(path.relative_to(ASSETS)).replace("\\", "/"), "bytes": size, "width": width, "height": height}
+                found = {"status": "ready", "url": f"{PORTRAIT_BASE_URL}/{relative}", "path": "assets/" + str(path.relative_to(ASSETS)).replace("\\", "/"), "bytes": size, "width": width, "height": height, "painting": painting, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
                 break
             except urllib.error.HTTPError as error:
                 if error.code != 404:
@@ -205,10 +261,18 @@ def main(argv: list[str] | None = None) -> int:
     installed_rows = json.loads((ASSETS / "dock-catalog.json").read_text(encoding="utf-8"))
     installed = {str(row["shipId"]) for row in installed_rows if isinstance(row, dict) and row.get("shipId") is not None}
     catalog = make_catalog(metadata, installed)
-    portrait_records = prepare_portraits(catalog, dry_run=args.dry_run)
+    previous_catalog = []
+    if FULL_CATALOG.is_file():
+        try:
+            previous_catalog = json.loads(FULL_CATALOG.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_catalog = []
+    portrait_records = prepare_portraits(catalog, dry_run=args.dry_run, previous_catalog=previous_catalog)
     if not args.dry_run:
         for item in catalog:
             item["portraitPath"] = portrait_records[item["shipId"]].get("path")
+            item["portraitSource"] = portrait_records[item["shipId"]].get("url")
+            item["portraitSha256"] = portrait_records[item["shipId"]].get("sha256")
         atomic_json(FULL_CATALOG, catalog)
         decorations, resource_manifest = prepare_decorations(metadata)
         atomic_json(RESOURCE_MANIFEST, resource_manifest)

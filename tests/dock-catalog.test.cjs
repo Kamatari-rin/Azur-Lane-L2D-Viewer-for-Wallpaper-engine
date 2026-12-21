@@ -113,6 +113,7 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
         addEventListener(name, fn) { this.listeners[name] = fn; }
         setAttribute(name, value) { this[name] = value; }
         removeAttribute(name) { delete this[name]; }
+        classListAdd(name) { this.className += ' ' + name; }
         remove() {
             if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
             this.removed = true;
@@ -154,7 +155,7 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
 
 test('static full-catalog ships render offline cards and do not load a Live2D model', async () => {
     class Element {
-        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {} }; }
+        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add: name => { this.className += ' ' + name; } }; }
         appendChild(item) { item.parentNode = this; this.children.push(item); }
         append(...items) { items.forEach(item => this.appendChild(item)); }
         replaceChildren(...items) { this.children = items; }
@@ -168,8 +169,9 @@ test('static full-catalog ships render offline cards and do not load a Live2D mo
     const values = new Map();
     const installed = [{ shipId: '1', skinId: '11', displayName: 'Ship - Skin', folder: 'ship' }];
     const full = [
-        { shipId: '1', modelAvailable: true },
+        { shipId: '1', modelAvailable: true, displayName: 'Stale installed flag', portraitPath: 'assets/dock-full/portraits/1.png' },
         { shipId: '2', modelAvailable: false, displayName: '静的な艦', portraitPath: 'assets/dock-full/portraits/2.png' },
+        { shipId: '3', modelAvailable: true, displayName: 'Stale static row', portraitPath: 'assets/dock-full/portraits/3.png' },
     ];
     const context = {
         window: { addEventListener() {}, DockCatalog, location: { search: '' } },
@@ -178,7 +180,7 @@ test('static full-catalog ships render offline cards and do not load a Live2D mo
             createElement: tag => new Element(tag),
         },
         localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
-        fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? full : url.includes('dock-catalog') ? installed : url.includes('dock-full-names') ? { '2': '静的な艦' } : {} }),
+        fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? full : url.includes('dock-catalog') ? installed : url.includes('dock-full-names') ? { '2': '静的な艦' } : url.includes('dock-full-decorations') ? { '2': { background: 'assets/bg.png', frame: 'assets/frame.png', classIcon: 'assets/class.png', factionIcon: 'assets/faction.png', rarity: 'assets/rarity.png' }, '3': { frame: 'assets/frame3.png' } } : {} }),
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
@@ -186,14 +188,52 @@ test('static full-catalog ships render offline cards and do not load a Live2D mo
     const calls = [];
     Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, loadCharacter(folder) { calls.push(folder); } });
     await viewer.buildDockCatalog();
-    assert.equal(grid.children.length, 2);
+    assert.equal(grid.children.length, 3);
     const staticCard = grid.children[1];
+    assert.equal(staticCard.className, 'dock-card dock-card-static dock-card-decorated');
     assert.equal(staticCard.children[0].children[0].loading, 'lazy');
+    assert.deepEqual(staticCard.children[0].children.map(child => child.className), [
+        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-class', 'dock-layer-faction',
+        'dock-card-name', 'dock-card-model-status',
+    ]);
     assert.equal(staticCard.children[0].children.find(child => child.className === 'dock-card-name').textContent, '静的な艦');
     assert.equal(staticCard.children[0].children.find(child => child.className === 'dock-card-model-status').textContent, 'Live2D model unavailable');
+    assert.equal(staticCard.children.some(child => child.className === 'dock-layer-rarity'), false);
+    assert.equal(grid.children[2].className, 'dock-card dock-card-static dock-card-decorated');
     staticCard.listeners.click();
     assert.deepEqual(calls, []);
     assert.equal(summary.textContent, '静的な艦 · Live2D model unavailable');
+});
+
+test('full JP Dock renders when installed Live2D catalog is empty', async () => {
+    class Element {
+        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add(name) { this.owner.className += ' ' + name; } }; this.classList.owner = this; }
+        appendChild(item) { item.parentNode = this; this.children.push(item); }
+        append(...items) { items.forEach(item => this.appendChild(item)); }
+        replaceChildren(...items) { this.children = items; }
+        addEventListener(name, fn) { this.listeners[name] = fn; }
+        setAttribute(name, value) { this[name] = value; }
+        removeAttribute(name) { delete this[name]; }
+    }
+    const grid = new Element('div');
+    const summary = new Element('p');
+    const values = new Map();
+    const context = {
+        window: { addEventListener() {}, DockCatalog, location: { search: '' } },
+        document: { getElementById: id => ({ dockGrid: grid, dockSummary: summary, dockView: { dataset: {} }, dockDensityControls: { querySelectorAll: () => [] } }[id] || null), createElement: tag => new Element(tag) },
+        localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+        fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? [{ shipId: '9', displayName: '静的艦', modelAvailable: true, portraitPath: 'assets/static.png' }] : url.includes('dock-catalog') ? [] : {} }),
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const calls = [];
+    Object.assign(viewer, { dockCatalog: [], loadCharacter: folder => calls.push(folder) });
+    await viewer.buildDockCatalog();
+    assert.equal(grid.children.length, 1);
+    assert.equal(grid.children[0].className, 'dock-card dock-card-static');
+    assert.equal(calls.length, 0);
+    assert.equal(summary.textContent, '1 JP ships · 0 local Live2D skins');
 });
 
 test('Dock density defaults to Compact and persists the selected mode', async () => {

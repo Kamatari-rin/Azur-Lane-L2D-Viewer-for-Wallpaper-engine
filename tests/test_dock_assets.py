@@ -1,6 +1,8 @@
 ﻿import json
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,9 +13,12 @@ from get_dock_assets import DECORATIONS, OUTPUT_NAMES, fetch_current_metadata, l
 
 
 def png_bytes(width=1, height=1):
-    return (b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" +
-            width.to_bytes(4, "big") + height.to_bytes(4, "big") +
-            b"\x08\x06\x00\x00\x00" + b"IEND\xaeB`\x82")
+    def chunk(name, payload):
+        body = name + payload
+        return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    pixels = zlib.compress((b"\0" + bytes(width * 4)) * height)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
 class FakeResponse:
@@ -39,7 +44,7 @@ class DockAssetPreparationTests(unittest.TestCase):
         self.assertEqual(catalog[0]["modelAvailable"], True)
         self.assertEqual(catalog[1]["modelAvailable"], False)
         self.assertEqual(catalog[1]["displayName"], "静的")
-        self.assertEqual(prepare_full_dock.painting_candidates(catalog[1]), ["static", "static_n", "static_g"])
+        self.assertEqual(prepare_full_dock.painting_candidates(catalog[1]), ["static"])
 
     def test_full_catalog_dry_run_uses_original_shipyardicon_and_separate_paths(self):
         catalog = [
@@ -51,6 +56,37 @@ class DockAssetPreparationTests(unittest.TestCase):
         self.assertTrue(records["1"]["path"].startswith("assets/dock-full/portraits/"))
         self.assertEqual(records["2"]["status"], "uses-installed-live2d-portrait")
 
+    def test_full_catalog_png_validation_checks_crc_and_full_zlib_decode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "image.png"
+            payload = png_bytes(2, 3)
+            path.write_bytes(payload)
+            self.assertEqual(prepare_full_dock.valid_png(path), (2, 3))
+            corrupted = bytearray(payload)
+            corrupted[-5] ^= 0xff
+            path.write_bytes(corrupted)
+            self.assertIsNone(prepare_full_dock.valid_png(path))
+            path.write_bytes(payload[:-8])
+            self.assertIsNone(prepare_full_dock.valid_png(path))
+
+    def test_full_portrait_cache_is_keyed_by_group_and_painting_provenance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            assets = Path(temporary) / "assets"
+            old_path = assets / "dock-full" / "portraits" / "1_old.png"
+            old_path.parent.mkdir(parents=True)
+            old_path.write_bytes(png_bytes())
+            catalog = [{"shipId": "1", "modelAvailable": False, "painting": "new"}]
+            previous = [{"shipId": "1", "modelAvailable": False, "painting": "old", "portraitSource": "https://azlassets.nagami.moe/JP/shipyardicon/old.png", "portraitPath": str(old_path)}]
+            def write_png(_url, destination):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(png_bytes(2, 2))
+                return destination.stat().st_size
+            with patch.object(prepare_full_dock, "ASSETS", assets), patch.object(prepare_full_dock, "PORTRAIT_DIR", assets / "dock-full" / "portraits"), patch.object(prepare_full_dock, "fetch_png", side_effect=lambda url, path, force=False: write_png(url, path)) as fetch:
+                result = prepare_full_dock.prepare_portraits(catalog, previous_catalog=previous)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertIn("1_new.png", result["1"]["path"])
+            self.assertEqual(old_path.read_bytes(), png_bytes())
+
     def test_full_catalog_decoration_preparation_is_metadata_scoped_and_deduplicated(self):
         metadata = {str(index): {"groupId": index, "name": f"Ship {index}", "rarity": 5, "hullType": 3, "nationality": 6, "handbookType": 0} for index in range(4)}
         with tempfile.TemporaryDirectory() as temporary:
@@ -61,7 +97,7 @@ class DockAssetPreparationTests(unittest.TestCase):
                 return destination.stat().st_size
             with patch.object(prepare_full_dock, "ASSETS", assets), patch.object(get_dock_assets, "ASSETS_DIR", assets / "dock-ui"), patch.object(get_dock_assets, "fetch_png", side_effect=write_png) as fetch:
                 decorations, manifest = prepare_full_dock.prepare_decorations(metadata)
-        self.assertEqual(fetch.call_count, 5)
+        self.assertEqual(fetch.call_count, 4)
         self.assertEqual(decorations["0"], decorations["3"])
         self.assertIn("frame", decorations["0"])
         self.assertEqual(len(manifest["ships"]), 4)
