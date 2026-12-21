@@ -144,6 +144,7 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             "imagePath": image_rel,
             "imageSource": image_url,
             "kind": "live2d" if bool(row.get("l2d_animations")) else "static",
+            "isDefault": row.get("group_index") == 0,
             "voices": [],
         }
         try:

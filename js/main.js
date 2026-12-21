@@ -293,9 +293,6 @@ class Viewer {
         this.bindCanvasInteractions();
         const dockBack = document.getElementById('dockBackBtn');
         if (dockBack) dockBack.addEventListener('click', () => this.showDock());
-        const staticSkinClose = document.getElementById('staticSkinClose');
-        if (staticSkinClose) staticSkinClose.addEventListener('click', () => this.showDock());
-
         if (typeof charData !== 'undefined') {
             const charValues = Object.values(charData);
             const savedChar = localStorage.getItem('selectedCharacter');
@@ -716,19 +713,11 @@ class Viewer {
             this.staticSkinCatalog = [];
         }
         const skinShips = new Map((this.staticSkinCatalog || []).map(ship => [String(ship.shipId), ship]));
-        const addSkinButton = (visual, shipId) => {
-            if (!skinShips.has(String(shipId))) return;
-            const button = document.createElement('button');
-            button.className = 'dock-card-skins';
-            button.type = 'button';
-            button.textContent = 'Skins';
-            button.setAttribute('aria-label', 'Browse JP skins');
-            button.addEventListener('click', event => {
-                event.stopPropagation();
-                this.openStaticSkinViewer(String(shipId));
-            });
-            visual.appendChild(button);
-        };
+        this.fullDockCatalog = fullCatalog;
+        this.fullDockNames = fullNames;
+        this.fullSkinNames = Object.fromEntries((this.staticSkinCatalog || []).flatMap(ship =>
+            (ship.skins || []).map(skin => [String(skin.skinId), skin.name])
+        ));
         if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
         const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
         if (!grouped.size && !fullCatalog.length) {
@@ -741,7 +730,7 @@ class Viewer {
             const card = document.createElement('article');
             card.className = 'dock-card';
             card.dataset.shipId = shipId;
-            card.setAttribute('role', skinShips.has(shipId) ? 'group' : 'button');
+            card.setAttribute('role', 'button');
             if (window.DockCatalog.decorationForShip(shipId, this.dockDecorations)) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
             const folders = skins.map(skin => skin.folder);
@@ -793,18 +782,12 @@ class Viewer {
             name.className = 'dock-card-name';
             name.textContent = this.dockNames[shipId] || portrait.displayName.split(' - ')[0] || portrait.displayName;
             visual.appendChild(name);
-            addSkinButton(visual, shipId);
             const open = () => {
-                const chosenFolder = window.DockCatalog.getPreference(
-                    localStorage, 'selectedSkin_' + shipId, skins[0].folder, folders
-                );
-                const selected = skins.find(skin => skin.folder === chosenFolder) || skins[0];
+                this.openDockShip(shipId);
                 this.hideDock();
-                this.loadCharacter(selected.folder);
             };
             card.addEventListener('click', open);
             card.addEventListener('keydown', event => {
-                if (event.target !== card) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     open();
@@ -820,7 +803,7 @@ class Viewer {
             const card = document.createElement('article');
             card.className = 'dock-card dock-card-static';
             card.dataset.shipId = shipId;
-            card.setAttribute('role', skinShips.has(shipId) ? 'group' : 'button');
+            card.setAttribute('role', 'button');
             const decoration = fullDecorations[shipId] || {};
             if (decoration.background || decoration.frame) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
@@ -863,17 +846,15 @@ class Viewer {
             name.className = 'dock-card-name';
             name.textContent = fullNames[shipId] || item.displayName;
             visual.appendChild(name);
-            addSkinButton(visual, shipId);
             card.addEventListener('click', () => {
-                if (skinShips.has(shipId)) this.openStaticSkinViewer(shipId);
-                else if (summary) summary.textContent = fullNames[shipId] || item.displayName;
+                this.openDockShip(shipId);
+                this.hideDock();
             });
             card.addEventListener('keydown', event => {
-                if (event.target !== card) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    if (skinShips.has(shipId)) this.openStaticSkinViewer(shipId);
-                    else if (summary) summary.textContent = fullNames[shipId] || item.displayName;
+                    this.openDockShip(shipId);
+                    this.hideDock();
                 }
             });
             card.append(visual);
@@ -881,126 +862,6 @@ class Viewer {
         }
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
-    }
-
-    resetStaticAudio() {
-        this.staticPlayback = null;
-        const audio = document.getElementById('staticSkinAudio');
-        if (!audio) return;
-        audio.onerror = null;
-        audio.pause();
-        audio.removeAttribute('src');
-        audio.load();
-    }
-
-    closeStaticSkinViewer() {
-        this.staticVoiceChecks?.abort();
-        this.resetStaticAudio();
-        const view = document.getElementById('staticSkinViewer');
-        if (view) view.hidden = true;
-    }
-
-    async populateStaticVoices(skin) {
-        this.staticVoiceChecks?.abort();
-        const checks = this.staticVoiceChecks = new AbortController();
-        const list = document.getElementById('staticSkinVoiceList');
-        const status = document.getElementById('staticSkinVoiceStatus');
-        const audio = document.getElementById('staticSkinAudio');
-        list.replaceChildren();
-        list.scrollTop = 0;
-        status.textContent = 'Checking local voices?';
-        const candidates = skin.voices || [];
-        const verified = await Promise.all(candidates.map(async voice => {
-            if (voice.available !== true || !/^assets\/static-skins\/audio\/(?:[\w-]+\/)*[\w-]+\.ogg$/.test(voice.audioPath)) return null;
-            try {
-                const response = await fetch('./' + voice.audioPath, {
-                    method: 'HEAD', cache: 'no-store', signal: checks.signal
-                });
-                return response.ok && response.headers.get('Content-Length') !== '0' ? voice : null;
-            } catch (_) {
-                return null;
-            }
-        }));
-        if (checks.signal.aborted) return;
-        const available = verified.filter(Boolean);
-        status.textContent = !available.length ? 'No confirmed local Japanese voice files for this skin.'
-            : available.length < candidates.length ? 'Some local voice files are unavailable.' : '';
-        for (const voice of available) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'static-skin-voice';
-            button.textContent = voice.key;
-            if (voice.text) {
-                const subtitle = document.createElement('span');
-                subtitle.textContent = voice.text;
-                button.appendChild(subtitle);
-            }
-            button.addEventListener('click', () => {
-                if (checks.signal.aborted) return;
-                this.resetStaticAudio();
-                const playback = this.staticPlayback = {};
-                const failed = error => {
-                    if (this.staticPlayback !== playback) return;
-                    this.resetStaticAudio();
-                    if (error?.name !== 'NotAllowedError') button.disabled = true;
-                    status.textContent = 'Cannot play this local voice. Check the audio file and browser permissions.';
-                };
-                status.textContent = '';
-                audio.src = './' + voice.audioPath;
-                audio.onerror = failed;
-                audio.play().catch(failed);
-            });
-            list.appendChild(button);
-        }
-    }
-
-    openStaticSkinViewer(shipId) {
-        const ship = (this.staticSkinCatalog || []).find(item => String(item.shipId) === String(shipId));
-        const view = document.getElementById('staticSkinViewer');
-        const dock = document.getElementById('dockView');
-        const title = document.getElementById('staticSkinTitle');
-        const image = document.getElementById('staticSkinImage');
-        const select = document.getElementById('staticSkinSelect');
-        const voices = document.getElementById('staticSkinVoiceList');
-        const audio = document.getElementById('staticSkinAudio');
-        if (!ship || !Array.isArray(ship.skins) || !ship.skins.length || !view || !image || !select || !voices || !audio) return false;
-        title.textContent = ship.name || shipId;
-        select.replaceChildren();
-        for (const skin of ship.skins) {
-            const option = document.createElement('option');
-            option.value = skin.skinId;
-            option.textContent = skin.name + (skin.kind === 'live2d' ? ' · Live2D' : '');
-            select.appendChild(option);
-        }
-        const updateSkin = () => {
-            const skin = ship.skins.find(item => String(item.skinId) === String(select.value)) || ship.skins[0];
-            this.resetStaticAudio();
-            const placeholder = document.getElementById('staticSkinImageStatus');
-            image.onerror = () => {
-                image.hidden = true;
-                image.removeAttribute('src');
-                placeholder.hidden = false;
-            };
-            image.alt = skin.name;
-            if (skin.imageAvailable === true && /^assets\/static-skins\/images\/[\w-]+\.png$/.test(skin.imagePath)) {
-                placeholder.hidden = true;
-                image.hidden = false;
-                image.src = './' + skin.imagePath;
-            } else {
-                image.onerror();
-            }
-            this.populateStaticVoices(skin);
-        };
-        const savedSkin = localStorage.getItem('staticSkin_' + shipId);
-        select.value = ship.skins.some(item => String(item.skinId) === savedSkin) ? savedSkin : ship.skins[0].skinId;
-        select.onchange = () => {
-            localStorage.setItem('staticSkin_' + shipId, select.value);
-            updateSkin();
-        };
-        updateSkin();
-        if (dock) dock.hidden = true;
-        view.hidden = false;
-        return true;
     }
 
     setDockDensity(density) {
@@ -1019,31 +880,268 @@ class Viewer {
     }
 
     populateShipSkinSelect(shipId) {
-        const skins = window.DockCatalog.skinsForShip(this.dockCatalog, shipId);
-        const selectedSkin = document.getElementById('shipSkinSelect');
+        this.currentViewerShipId = String(shipId);
+        const skins = this.unifiedSkinsForShip(shipId);
         const portraitSelect = document.getElementById('dockPortraitSelect');
-        const fill = (select, selectedFolder) => {
-            if (!select) return;
-            select.replaceChildren();
-            for (const skin of skins) {
+        if (portraitSelect) {
+            const installed = window.DockCatalog.skinsForShip(this.dockCatalog, shipId);
+            const portraitFolder = window.DockCatalog.getPreference(
+                localStorage, 'dockPortrait_' + shipId, installed[0]?.folder || '', installed.map(skin => skin.folder)
+            );
+            portraitSelect.replaceChildren();
+            for (const skin of installed) {
                 const option = document.createElement('option');
                 option.value = skin.folder;
                 option.textContent = skin.displayName.split(' - ').slice(1).join(' - ') || skin.folder;
-                option.selected = skin.folder === selectedFolder;
-                select.appendChild(option);
+                option.selected = skin.folder === portraitFolder;
+                portraitSelect.appendChild(option);
             }
-            select.hidden = skins.length === 0;
-        };
-        fill(selectedSkin, this.currentCharFolder);
-        const portraitFolder = window.DockCatalog.getPreference(
-            localStorage, 'dockPortrait_' + shipId, skins[0]?.folder || '', skins.map(skin => skin.folder)
-        );
-        fill(portraitSelect, portraitFolder);
-        if (selectedSkin) selectedSkin.onchange = () => this.loadCharacter(selectedSkin.value);
+            portraitSelect.hidden = installed.length === 0;
+        }
         if (portraitSelect) portraitSelect.onchange = () => {
             if (!portraitSelect.value) return;
             window.DockCatalog.setPreference(localStorage, 'dockPortrait_' + shipId, portraitSelect.value);
         };
+        const list = document.getElementById('viewerSkinList');
+        const notice = document.getElementById('viewerSkinNotice');
+        if (!list) return;
+        list.replaceChildren();
+        const activeId = String(this.currentUnifiedSkinId || '');
+        for (const skin of skins) {
+            const row = document.createElement('div');
+            row.className = 'viewer-skin-row';
+            row.setAttribute('role', 'presentation');
+            const choice = document.createElement('button');
+            choice.type = 'button';
+            choice.className = 'viewer-skin-choice';
+            choice.dataset.skinId = skin.skinId;
+            choice.setAttribute('role', 'option');
+            choice.setAttribute('aria-current', String(skin.skinId === activeId));
+            choice.textContent = skin.displayName;
+            if (skin.mode === 'live2d') {
+                const badge = document.createElement('span');
+                badge.className = 'viewer-skin-badge';
+                badge.textContent = ' Live2D';
+                choice.appendChild(badge);
+            }
+            choice.addEventListener('click', () => this.selectUnifiedSkin(shipId, skin.skinId));
+            const setDefault = document.createElement('button');
+            setDefault.type = 'button';
+            setDefault.className = 'viewer-skin-default';
+            const isDefault = localStorage.getItem('viewerDefaultSkin_' + shipId) === skin.skinId;
+            setDefault.setAttribute('aria-pressed', String(isDefault));
+            setDefault.textContent = isDefault ? 'Default' : 'Set default';
+            setDefault.addEventListener('click', () => {
+                localStorage.setItem('viewerDefaultSkin_' + shipId, skin.skinId);
+                this.populateShipSkinSelect(shipId);
+            });
+            row.append(choice, setDefault);
+            list.appendChild(row);
+        }
+        if (notice) {
+            const staticSkins = skins.filter(skin => skin.mode === 'static');
+            notice.hidden = staticSkins.length > 0 && staticSkins.every(skin => skin.imageAvailable);
+            notice.textContent = staticSkins.length
+                ? 'Some full skin illustrations are not prepared. The Dock portrait is used for those entries.'
+                : 'Full skin assets are not prepared for this ship. Showing its local Dock portrait.';
+        }
+    }
+
+    unifiedSkinsForShip(shipId) {
+        const id = String(shipId);
+        const prepared = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
+        const installed = window.DockCatalog.skinsForShip(this.dockCatalog || [], id);
+        const installedById = new Map(installed.map(skin => [String(skin.skinId), skin]));
+        const skins = [];
+        const seen = new Set();
+        for (const skin of prepared?.skins || []) {
+            const key = String(skin.skinId);
+            const live = installedById.get(key);
+            skins.push({
+                shipId: id,
+                skinId: key,
+                displayName: skin.name,
+                mode: live ? 'live2d' : 'static',
+                folder: live?.folder || null,
+                imagePath: skin.imagePath || null,
+                imageAvailable: skin.imageAvailable === true,
+                isDefault: skin.isDefault === true,
+                voices: live ? [] : (skin.voices || [])
+            });
+            seen.add(key);
+        }
+        for (const skin of installed) {
+            const key = String(skin.skinId);
+            if (seen.has(key)) continue;
+            skins.push({
+                shipId: id,
+                skinId: key,
+                displayName: this.fullSkinNames?.[key] || skin.displayName,
+                mode: 'live2d',
+                folder: skin.folder,
+                imagePath: null,
+                imageAvailable: false,
+                isDefault: false,
+                voices: []
+            });
+        }
+        return skins;
+    }
+
+    openDockShip(shipId) {
+        const id = String(shipId);
+        const skins = this.unifiedSkinsForShip(id);
+        const saved = localStorage.getItem('viewerDefaultSkin_' + id);
+        const skin = skins.find(item => item.skinId === saved) ||
+            skins.find(item => item.isDefault) || skins[0];
+        if (skin) {
+            this.selectUnifiedSkin(id, skin.skinId);
+            return;
+        }
+        this.loadDockPortraitFallback(id);
+    }
+
+    selectUnifiedSkin(shipId, skinId) {
+        const id = String(shipId);
+        const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(skinId));
+        if (!skin) return false;
+        this.currentUnifiedSkinId = skin.skinId;
+        this.currentViewerShipId = id;
+        if (skin.mode === 'live2d' && skin.folder) {
+            this.currentStaticSkin = null;
+            document.body.classList.remove('static-viewer-mode');
+            document.getElementById('staticViewerPainting').hidden = true;
+            document.getElementById('staticViewerNotice').hidden = true;
+            document.querySelector('.Canvas').style.visibility = 'visible';
+            this.loadCharacter(skin.folder);
+            return true;
+        }
+        this.loadStaticShipSkin(id, skin);
+        return true;
+    }
+
+    stopStaticViewerPlayback() {
+        this.stopCurrentAudio();
+        this.clearQuotePlayback();
+    }
+
+    clearModelForStaticView() {
+        if (this._nagamiTicker) {
+            this.app.ticker.remove(this._nagamiTicker);
+            this._nagamiTicker = null;
+        }
+        if (this.nagamiController) {
+            try { this.nagamiController.destroy(); } catch (_) {}
+            this.nagamiController = null;
+        }
+        if (this.model) {
+            const model = this.model;
+            this.model = null;
+            try { this.app.stage.removeChild(model); } catch (_) {}
+            try { model.destroy({ children: true }); } catch (_) {}
+        }
+    }
+
+    loadStaticShipSkin(shipId, skin) {
+        this.modelLoadSession = {};
+        this.voiceSession = this.modelLoadSession;
+        this.stopStaticViewerPlayback();
+        this.voiceIndex = {};
+        this.localVoiceMode = false;
+        this.localVoiceMetadata = null;
+        this.clearModelForStaticView();
+        this.currentCharFolder = null;
+        this.currentStaticSkin = skin;
+        this.currentStaticShipId = String(shipId);
+        this.currentSubtitles = Object.fromEntries((skin.voices || []).map(voice => [voice.key, voice.text || '']));
+        this.currentStates = null;
+        this.paramOverrides = {};
+        document.querySelector('.Canvas').style.visibility = 'hidden';
+        const painting = document.getElementById('staticViewerPainting');
+        const notice = document.getElementById('staticViewerNotice');
+        const full = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === String(shipId));
+        painting.onerror = () => {
+            if (this.currentStaticSkin !== skin) return;
+            const fallback = (this.fullDockCatalog || []).find(ship => String(ship.shipId) === String(shipId));
+            if (fallback?.portraitPath && painting.dataset.fallback !== 'true') {
+                painting.dataset.fallback = 'true';
+                painting.src = './' + fallback.portraitPath;
+                painting.alt = `${full?.name || skin.displayName} · Dock portrait`;
+                painting.hidden = false;
+            } else {
+                painting.hidden = true;
+            }
+            notice.hidden = false;
+        };
+        painting.dataset.fallback = 'false';
+        if (skin.imageAvailable && skin.imagePath) {
+            painting.src = './' + skin.imagePath;
+            painting.alt = skin.displayName;
+            painting.hidden = false;
+            notice.hidden = true;
+        } else {
+            const fallback = (this.fullDockCatalog || []).find(ship => String(ship.shipId) === String(shipId));
+            if (fallback?.portraitPath) {
+                painting.src = './' + fallback.portraitPath;
+                painting.alt = `${this.fullDockNames?.[shipId] || fallback.displayName} · Dock portrait`;
+                painting.hidden = false;
+            } else {
+                painting.removeAttribute('src');
+                painting.hidden = true;
+            }
+            notice.hidden = false;
+        }
+        document.body.classList.add('static-viewer-mode');
+        this.updateRarityBadge(null);
+        this.populateShipSkinSelect(shipId);
+        const animationTab = document.getElementById('tab-animations');
+        if (animationTab?.classList.contains('active')) {
+            document.querySelector('[data-tab="tab-viewer"]')?.click();
+        }
+        this.buildQuotesGrid();
+        this.updateStaticViewerTitle(full?.name || this.fullDockNames?.[shipId] || skin.displayName);
+        this.hideDock();
+        return true;
+    }
+
+    loadDockPortraitFallback(shipId) {
+        const fallback = (this.fullDockCatalog || []).find(ship => String(ship.shipId) === String(shipId));
+        this.modelLoadSession = {};
+        this.voiceSession = this.modelLoadSession;
+        this.stopStaticViewerPlayback();
+        this.clearModelForStaticView();
+        this.currentStaticSkin = null;
+        this.currentCharFolder = null;
+        this.currentViewerShipId = String(shipId);
+        this.currentUnifiedSkinId = '';
+        this.voiceIndex = {};
+        this.localVoiceMode = false;
+        this.localVoiceMetadata = null;
+        this.currentSubtitles = {};
+        this.currentStates = null;
+        this.paramOverrides = {};
+        document.querySelector('.Canvas').style.visibility = 'hidden';
+        const painting = document.getElementById('staticViewerPainting');
+        const notice = document.getElementById('staticViewerNotice');
+        if (fallback?.portraitPath) {
+            painting.src = './' + fallback.portraitPath;
+            painting.alt = this.fullDockNames?.[shipId] || fallback.displayName;
+            painting.hidden = false;
+        } else {
+            painting.removeAttribute('src');
+            painting.hidden = true;
+        }
+        notice.hidden = false;
+        document.body.classList.add('static-viewer-mode');
+        this.populateShipSkinSelect(shipId);
+        this.buildQuotesGrid();
+        this.updateStaticViewerTitle(this.fullDockNames?.[shipId] || fallback?.displayName || shipId);
+        this.hideDock();
+    }
+
+    updateStaticViewerTitle(name) {
+        const button = document.getElementById('openCharModalBtn');
+        if (button) button.textContent = name;
     }
 
     hideDock() {
@@ -1053,7 +1151,16 @@ class Viewer {
         if (back) back.hidden = false;
     }
     showDock() {
-        this.closeStaticSkinViewer();
+        this.stopCurrentAudio();
+        this.clearQuotePlayback();
+        // Invalidate pending model/voice loads and release the active scene while Dock is visible.
+        this.modelLoadSession = {};
+        this.voiceSession = this.modelLoadSession;
+        this.clearModelForStaticView();
+        this.currentStaticSkin = null;
+        document.body.classList.remove('static-viewer-mode');
+        document.getElementById('staticViewerPainting').hidden = true;
+        document.getElementById('staticViewerNotice').hidden = true;
         const dock = document.getElementById('dockView');
         const back = document.getElementById('dockBackBtn');
         if (dock) dock.hidden = false;
@@ -1202,6 +1309,57 @@ class Viewer {
         const grid = document.getElementById('quotesGrid');
         if (!grid) return;
         grid.innerHTML = '';
+
+        if (this.currentStaticSkin) {
+            const quoteStatus = document.getElementById('viewerQuoteStatus');
+            if (quoteStatus) quoteStatus.hidden = true;
+            const voices = this.currentStaticSkin.voices || [];
+            for (const voice of voices) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'quote-card';
+                button.dataset.voice = voice.key;
+                const label = document.createElement('span');
+                label.textContent = voice.text ? `${voice.key} · ${voice.text}` : voice.key;
+                const progress = document.createElement('div');
+                progress.className = 'quote-progress';
+                button.append(label, progress);
+                button.addEventListener('click', () => {
+                    const version = this.staticVoiceVersion = (this.staticVoiceVersion || 0) + 1;
+                    this.playAudioSource('./' + voice.audioPath, button, () => {
+                        if (this.staticVoiceVersion === version) {
+                            const status = document.getElementById('viewerQuoteStatus');
+                            status.hidden = false;
+                            status.textContent = 'This Japanese voice file could not be played locally.';
+                        }
+                    });
+                });
+                grid.appendChild(button);
+            }
+            const heading = document.querySelector('.quotes-header .sec-title');
+            if (heading) heading.textContent = 'Japanese skin lines';
+            const legend = document.querySelector('.quotes-legend');
+            if (legend) legend.hidden = true;
+            const localHeading = document.querySelector('.local-voice-heading');
+            if (localHeading) localHeading.hidden = true;
+            const localGrid = document.getElementById('localVoiceGrid');
+            if (localGrid) localGrid.hidden = true;
+            if (!voices.length) {
+                const empty = document.createElement('p');
+                empty.textContent = 'No prepared Japanese voice data for this skin.';
+                grid.appendChild(empty);
+            }
+            return;
+        }
+
+        const heading = document.querySelector('.quotes-header .sec-title');
+        if (heading) heading.textContent = 'Quotes';
+        const quoteStatus = document.getElementById('viewerQuoteStatus');
+        if (quoteStatus) quoteStatus.hidden = true;
+        const legend = document.querySelector('.quotes-legend');
+        if (legend) legend.hidden = false;
+        const localHeading = document.querySelector('.local-voice-heading');
+        if (localHeading) localHeading.hidden = false;
 
         const defs = (this.model && this.model.internalModel && this.model.internalModel.motionManager.definitions) || {};
         const motionKeys = Object.keys(defs).map(k => k.toLowerCase());
@@ -1385,14 +1543,30 @@ class Viewer {
     }
 
     async loadCharacter(value) {
-        this.closeStaticSkinViewer();
-		if (window.NagamiBridge && window.NagamiBridge.ready) {
-			await window.NagamiBridge.ready;
-		}
+        const loadSession = this.modelLoadSession = {};
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         this.currentCharFolder = value;
-        const voiceSession = this.voiceSession = {};
+        this.voiceSession = loadSession;
+        const catalogEntry = this.dockCatalog.find(item => item.folder === value);
+        if (catalogEntry) {
+            this.currentViewerShipId = String(catalogEntry.shipId);
+            this.currentUnifiedSkinId = String(catalogEntry.skinId);
+            this.populateShipSkinSelect(catalogEntry.shipId);
+        }
+        this.currentStaticSkin = null;
+        this.currentStaticShipId = null;
+        document.body.classList.remove('static-viewer-mode');
+        document.getElementById('staticViewerPainting').hidden = true;
+        document.getElementById('staticViewerNotice').hidden = true;
+        document.querySelector('.Canvas').style.visibility = 'visible';
+		if (window.NagamiBridge && window.NagamiBridge.ready) {
+			await window.NagamiBridge.ready;
+		}
+        if (loadSession !== this.modelLoadSession) return;
+        this.stopCurrentAudio();
+        this.clearQuotePlayback();
+        const voiceSession = this.voiceSession = loadSession;
         this.voiceIndex = {};
         this.localVoiceMode = value === 'nabulesi_3';
         this.localVoiceMetadata = null;
@@ -1416,11 +1590,9 @@ class Viewer {
         if (voiceSession !== this.voiceSession) return;
         this.buildLocalVoiceGrid();
         localStorage.setItem('selectedCharacter', value);
-        const catalogEntry = this.dockCatalog.find(item => item.folder === value);
         this.updateRarityBadge(catalogEntry?.shipId);
         if (catalogEntry) {
             localStorage.setItem('selectedSkin_' + catalogEntry.shipId, value);
-            this.populateShipSkinSelect(catalogEntry.shipId);
         }
 
         const labelEl = document.querySelector('.selectCharacter input[value="' + value + '"]');
@@ -1461,6 +1633,7 @@ class Viewer {
         } catch (e) {
             this.currentStates = null;
         }
+        if (voiceSession !== this.voiceSession) return;
 
         if (this._nagamiTicker) {
             this.app.ticker.remove(this._nagamiTicker);
@@ -1473,7 +1646,8 @@ class Viewer {
 
         if (this.model) {
             this.app.stage.removeChild(this.model);
-            this.model.destroy({ children: true });
+            // Texture ownership can already be released by a superseded async load.
+            try { this.model.destroy({ children: true, texture: false, baseTexture: false }); } catch (_) {}
             this.model = null;
         }
 
@@ -1485,6 +1659,10 @@ class Viewer {
                 autoUpdate: false,
                 useHighPrecisionMask: true
             });
+            if (voiceSession !== this.voiceSession) {
+                try { model.destroy({ children: true, texture: false, baseTexture: false }); } catch (_) {}
+                return;
+            }
             model.autoUpdate = false;
             this.model = model;
 
@@ -1556,6 +1734,7 @@ class Viewer {
                 }
 
                 const animatorData = await window.NagamiCore.parseAnimator(fetch, modelUrl);
+                if (voiceSession !== this.voiceSession) return;
                 const touchParts = (this.currentStates?.drags || []).map(d => d.part).filter(Boolean);
                 const allTouch = Array.from(new Set(["TouchSpecial", "TouchHead", "TouchBody", ...touchParts]));
 
@@ -1589,6 +1768,7 @@ class Viewer {
                 this.nagamiController.beginWarmup();
 this.nagamiController.endWarmup();
                 await this.nagamiController.trigger("idle", { force: true });
+                if (voiceSession !== this.voiceSession) return;
                 setTimeout(() => this.startAnimation("login"), 250);
 
 		this._nagamiTicker = () => {
