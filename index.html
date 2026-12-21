@@ -18,10 +18,10 @@
         .dock-density-controls { display: flex; justify-content: center; gap: 6px; margin: 0 auto 14px; }
         .dock-density-button { padding: 6px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
         .dock-density-button[aria-pressed="true"] { border-color: #38bdf8; background: #0c4a6e; color: #f8fafc; }
-        #dockView[data-density="large"] { --dock-card-min: 230px; }
-        #dockView[data-density="medium"] { --dock-card-min: 185px; }
-        #dockView[data-density="compact"] { --dock-card-min: 145px; }
-        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr)); justify-content: stretch; align-content: start; gap: clamp(6px, 0.35vw, 10px); width: 100%; margin: 0 auto; }
+        #dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; }
+        #dockView[data-density="medium"] { --dock-card-min: 185px; --dock-grid-max: 1550px; }
+        #dockView[data-density="compact"] { --dock-card-min: 145px; --dock-grid-max: 1540px; }
+        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr)); justify-content: stretch; align-content: start; gap: clamp(6px, 0.35vw, 10px); width: 100%; max-width: var(--dock-grid-max, 1540px); margin: 0 auto; }
         .dock-card { background: #1b1f2a; border: 1px solid #2b3445; border-radius: 10px; overflow: hidden; cursor: pointer; color: #f8fafc; transition: transform 0.16s ease, border-color 0.16s ease; }
         .dock-card { container-type: inline-size; }
         .dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }

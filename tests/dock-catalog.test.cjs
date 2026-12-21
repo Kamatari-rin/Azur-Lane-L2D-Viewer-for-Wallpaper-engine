@@ -188,6 +188,36 @@ test('Dock density defaults to Compact and persists the selected mode', async ()
     assert.equal(viewer.setDockDensity('unknown'), 'compact');
 });
 
+test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
+    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+    const gridRule = html.match(/\.dock-grid\s*\{([^}]*)\}/);
+    assert.ok(gridRule, 'Dock grid CSS rule exists');
+    assert.match(gridRule[1], /repeat\(auto-fit,/);
+    assert.match(gridRule[1], /max-width:\s*var\(--dock-grid-max/);
+    assert.match(html, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
+    assert.match(html, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);
+    const densityValues = {};
+    for (const density of ['large', 'medium', 'compact']) {
+        const rule = html.match(new RegExp(`#dockView\\[data-density="${density}"\\]\\s*\\{([^}]*)\\}`));
+        assert.ok(rule, `${density} CSS density rule exists`);
+        const minimum = rule[1].match(/--dock-card-min:\s*(\d+)px/);
+        const maximum = rule[1].match(/--dock-grid-max:\s*(\d+)px/);
+        assert.ok(minimum && maximum, `${density} defines card and grid widths`);
+        densityValues[density] = { minimum: Number(minimum[1]), maximum: Number(maximum[1]) };
+    }
+    const gapAt = width => Math.max(6, Math.min(width * 0.0035, 10));
+    const columnsAt = (width, density, viewportWidth) => {
+        const gap = gapAt(viewportWidth);
+        return Math.floor((width + gap) / (density.minimum + gap));
+    };
+    for (const [density, columns] of [['large', 6], ['medium', 8], ['compact', 10]]) {
+        assert.equal(columnsAt(densityValues[density].maximum, densityValues[density], 2560), columns);
+    }
+    assert.ok(columnsAt(densityValues.compact.maximum, densityValues.compact, 2560) <= 10, 'Compact cannot exceed ten columns at the target viewport');
+    assert.equal(columnsAt(1366 - 20, densityValues.compact, 1366), 8, 'Compact reduces to eight columns at a 1366px viewport');
+    assert.ok(densityValues.compact.maximum < 2560, 'Compact grid remains centered within a bounded width');
+});
+
 test('confirmed Dock decoration map is limited to Napoli and Golden Hind', () => {
     const napoli = DockCatalog.decorationForShip('69902');
     const hind = DockCatalog.decorationForShip('960003');
