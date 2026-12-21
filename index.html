@@ -10,13 +10,20 @@
 
         body, html { width: 100%; height: 100%; overflow: hidden; background: #0f1117; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #e2e8f0; }
 
-        #dockView { position: fixed; inset: 0; z-index: 3000; overflow-y: auto; padding: clamp(18px, 3vw, 42px); background: #0f1117; }
+        #dockView { position: fixed; inset: 0; z-index: 3000; overflow-y: auto; padding: clamp(14px, 1.65vw, 42px); background: #0f1117; }
         #dockView[hidden] { display: none; }
-        .dock-shell { width: 100%; max-width: 1440px; margin: 0 auto; }
+        .dock-shell { width: 100%; max-width: none; margin: 0 auto; }
         .dock-title { font-size: 28px; font-weight: 800; margin-bottom: 6px; }
-        .dock-subtitle { color: #94a3b8; margin-bottom: 22px; text-align: center; }
-        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 220px)); justify-content: center; align-content: start; gap: clamp(14px, 1.5vw, 22px); width: 100%; margin: 0 auto; }
+        .dock-subtitle { color: #94a3b8; margin-bottom: 12px; text-align: center; }
+        .dock-density-controls { display: flex; justify-content: center; gap: 6px; margin: 0 auto 14px; }
+        .dock-density-button { padding: 6px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
+        .dock-density-button[aria-pressed="true"] { border-color: #38bdf8; background: #0c4a6e; color: #f8fafc; }
+        #dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; }
+        #dockView[data-density="medium"] { --dock-card-min: 185px; --dock-grid-max: 1550px; }
+        #dockView[data-density="compact"] { --dock-card-min: 145px; --dock-grid-max: 1540px; }
+        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr)); justify-content: stretch; align-content: start; gap: clamp(6px, 0.35vw, 10px); width: 100%; max-width: var(--dock-grid-max, 1540px); margin: 0 auto; }
         .dock-card { background: #1b1f2a; border: 1px solid #2b3445; border-radius: 10px; overflow: hidden; cursor: pointer; color: #f8fafc; transition: transform 0.16s ease, border-color 0.16s ease; }
+        .dock-card { container-type: inline-size; }
         .dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }
         .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
         .dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
@@ -29,14 +36,14 @@
         .dock-layer-rarity { top: 5%; right: 5%; width: 25%; height: auto; z-index: 4; }
         .dock-layer-class { top: 9%; left: 3%; max-width: 27%; height: auto; z-index: 4; }
         .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
-        .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: 8px 10px; background: rgba(0, 0, 0, 0.68); font-size: 15px; font-weight: 700; text-align: center; }
+        .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
         .ship-option-row { display: grid; gap: 6px; margin: 0 0 8px; }
         .ship-option-row label { color: #94a3b8; font-size: 11px; font-weight: 700; text-align: left; }
         .ship-option-row select { width: 100%; margin: 0; }
         @media (max-width: 560px) {
-            #dockView { padding: 18px 14px 28px; }
-            .dock-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 12px; }
-            .dock-card-name { font-size: 14px; }
+            #dockView { padding: 14px 10px 22px; }
+            .dock-density-controls { margin-bottom: 10px; }
+            .dock-density-button { padding: 6px 10px; }
         }
         #dockBackBtn { position: fixed; top: 14px; left: 14px; z-index: 3001; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }
         /* Hintergrund & Canvas */
@@ -669,6 +676,11 @@
         <div class="dock-shell">
             <h1 class="dock-title" style="text-align:center">Dock</h1>
             <p class="dock-subtitle" id="dockSummary">Loading local JP Live2D ships...</p>
+            <div id="dockDensityControls" class="dock-density-controls" role="group" aria-label="Dock card density">
+                <button class="dock-density-button" type="button" data-dock-density="large" aria-pressed="false">Large</button>
+                <button class="dock-density-button" type="button" data-dock-density="medium" aria-pressed="false">Medium</button>
+                <button class="dock-density-button" type="button" data-dock-density="compact" aria-pressed="false">Compact</button>
+            </div>
             <div id="dockGrid" class="dock-grid"></div>
         </div>
     </section>
