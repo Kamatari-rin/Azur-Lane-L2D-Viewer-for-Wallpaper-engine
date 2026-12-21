@@ -53,7 +53,7 @@ def valid_png(path: Path) -> tuple[int, int] | None:
         return None
 
 
-def png_dimensions(data: bytes) -> tuple[int, int] | None:
+def png_dimensions(data: bytes, *, require_transparency=False) -> tuple[int, int] | None:
     try:
         if data[:8] != PNG_SIGNATURE:
             return None
@@ -98,6 +98,24 @@ def png_dimensions(data: bytes) -> tuple[int, int] | None:
         decoded = decoder.decompress(bytes(compressed), expected_size + 1)
         if len(decoded) != expected_size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
             return None
+        if require_transparency:
+            if color_type != 6 or bit_depth != 8:
+                return None
+            # Until the first non-opaque pixel, all neighbouring alpha values
+            # are 255 (or zero at the boundary). Compare filtered alpha only.
+            transparent = False
+            for start in range(0, expected_size, row_bytes + 1):
+                mode = decoded[start]
+                if mode > 4:
+                    return None
+                above = 255 if start else 0
+                first = (255, 255, 255 - above, 255 - above // 2, 255 - above)[mode]
+                rest = (255, 0, 255 - above, 255 - (255 + above) // 2, 0)[mode]
+                alpha = decoded[start + 4:start + row_bytes + 1:4]
+                if alpha[0] != first or alpha[1:] != bytes([rest]) * (width - 1):
+                    transparent = True
+            if not transparent:
+                return None
         return width, height
     except (ValueError, struct.error, zlib.error, OverflowError):
         return None
