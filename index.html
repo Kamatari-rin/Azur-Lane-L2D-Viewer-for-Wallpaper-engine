@@ -37,7 +37,7 @@
         .dock-layer-class { top: 9%; left: 3%; max-width: 27%; height: auto; z-index: 4; }
         .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
-        .dock-card-skins { position: absolute; top: 4%; left: 4%; z-index: 8; padding: 4px 8px; border: 1px solid #64748b; border-radius: 5px; background: rgba(15, 23, 42, 0.92); color: #f8fafc; font: inherit; font-size: clamp(9px, 6cqw, 12px); cursor: pointer; }
+        .dock-card-skins { position: absolute; top: 4%; right: 4%; z-index: 8; padding: 4px 8px; border: 1px solid #64748b; border-radius: 5px; background: rgba(15, 23, 42, 0.92); color: #f8fafc; font: inherit; font-size: clamp(9px, 6cqw, 12px); cursor: pointer; }
         #staticSkinViewer { position: fixed; inset: 0; z-index: 3100; overflow: auto; padding: clamp(18px, 3vw, 48px); background: #0f1117; }
         #staticSkinViewer[hidden] { display: none; }
         .static-skin-shell { width: min(1100px, 100%); margin: 0 auto; }
@@ -46,7 +46,7 @@
         .static-skin-close, .static-skin-select, .static-skin-voice { padding: 8px 12px; border: 1px solid #475569; border-radius: 6px; background: #1e293b; color: #f8fafc; font: inherit; cursor: pointer; }
         .static-skin-layout { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(260px, 0.85fr); gap: 22px; align-items: start; }
         .static-skin-image-wrap { min-height: 420px; display: grid; place-items: center; background: #171b25; border: 1px solid #334155; border-radius: 10px; overflow: hidden; }
-        #staticSkinImage { display: block; max-width: 100%; max-height: min(78vh, 1100px); object-fit: contain; }
+        #staticSkinImage:not([hidden]) { display: block; max-width: 100%; max-height: min(78vh, 1100px); object-fit: contain; }
         .static-skin-controls { display: grid; gap: 14px; }
         .static-skin-select { width: 100%; text-align: left; }
         #staticSkinVoiceList { display: grid; gap: 8px; max-height: 54vh; overflow: auto; }
@@ -706,11 +706,13 @@
         <div class="static-skin-shell">
             <div class="static-skin-heading"><h2 id="staticSkinTitle"></h2><button id="staticSkinClose" class="static-skin-close" type="button">Back to Dock</button></div>
             <div class="static-skin-layout">
-                <div class="static-skin-image-wrap"><img id="staticSkinImage" alt=""></div>
+                <div class="static-skin-image-wrap"><img id="staticSkinImage" alt="">
+                    <p id="staticSkinImageStatus" role="status" hidden>Illustration unavailable locally.</p></div>
                 <div class="static-skin-controls">
                     <label for="staticSkinSelect">JP skin</label>
                     <select id="staticSkinSelect" class="static-skin-select"></select>
                     <div><div class="sec-title">Available Japanese voices</div><div id="staticSkinVoiceList"></div></div>
+                    <p id="staticSkinVoiceStatus" role="status"></p>
                     <audio id="staticSkinAudio" controls preload="none"></audio>
                 </div>
             </div>

@@ -6,16 +6,17 @@ import hashlib
 import json
 import os
 import re
+import struct
 import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from prepare_full_dock import png_dimensions
+
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 OUTPUT = ASSETS / "static-skin-catalog.json"
-IMAGE_DIR = ASSETS / "static-skins" / "images"
-AUDIO_DIR = ASSETS / "static-skins" / "audio"
 DATA_BASE = "https://data.nagami.moe"
 ASSET_BASE = "https://azlassets.nagami.moe"
 GITHUB_API = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/main"
@@ -51,11 +52,62 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 def valid_image(data: bytes) -> bool:
-    return data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")
+    return len(data) <= MAX_IMAGE_BYTES and png_dimensions(data) is not None
 
 
 def valid_ogg(data: bytes) -> bool:
-    return data.startswith(b"OggS")
+    """Check Vorbis identification and complete Ogg page boundaries through EOS."""
+    if len(data) > MAX_AUDIO_BYTES or not data.startswith(b"OggS\x00\x02"):
+        return False
+
+    def checksum(page: bytes) -> int:
+        crc = 0
+        for index, value in enumerate(page):
+            if 22 <= index < 26:
+                value = 0
+            crc ^= value << 24
+            for _ in range(8):
+                crc = ((crc << 1) ^ (0x04C11DB7 if crc & 0x80000000 else 0)) & 0xffffffff
+        return crc
+
+    offset = 0
+    serial = None
+    sequence = 0
+    while offset + 27 <= len(data):
+        if data[offset:offset + 5] != b"OggS\x00":
+            return False
+        body = offset + 27 + data[offset + 26]
+        end = body + sum(data[offset + 27:body])
+        if end > len(data) or end <= offset:
+            return False
+        page = data[offset:end]
+        if struct.unpack("<I", page[22:26])[0] != checksum(page):
+            return False
+        page_serial = struct.unpack("<I", page[14:18])[0]
+        page_sequence = struct.unpack("<I", page[18:22])[0]
+        if serial is None:
+            serial = page_serial
+            if not (page[5] & 2) or not data.startswith(b"\x01vorbis", body):
+                return False
+        if page_serial != serial or page_sequence != sequence:
+            return False
+        sequence += 1
+        if page[5] & 4:
+            return offset > 0 and end == len(data)
+        offset = end
+    return False
+
+
+def local_media(path, url, limit, validate):
+    if path.is_file() and path.stat().st_size <= limit:
+        data = path.read_bytes()
+        if validate(data):
+            return data
+    data = request_bytes(url, limit)
+    if not validate(data):
+        raise ValueError(f"Invalid media from {url}")
+    atomic_write(path, data)
+    return data
 
 
 def load_source() -> tuple[list[dict], str]:
@@ -109,31 +161,22 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             voice = {"key": voice_key, "text": value.get("text", ""), "cue": cue, "audioPath": audio_rel, "audioSource": audio_url}
             if download:
                 try:
-                    audio_path = ROOT / audio_rel
-                    if not (audio_path.is_file() and valid_ogg(audio_path.read_bytes()[:4])):
-                        audio_data = request_bytes(audio_url, MAX_AUDIO_BYTES)
-                        if not valid_ogg(audio_data):
-                            continue
-                        atomic_write(audio_path, audio_data)
+                    audio = local_media(ROOT / audio_rel, audio_url, MAX_AUDIO_BYTES, valid_ogg)
                     voice["available"] = True
-                    voice["sha256"] = hashlib.sha256(audio_path.read_bytes()).hexdigest()
+                    voice["sha256"] = hashlib.sha256(audio).hexdigest()
                 except (OSError, ValueError, urllib.error.URLError):
                     continue
             skin["voices"].append(voice)
         if download:
             image_path = ROOT / image_rel
             try:
-                if not (image_path.is_file() and valid_image(image_path.read_bytes()[:8])):
-                    image_data = request_bytes(image_url, MAX_IMAGE_BYTES)
-                    if not valid_image(image_data):
-                        raise ValueError("painting response is not PNG/JPEG")
-                    atomic_write(image_path, image_data)
-                image_bytes = image_path.read_bytes()
+                image_bytes = local_media(image_path, image_url, MAX_IMAGE_BYTES, valid_image)
                 skin["imageBytes"] = len(image_bytes)
                 skin["imageSha256"] = hashlib.sha256(image_bytes).hexdigest()
                 skin["imageAvailable"] = True
             except (OSError, ValueError, urllib.error.URLError):
                 skin["imageAvailable"] = False
+                skin.pop("imagePath")
         ship["skins"].append(skin)
     result = {
         "schemaVersion": 1,

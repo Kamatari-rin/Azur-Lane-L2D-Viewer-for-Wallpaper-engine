@@ -1,7 +1,38 @@
+import json
+import struct
+import tempfile
 import unittest
+import zlib
+from pathlib import Path
 from unittest.mock import patch
 
 import prepare_static_skin_mvp as mvp
+
+
+def png_bytes():
+    def chunk(name, payload):
+        body = name + payload
+        return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0\0\0\0\0")) + chunk(b"IEND", b"")
+
+
+def ogg_page(flags, sequence, packet=b""):
+    lacing = bytes([len(packet)]) if packet else b""
+    page = bytearray(b"OggS\0" + bytes([flags]) + bytes(8) + struct.pack("<II", 17, sequence) + bytes(4) + bytes([len(lacing)]) + lacing + packet)
+    checksum = 0
+    for index, value in enumerate(page):
+        if 22 <= index < 26:
+            value = 0
+        checksum ^= value << 24
+        for _ in range(8):
+            checksum = ((checksum << 1) ^ (0x04C11DB7 if checksum & 0x80000000 else 0)) & 0xffffffff
+    page[22:26] = struct.pack("<I", checksum)
+    return bytes(page)
+
+
+def ogg_bytes():
+    return ogg_page(2, 0, b"\x01vorbis") + ogg_page(4, 1)
 
 
 class StaticSkinMvpTests(unittest.TestCase):
@@ -43,11 +74,57 @@ class StaticSkinMvpTests(unittest.TestCase):
         self.assertEqual(skin["voices"][0]["text"], "声")
 
     def test_rejects_untrusted_painting_and_cue_paths(self):
+        good_ogg = ogg_bytes()
+        self.assertTrue(mvp.valid_image(png_bytes()))
         self.assertFalse(mvp.valid_image(b"not an image"))
-        self.assertFalse(mvp.valid_ogg(b"JSON"))
-        self.assertTrue(mvp.valid_ogg(b"OggSpayload"))
+        self.assertTrue(mvp.valid_ogg(good_ogg))
+        self.assertFalse(mvp.valid_ogg(good_ogg[:-2]))
+        corrupt_ogg = bytearray(good_ogg)
+        corrupt_ogg[-1] ^= 0xff
+        self.assertFalse(mvp.valid_ogg(corrupt_ogg))
         self.assertIsNotNone(__import__("re").fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", "cv-7/touch"))
         self.assertIsNone(__import__("re").fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", "../touch"))
+
+    def test_missing_local_image_and_audio_are_omitted_from_prepared_manifest(self):
+        rows = [{"id": 77, "ship_group": 7, "name": "JP", "painting": "painting_7"}]
+        metadata = b'{"detail":{"text":"JP voice","cue":"cv-7/detail"}}'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def missing_media(url, _limit):
+                if "/voices/JP/77.json" in url:
+                    return metadata
+                return b"not a validated media file"
+            with patch.object(mvp, "ROOT", root), patch.object(mvp, "OUTPUT", root / "catalog.json"), patch.object(
+                mvp, "load_source", return_value=(rows, "c" * 40)
+            ), patch.object(mvp, "request_bytes", side_effect=missing_media):
+                result = mvp.prepare(("7",), download=True)
+            skin = result["ships"][0]["skins"][0]
+            self.assertFalse(skin["imageAvailable"])
+            self.assertNotIn("imagePath", skin)
+            self.assertEqual(skin["voices"], [])
+            self.assertFalse((root / "static-skins/images/painting_7.png").exists())
+            self.assertFalse((root / "static-skins/audio/cv-7/detail.ogg").exists())
+
+    def test_downloaded_image_and_voice_require_full_valid_media(self):
+        rows = [{"id": 78, "ship_group": 8, "name": "JP", "painting": "painting_8"}]
+        metadata = b'{"detail":{"text":"JP voice","cue":"cv-8/detail"}}'
+        def valid_media(url, _limit):
+            if "/voices/JP/78.json" in url:
+                return metadata
+            if url.endswith("painting_8.png"):
+                return png_bytes()
+            return ogg_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(mvp, "ROOT", root), patch.object(mvp, "OUTPUT", root / "catalog.json"), patch.object(
+                mvp, "load_source", return_value=(rows, "d" * 40)
+            ), patch.object(mvp, "request_bytes", side_effect=valid_media):
+                result = mvp.prepare(("8",), download=True)
+            skin = result["ships"][0]["skins"][0]
+            self.assertTrue(skin["imageAvailable"])
+            self.assertTrue(skin["voices"][0]["available"])
+            self.assertTrue(mvp.valid_image((root / skin["imagePath"]).read_bytes()))
+            self.assertTrue(mvp.valid_ogg((root / skin["voices"][0]["audioPath"]).read_bytes()))
 
 
 if __name__ == "__main__":

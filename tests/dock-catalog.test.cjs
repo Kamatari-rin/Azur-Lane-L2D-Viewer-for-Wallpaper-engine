@@ -113,6 +113,7 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
         addEventListener(name, fn) { this.listeners[name] = fn; }
         setAttribute(name, value) { this[name] = value; }
         removeAttribute(name) { delete this[name]; }
+        hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this, name); }
         classListAdd(name) { this.className += ' ' + name; }
         remove() {
             if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
@@ -180,7 +181,7 @@ test('static full-catalog ships render offline cards and do not load a Live2D mo
             createElement: tag => new Element(tag),
         },
         localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
-        fetch: async url => ({ ok: true, json: async () => url.includes('static-skin-catalog') ? { ships: [{ shipId: '2', name: '静的な艦', skins: [{ skinId: '20', name: '通常', imagePath: 'assets/static.png', voices: [{ key: 'main_1', text: '声', audioPath: 'assets/voice.ogg' }] }] }] } : url.includes('dock-catalog-full') ? full : url.includes('dock-catalog') ? installed : url.includes('dock-full-names') ? { '2': '静的な艦' } : url.includes('dock-full-decorations') ? { '2': { background: 'assets/bg.png', frame: 'assets/frame.png', classIcon: 'assets/class.png', factionIcon: 'assets/faction.png', rarity: 'assets/rarity.png' }, '3': { frame: 'assets/frame3.png' } } : {} }),
+        fetch: async url => ({ ok: true, json: async () => url.includes('static-skin-catalog') ? { ships: [{ shipId: '1', name: '既存艦', skins: [] }, { shipId: '2', name: '静的な艦', skins: [{ skinId: '20', name: '通常', imagePath: 'assets/static.png', voices: [{ key: 'main_1', text: '声', audioPath: 'assets/voice.ogg' }] }] }] } : url.includes('dock-catalog-full') ? full : url.includes('dock-catalog') ? installed : url.includes('dock-full-names') ? { '2': '静的な艦' } : url.includes('dock-full-decorations') ? { '2': { background: 'assets/bg.png', frame: 'assets/frame.png', classIcon: 'assets/class.png', factionIcon: 'assets/faction.png', rarity: 'assets/rarity.png' }, '3': { frame: 'assets/frame3.png' } } : {} }),
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
@@ -189,6 +190,16 @@ test('static full-catalog ships render offline cards and do not load a Live2D mo
     Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, loadCharacter(folder) { calls.push(folder); }, openStaticSkinViewer(id) { calls.push('viewer:' + id); } });
     await viewer.buildDockCatalog();
     assert.equal(grid.children.length, 3);
+    const liveCard = grid.children[0];
+    const liveButton = liveCard.children[0].children.find(child => child.className === 'dock-card-skins');
+    liveCard.listeners.keydown({ target: liveButton, key: 'Enter', preventDefault() {} });
+    liveCard.listeners.keydown({ target: liveButton, key: ' ', preventDefault() {} });
+    assert.deepEqual(calls, []);
+    liveButton.listeners.click({ stopPropagation() {} });
+    assert.deepEqual(calls, ['viewer:1']);
+    liveCard.listeners.keydown({ target: liveCard, key: 'Enter', preventDefault() {} });
+    assert.deepEqual(calls, ['viewer:1', 'hide', 'ship']);
+    calls.length = 0;
     const staticCard = grid.children[1];
     assert.equal(staticCard.role, 'group');
     assert.equal(staticCard.className, 'dock-card dock-card-static dock-card-decorated');
@@ -237,36 +248,78 @@ test('full JP Dock renders when installed Live2D catalog is empty', async () => 
     assert.equal(summary.textContent, '1 JP ships · 0 local Live2D skins');
 });
 
-test('static skin viewer switches full images and plays the skin-specific JP voice locally', () => {
+test('static skin viewer switches images, verifies local voices, and stops playback on close', async () => {
     class Element {
         constructor(tag) { this.tagName = tag; this.children = []; this.listeners = {}; this.value = ''; this.hidden = false; }
         appendChild(item) { this.children.push(item); }
         replaceChildren(...items) { this.children = items; }
         addEventListener(name, fn) { this.listeners[name] = fn; }
         removeAttribute(name) { delete this[name]; }
+        hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this, name); }
         pause() { this.paused = true; }
+        load() { this.loaded = true; }
         play() { this.played = true; return Promise.resolve(); }
     }
-    const elements = Object.fromEntries(['staticSkinViewer', 'dockView', 'staticSkinTitle', 'staticSkinImage', 'staticSkinSelect', 'staticSkinVoiceList', 'staticSkinAudio'].map(id => [id, new Element(id)]));
+    const elements = Object.fromEntries(['staticSkinViewer', 'dockView', 'staticSkinTitle', 'staticSkinImage', 'staticSkinImageStatus', 'staticSkinSelect', 'staticSkinVoiceList', 'staticSkinVoiceStatus', 'staticSkinAudio'].map(id => [id, new Element(id)]));
+    const values = new Map();
     const context = {
         window: { addEventListener() {}, DockCatalog, location: { search: '' } },
         document: { getElementById: id => elements[id] || null, createElement: tag => new Element(tag) },
-        localStorage: { getItem: () => null, setItem() {} },
-        fetch: async () => ({ ok: false, json: async () => ({}) }),
+        localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+        fetch: async () => ({ ok: true, headers: { get: () => '10' } }),
+        AbortController,
         PIXI: { utils: {} },
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
-    viewer.staticSkinCatalog = [{ shipId: '7', name: '試験艦', skins: [{ skinId: '71', name: '通常', imagePath: 'assets/static.png', kind: 'static', voices: [{ key: 'main_1', text: '日本語の台詞', audioPath: 'assets/voices/cue.ogg' }] }] }];
+    viewer.staticSkinCatalog = [{ shipId: '7', name: '試験艦', skins: [
+        { skinId: '71', name: '通常', imagePath: 'assets/static-skins/images/static.png', imageAvailable: true, kind: 'static', voices: [{ key: 'main_1', text: '日本語の台詞', audioPath: 'assets/static-skins/audio/voices/cue.ogg', available: true }] },
+        { skinId: '72', name: '別衣装', imagePath: 'assets/static-skins/images/second.png', imageAvailable: true, kind: 'static', voices: [{ key: 'detail', text: '二番目', audioPath: 'assets/static-skins/audio/detail.ogg', available: true }] },
+        { skinId: '73', name: '画像なし', imagePath: '', imageAvailable: false, kind: 'static', voices: [{ key: 'missing', audioPath: 'assets/static-skins/audio/missing.ogg' }] },
+    ] }];
     assert.equal(viewer.openStaticSkinViewer('7'), true);
     assert.equal(elements.dockView.hidden, true);
     assert.equal(elements.staticSkinViewer.hidden, false);
     assert.equal(elements.staticSkinTitle.textContent, '試験艦');
-    assert.equal(elements.staticSkinImage.src, './assets/static.png');
+    assert.equal(elements.staticSkinImage.src, './assets/static-skins/images/static.png');
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(elements.staticSkinVoiceList.children.length, 1);
     elements.staticSkinVoiceList.children[0].listeners.click();
-    assert.equal(elements.staticSkinAudio.src, './assets/voices/cue.ogg');
+    assert.equal(elements.staticSkinAudio.src, './assets/static-skins/audio/voices/cue.ogg');
     assert.equal(elements.staticSkinAudio.played, true);
+    elements.staticSkinSelect.value = '72';
+    elements.staticSkinSelect.onchange();
+    assert.equal(elements.staticSkinAudio.paused, true);
+    assert.equal(elements.staticSkinAudio.hasAttribute('src'), false);
+    assert.equal(values.get('staticSkin_7'), '72');
+    assert.equal(elements.staticSkinImage.src, './assets/static-skins/images/second.png');
+    await new Promise(resolve => setImmediate(resolve));
+    elements.staticSkinAudio.paused = false;
+    viewer.staticSkinCatalog.push({ shipId: '8', name: '別の艦', skins: [{ skinId: '81', name: '標準', imagePath: 'assets/static-skins/images/other.png', imageAvailable: true, voices: [] }] });
+    viewer.openStaticSkinViewer('8');
+    assert.equal(elements.staticSkinAudio.paused, true);
+    assert.equal(elements.staticSkinAudio.hasAttribute('src'), false);
+    elements.staticSkinAudio.paused = false;
+    viewer.buildDockCatalog = async () => {};
+    viewer.showDock();
+    assert.equal(elements.staticSkinAudio.paused, true);
+    assert.equal(elements.staticSkinAudio.hasAttribute('src'), false);
+    viewer.openStaticSkinViewer('7');
+    await new Promise(resolve => setImmediate(resolve));
+    elements.staticSkinVoiceList.children[0].listeners.click();
+    elements.staticSkinAudio.onerror();
+    assert.equal(elements.staticSkinVoiceStatus.textContent, 'Cannot play this local voice. Check the audio file and browser permissions.');
+    assert.equal(elements.staticSkinVoiceList.children[0].disabled, true);
+    viewer.closeStaticSkinViewer();
+    assert.equal(elements.staticSkinViewer.hidden, true);
+    assert.equal(elements.staticSkinAudio.paused, true);
+    elements.staticSkinSelect.value = '73';
+    elements.staticSkinSelect.onchange();
+    assert.equal(elements.staticSkinImage.hidden, true);
+    assert.equal(elements.staticSkinImageStatus.hidden, false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(elements.staticSkinVoiceList.children.length, 0);
+    assert.match(elements.staticSkinVoiceStatus.textContent, /No confirmed local/);
 });
 
 test('Dock density defaults to Compact and persists the selected mode', async () => {

@@ -48,7 +48,13 @@ def valid_png(path: Path) -> tuple[int, int] | None:
     try:
         if not path.is_file() or path.stat().st_size < 33 or path.stat().st_size > MAX_PORTRAIT_BYTES:
             return None
-        data = path.read_bytes()
+        return png_dimensions(path.read_bytes())
+    except OSError:
+        return None
+
+
+def png_dimensions(data: bytes) -> tuple[int, int] | None:
+    try:
         if data[:8] != PNG_SIGNATURE:
             return None
         offset = 8
@@ -73,8 +79,6 @@ def valid_png(path: Path) -> tuple[int, int] | None:
                     return None
             elif chunk_type == b"IDAT":
                 compressed.extend(chunk_data)
-                if len(compressed) > MAX_PORTRAIT_BYTES:
-                    return None
             elif chunk_type == b"IEND":
                 if length != 0 or chunk_end != len(data):
                     return None
@@ -95,8 +99,6 @@ def valid_png(path: Path) -> tuple[int, int] | None:
         if len(decoded) != expected_size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
             return None
         return width, height
-    except OSError:
-        return None
     except (ValueError, struct.error, zlib.error, OverflowError):
         return None
 
