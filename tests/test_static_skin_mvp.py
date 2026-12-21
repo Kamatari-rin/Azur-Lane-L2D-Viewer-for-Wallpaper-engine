@@ -6,15 +6,16 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+import alr065_prepare_jp as library
 import prepare_static_skin_mvp as mvp
 
 
-def png_bytes(width=1, height=1, color_type=6):
+def png_bytes(width=1, height=1, color_type=6, fill=0):
     def chunk(name, payload):
         body = name + payload
         return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
     channels = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
-    row = bytes([0]) + bytes(width * channels)
+    row = bytes([0]) + bytes([fill]) * (width * channels)
     header = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b"")
 
@@ -38,6 +39,19 @@ def ogg_bytes():
 
 
 class StaticSkinMvpTests(unittest.TestCase):
+    def test_bulk_portrait_rejects_painting_and_opaque_rgba(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            skin = mvp.skin_record({"id": 10, "painting": "test"})
+            mvp.atomic_write(root / "painting/test.png", png_bytes(216, 288))
+            mvp.atomic_write(root / skin["dockPortraitPath"], png_bytes(216, 288, fill=255))
+            _, portrait = library.jobs_for(skin, {}, root)
+            with patch.object(mvp, "ROOT", root), patch.object(mvp, "request_bytes", return_value=png_bytes(512, 512)):
+                self.assertEqual(library.fetch(portrait), ("missing", None))
+                mvp.atomic_write(root / "shipyardicon/test.png", png_bytes(216, 288))
+                self.assertEqual(library.fetch(portrait)[0], "mumu")
+                self.assertEqual(library.fetch(portrait)[0], "cached")
+
     def test_catalog_joins_only_exact_group_skin_and_painting_values(self):
         rows = [
             {"id": 100001, "ship_group": 10000, "name": "Skin JP", "painting": "gin_2", "l2d_animations": ""},

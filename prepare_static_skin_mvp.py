@@ -22,7 +22,7 @@ ASSET_BASE = "https://azlassets.nagami.moe"
 GITHUB_API = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/main"
 RAW_BASE = "https://raw.githubusercontent.com/AzurLaneTools/AzurLaneData/{revision}/JP/ShareCfg/ship_skin_template.json"
 HEADERS = {"User-Agent": "ALR-057 local JP skin preparation", "Referer": "https://azurlane.nagami.moe"}
-MAX_IMAGE_BYTES = 48 * 1024 * 1024
+MAX_IMAGE_BYTES = 128 * 1024 * 1024
 MAX_DOCK_ICON_BYTES = 8 * 1024 * 1024
 MAX_AUDIO_BYTES = 24 * 1024 * 1024
 SAMPLE_SHIPS = ("10000", "10102", "10117")
@@ -60,7 +60,7 @@ def dock_icon_dimensions(data: bytes) -> tuple[int, int] | None:
     """Accept only complete, transparent original JP shipyard icons."""
     if len(data) > MAX_DOCK_ICON_BYTES or len(data) < 26 or data[25] != 6:
         return None
-    dimensions = png_dimensions(data)
+    dimensions = png_dimensions(data, require_transparency=True)
     return dimensions if dimensions == (216, 288) else None
 
 
@@ -130,6 +130,43 @@ def load_source() -> tuple[list[dict], str]:
     return list(data.values()), revision
 
 
+def skin_record(row: dict) -> dict:
+    skin_id = str(row["id"])
+    painting = row["painting"]
+    image_rel = f"assets/static-skins/images/{painting}.png"
+    image_url = f"{ASSET_BASE}/JP/painting/{painting}.png"
+    portrait_rel = f"assets/static-skins/dock-icons/{painting}.png"
+    portrait_url = f"{ASSET_BASE}/JP/shipyardicon/{painting}.png"
+    return {
+        "skinId": skin_id,
+        "name": row.get("name") or f"Skin {skin_id}",
+        "painting": painting,
+        "imagePath": image_rel,
+        "imageSource": image_url,
+        "dockPortraitPath": portrait_rel,
+        "dockPortraitSource": portrait_url,
+        "dockPortraitAvailable": False,
+        "kind": "live2d" if bool(row.get("l2d_animations")) else "static",
+        "isDefault": row.get("group_index") == 0,
+        "voices": [],
+    }
+
+
+def voice_records(metadata):
+    for voice_key, value in metadata.items() if isinstance(metadata, dict) else []:
+        if not isinstance(value, dict) or not isinstance(value.get("cue"), str):
+            continue
+        cue = value["cue"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", cue):
+            continue
+        audio_rel = f"assets/static-skins/audio/{cue}.ogg"
+        audio_url = f"{ASSET_BASE}/JP/voicelines/{cue}.ogg"
+        voice = {"key": voice_key, "text": value.get("text", ""), "cue": cue, "audioPath": audio_rel, "audioSource": audio_url}
+        if isinstance(value.get("own"), bool):
+            voice["own"] = value["own"]
+        yield voice
+
+
 def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> dict:
     rows, revision = load_source()
     selected = set(ship_ids)
@@ -144,38 +181,15 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
         ship = ships.setdefault(ship_id, {"shipId": ship_id, "name": "", "skins": []})
         if not ship["name"] or row.get("group_index") == 0:
             ship["name"] = row.get("name") or ship["name"]
-        image_rel = f"assets/static-skins/images/{painting}.png"
-        image_url = f"{ASSET_BASE}/JP/painting/{painting}.png"
-        portrait_rel = f"assets/static-skins/dock-icons/{painting}.png"
-        portrait_url = f"{ASSET_BASE}/JP/shipyardicon/{painting}.png"
-        skin = {
-            "skinId": skin_id,
-            "name": row.get("name") or f"Skin {skin_id}",
-            "painting": painting,
-            "imagePath": image_rel,
-            "imageSource": image_url,
-            "dockPortraitPath": portrait_rel,
-            "dockPortraitSource": portrait_url,
-            "dockPortraitAvailable": False,
-            "kind": "live2d" if bool(row.get("l2d_animations")) else "static",
-            "isDefault": row.get("group_index") == 0,
-            "voices": [],
-        }
+        skin = skin_record(row)
+        image_rel, image_url = skin["imagePath"], skin["imageSource"]
+        portrait_rel, portrait_url = skin["dockPortraitPath"], skin["dockPortraitSource"]
         try:
             metadata = json.loads(request_bytes(f"{DATA_BASE}/voices/JP/{skin_id}.json", 2 * 1024 * 1024))
         except (OSError, ValueError, urllib.error.URLError):
             metadata = {}
-        for voice_key, value in metadata.items() if isinstance(metadata, dict) else []:
-            if not isinstance(value, dict) or not isinstance(value.get("cue"), str):
-                continue
-            cue = value["cue"]
-            if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", cue):
-                continue
-            audio_rel = f"assets/static-skins/audio/{cue}.ogg"
-            audio_url = f"{ASSET_BASE}/JP/voicelines/{cue}.ogg"
-            voice = {"key": voice_key, "text": value.get("text", ""), "cue": cue, "audioPath": audio_rel, "audioSource": audio_url}
-            if isinstance(value.get("own"), bool):
-                voice["own"] = value["own"]
+        for voice in voice_records(metadata):
+            audio_rel, audio_url = voice["audioPath"], voice["audioSource"]
             if download:
                 try:
                     audio = local_media(ROOT / audio_rel, audio_url, MAX_AUDIO_BYTES, valid_ogg)

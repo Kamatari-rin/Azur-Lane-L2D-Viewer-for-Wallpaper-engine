@@ -1,76 +1,192 @@
-"""Prepare the current JP skin library with resumable Nagami and MuMu sources."""
+"""Prepare current JP skins for the existing offline Viewer."""
 from __future__ import annotations
-import argparse, hashlib, json, shutil, time
+
+import argparse
+import hashlib
+import json
+import re
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import prepare_static_skin_mvp as nagami
+from prepare_full_dock import FULL_CATALOG
 
-ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "assets" / "jp-library"
+OUT = nagami.ASSETS / "jp-library"
+MEDIA = {
+    "painting": (nagami.MAX_IMAGE_BYTES, nagami.valid_image),
+    "shipyardicon": (nagami.MAX_DOCK_ICON_BYTES, nagami.dock_icon_dimensions),
+    "voicelines": (nagami.MAX_AUDIO_BYTES, nagami.valid_ogg),
+}
 
-def good(path: Path, kind: str) -> bool:
-    if not path.is_file() or path.stat().st_size == 0: return False
-    data = path.read_bytes()
-    if kind == "png": return nagami.valid_image(data)
-    if kind == "ogg": return nagami.valid_ogg(data)
-    return len(data) >= 16
 
-def copy_mumu(root: Path | None, painting: str, destination: Path, kind: str) -> bool:
-    if root is None: return False
-    candidates = [root / kind / f"{painting}.png", root / "painting" / f"{painting}.png"] if kind == "png" else [root / "voicelines" / f"{painting}.ogg"]
-    for source in candidates:
-        if good(source, kind):
-            destination.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(source, destination); return True
-    return False
+def save(path, value):
+    nagami.atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2).encode())
 
-def fetch(url: str, destination: Path, kind: str, mumu: Path | None, painting: str = "") -> str:
-    if good(destination, kind): return "cached"
-    if copy_mumu(mumu, painting or destination.stem, destination, kind): return "mumu"
+
+def metadata(skin_id):
+    path = OUT / "voices" / f"{skin_id}.json"
     try:
-        data = nagami.request_bytes(url, nagami.MAX_IMAGE_BYTES if kind == "png" else nagami.MAX_AUDIO_BYTES)
-        if (kind == "png" and not nagami.valid_image(data)) or (kind == "ogg" and not nagami.valid_ogg(data)): raise ValueError("invalid media")
-        nagami.atomic_write(destination, data); return "nagami"
-    except Exception as exc:
-        return f"missing:{type(exc).__name__}"
+        cached = json.loads(path.read_bytes())
+        if isinstance(cached, dict):
+            return cached
+    except (OSError, ValueError):
+        pass
+    try:
+        url = f"{nagami.DATA_BASE}/voices/JP/{skin_id}.json"
+        data = json.loads(nagami.request_bytes(url, 2 * 1024 * 1024))
+        if isinstance(data, dict):
+            save(path, data)
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
 
-def prepare(mumu: Path | None = None, workers: int = 8, limit: int | None = None, dry_run: bool = False) -> dict:
-    rows, revision = nagami.load_source()
-    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("painting"), str)]
-    rows.sort(key=lambda r: (str(r.get("ship_group", "")), int(r.get("id", 0))))
-    if limit: rows = rows[:limit]
-    manifest = {"schemaVersion": 1, "revision": revision, "sourcePolicy": "Nagami first with verified local MuMu fallback", "skins": []}
-    jobs = []
-    for row in rows:
-        sid, ship, painting = str(row["id"]), str(row.get("ship_group", "")), row["painting"]
-        base = OUT / "media" / painting
-        item = {"shipId": ship, "skinId": sid, "painting": painting, "animationPrefab": row.get("painting"), "kind": "live2d" if row.get("l2d_animations") else "static", "imagePath": str((base / "image.png").relative_to(ROOT)), "portraitPath": str((base / "portrait.png").relative_to(ROOT)), "voicePath": str((base / "voice").relative_to(ROOT)), "ready": False}
-        manifest["skins"].append(item)
-        jobs += [(item, "image", f"{nagami.ASSET_BASE}/JP/painting/{painting}.png", base / "image.png", "png", painting), (item, "portrait", f"{nagami.ASSET_BASE}/JP/shipyardicon/{painting}.png", base / "portrait.png", "png", painting)]
+
+def fetch(job):
+    role, relative, url, candidates = job
+    limit, validate = MEDIA[role]
+    dest = nagami.ROOT / relative
+    for source, path in [("cached", dest), *candidates]:
         try:
-            voice_meta = json.loads(nagami.request_bytes(f"{nagami.DATA_BASE}/voices/JP/{sid}.json", 2 * 1024 * 1024))
-        except Exception:
-            voice_meta = {}
-        item["voices"] = []
-        for value in voice_meta.values() if isinstance(voice_meta, dict) else []:
-            cue = value.get("cue") if isinstance(value, dict) else None
-            if isinstance(cue, str) and cue.replace("/", "_").isalnum():
-                voice_path = OUT / "media" / "voice" / f"{cue.replace('/', '_')}.ogg"
-                item["voices"].append({"cue": cue, "path": str(voice_path.relative_to(ROOT))})
-                jobs.append((item, "voice", f"{nagami.ASSET_BASE}/JP/voicelines/{cue}.ogg", voice_path, "ogg", cue))
-    if not dry_run:
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futures = {pool.submit(fetch, url, dest, kind, mumu, painting):(item, field) for item, field, url, dest, kind, painting in jobs}
-            for future in as_completed(futures):
-                item, field = futures[future]; item[field + "Status"] = future.result()
-        for item in manifest["skins"]:
-            item["ready"] = item.get("imageStatus") in {"cached", "nagami", "mumu"} and item.get("portraitStatus") in {"cached", "nagami", "mumu"}
-    manifest["summary"] = {"skins": len(rows), "ready": sum(x["ready"] for x in manifest["skins"]), "missing": sum(not x["ready"] for x in manifest["skins"]), "generatedAt": int(time.time())}
-    if not dry_run:
-        nagami.atomic_write(OUT / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode())
-        nagami.atomic_write(OUT / "report.json", json.dumps(manifest["summary"], indent=2).encode())
+            if path.is_file() and path.stat().st_size <= limit:
+                data = path.read_bytes()
+                if validate(data):
+                    if path != dest:
+                        nagami.atomic_write(dest, data)
+                    return source, hashlib.sha256(data).hexdigest()
+        except OSError:
+            continue
+    try:
+        data = nagami.request_bytes(url, limit)
+        if validate(data):
+            nagami.atomic_write(dest, data)
+            return "nagami", hashlib.sha256(data).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return "missing", None
+
+
+def jobs_for(skin, dock, mumu):
+    painting = skin["painting"]
+    old = OUT / "media" / painting
+    for role, field, legacy in (("painting", "image", "image.png"),
+                                ("shipyardicon", "dockPortrait", "portrait.png")):
+        url = skin[field + "Source"]
+        candidates = [("legacy", old / legacy)]
+        if role == "shipyardicon" and dock.get("portraitSource") == url and dock.get("portraitPath"):
+            candidates.append(("dock", nagami.ROOT / dock["portraitPath"]))
+        if mumu:
+            candidates.append(("mumu", mumu / role / f"{painting}.png"))
+        yield role, skin[field + "Path"], url, candidates
+    for voice in skin["voices"]:
+        cue = voice["cue"]
+        candidates = []
+        if "/" not in cue:
+            candidates.append(("legacy", OUT / "media" / "voice" / f"{cue}.ogg"))
+        if mumu:
+            candidates.append(("mumu", mumu / "voicelines" / f"{cue}.ogg"))
+        yield "voicelines", voice["audioPath"], voice["audioSource"], candidates
+
+
+def publish(skins, previous, dock, revision):
+    ships = {str(ship["shipId"]): ship for ship in previous.get("ships", [])
+             if str(ship["shipId"]) in dock}
+    for skin in skins:
+        ship_id = skin["shipId"]
+        ship = ships.setdefault(ship_id, {"shipId": ship_id, "name": dock[ship_id]["displayName"], "skins": []})
+        entries = ship["skins"]
+        record = dict(skin)
+        record["voices"] = [v for v in skin["voices"] if v["available"]]
+        for index, old in enumerate(entries):
+            if str(old["skinId"]) == skin["skinId"]:
+                entries[index] = record
+                break
+        else:
+            entries.append(record)
+    previous.update(schemaVersion=1, ships=list(ships.values()))
+    previous["lastBatchRevision"] = revision
+    save(nagami.OUTPUT, previous)
+
+
+def prepare(mumu=None, workers=8, limit=None, dry_run=False, ships=None):
+    dock = {str(item["shipId"]): item for item in json.loads(FULL_CATALOG.read_bytes())}
+    if not dock:
+        raise ValueError("Prepare dock-catalog-full.json first")
+    rows, revision = nagami.load_source()
+    current = [row for row in rows if isinstance(row, dict) and str(row.get("ship_group")) in dock
+               and str(row.get("id", "")).isdigit() and re.fullmatch(r"[A-Za-z0-9_-]+", row.get("painting") or "")]
+    matched = {str(row["ship_group"]) for row in current}
+    selected = set(ships or dock)
+    if selected - dock.keys():
+        raise ValueError(f"Unknown Dock groups: {sorted(selected - dock.keys())}")
+    rows = sorted((r for r in current if str(r["ship_group"]) in selected),
+                  key=lambda r: (str(r["ship_group"]), int(r["id"])))[:limit]
+    skins = [dict(nagami.skin_record(row), shipId=str(row["ship_group"]),
+                  animationPrefab=row.get("prefab")) for row in rows]
+    summary = {"dockGroups": len(dock), "matchedGroups": len(matched), "currentSkins": len(current),
+               "unmatchedGroups": sorted(dock.keys() - matched), "selectedSkins": len(skins)}
+    manifest = {"schemaVersion": 1, "revision": revision, "skins": skins, "summary": summary}
+    if dry_run or not skins:
+        return manifest
+
+    previous = json.loads(nagami.OUTPUT.read_bytes()) if nagami.OUTPUT.exists() else {}
+    existing = {(str(ship["shipId"]), str(s["skinId"])): s
+                for ship in previous.get("ships", []) for s in ship["skins"]}
+    jobs = {}
+    counts = {role: Counter() for role in MEDIA}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for skin, data in zip(skins, pool.map(metadata, (s["skinId"] for s in skins))):
+            skin["metadataAvailable"] = data is not None
+            if data is None:
+                old = existing.get((skin["shipId"], skin["skinId"]), {})
+                data = {v["key"]: v for v in old.get("voices", [])}
+            skin["voices"] = list(nagami.voice_records(data))
+            for job in jobs_for(skin, dock[skin["shipId"]], mumu):
+                path = job[1]
+                if path not in jobs:
+                    jobs[path] = (job[0], pool.submit(fetch, job))
+
+    results = {}
+    for path, (role, future) in jobs.items():
+        source, digest = future.result()
+        counts[role][source] += 1
+        results[path] = source, digest
+    for skin in skins:
+        for field in ("image", "dockPortrait"):
+            source, digest = results[skin[field + "Path"]]
+            skin[field + "Status"] = source
+            skin[field + "Available"] = bool(digest)
+            if digest:
+                skin[field + "Sha256"] = digest
+        if skin["dockPortraitAvailable"]:
+            skin.update(dockPortraitWidth=216, dockPortraitHeight=288)
+        for voice in skin["voices"]:
+            source, digest = results[voice["audioPath"]]
+            voice.update(available=bool(digest), status=source, sha256=digest)
+    summary["missingMetadata"] = [s["skinId"] for s in skins if not s["metadataAvailable"]]
+    for role, sources in counts.items():
+        summary[role] = {"ready": sum(sources.values()) - sources["missing"],
+                         "missing": sources["missing"], "sources": sources}
+    publish(skins, previous, dock, revision)
+    save(OUT / "manifest.json", manifest)
+    save(OUT / "report.json", summary)
     return manifest
 
-def main() -> int:
-    p = argparse.ArgumentParser(); p.add_argument("--mumu-root", type=Path); p.add_argument("--workers", type=int, default=8); p.add_argument("--limit", type=int); p.add_argument("--dry-run", action="store_true"); a = p.parse_args()
-    result = prepare(a.mumu_root, a.workers, a.limit, a.dry_run); print(json.dumps(result["summary"], ensure_ascii=False)); return 0
-if __name__ == "__main__": raise SystemExit(main())
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mumu-root", type=Path)
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--ships", nargs="+")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    if args.workers < 1 or (args.limit is not None and args.limit < 1):
+        parser.error("--workers and --limit must be positive")
+    result = prepare(args.mumu_root, args.workers, args.limit, args.dry_run, args.ships)
+    print(json.dumps(result["summary"]))
+
+
+if __name__ == "__main__":
+    main()
