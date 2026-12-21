@@ -262,6 +262,8 @@ class Viewer {
         this.voiceIndex = {};
         this.currentAudio = null;
         this.model = null;
+        this.spinePainting = null;
+        this.spinePaintingEnabled = false;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
 		this.focusTarget = { x: 0, y: 0 };
         this.focusCurrent = { x: 0, y: 0 };
@@ -281,6 +283,7 @@ class Viewer {
             stencil: true,
             premultipliedAlpha: false
         });
+        this.app.stop();
         this.canvas.innerHTML = "";
         this.canvas.appendChild(this.app.view);
         window.app = this.app;
@@ -373,6 +376,12 @@ class Viewer {
     }
 
     initUI() {
+        const spineAnimationCheckbox = document.getElementById('spineAnimationCheckbox');
+        if (spineAnimationCheckbox) {
+            spineAnimationCheckbox.addEventListener('change', () => {
+                this.setSpineAnimationEnabled(spineAnimationCheckbox.checked);
+            });
+        }
 		const lookCb = document.getElementById('lookAtPointerCheckbox');
 		if (lookCb) {
 			lookCb.addEventListener('change', () => {
@@ -1015,7 +1024,7 @@ class Viewer {
                 shipId: id,
                 skinId: key,
                 displayName: skin.name,
-                mode: live ? 'live2d' : 'static',
+                mode: key === '131172' && id === '10117' ? 'spine' : (live ? 'live2d' : 'static'),
                 folder: live?.folder || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
@@ -1063,6 +1072,9 @@ class Viewer {
         if (!skin) return false;
         this.currentUnifiedSkinId = skin.skinId;
         this.currentViewerShipId = id;
+        this.stopSpinePainting();
+        const animationControl = document.getElementById('spineAnimationControl');
+        if (animationControl) animationControl.hidden = skin.mode !== 'spine';
         if (skin.mode === 'live2d' && skin.folder) {
             this.currentStaticSkin = null;
             document.body.classList.remove('static-viewer-mode');
@@ -1072,8 +1084,105 @@ class Viewer {
             this.loadCharacter(skin.folder);
             return true;
         }
+        if (skin.mode === 'spine') {
+            this.loadStaticShipSkin(id, skin);
+            this.showSpineAnimationControl();
+            const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
+            const checkbox = document.getElementById('spineAnimationCheckbox');
+            if (checkbox) checkbox.checked = saved;
+            this.setSpineAnimationEnabled(saved);
+            return true;
+        }
         this.loadStaticShipSkin(id, skin);
         return true;
+    }
+
+    showSpineAnimationControl(message = '') {
+        const control = document.getElementById('spineAnimationControl');
+        const status = document.getElementById('spineAnimationStatus');
+        if (control) control.hidden = false;
+        if (status) status.textContent = message;
+    }
+
+    stopSpinePainting() {
+        if (this.spinePainting) {
+            this.spinePainting.dispose();
+            this.spinePainting = null;
+        }
+        this.spinePaintingEnabled = false;
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (checkbox) checkbox.checked = false;
+        const canvas = this.app?.view;
+        if (canvas) canvas.style.visibility = '';
+        const control = document.getElementById('spineAnimationControl');
+        if (control) control.hidden = true;
+    }
+
+    setSpineAnimationEnabled(enabled) {
+        const skinId = String(this.currentUnifiedSkinId || '');
+        const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (!isLaffeySpine) {
+            if (checkbox) checkbox.checked = false;
+            return;
+        }
+        const on = Boolean(enabled);
+        if (checkbox) checkbox.checked = on;
+        localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
+        this.showSpineAnimationControl(on ? 'Loading local Spine animation…' : '');
+        this.spinePaintingEnabled = on;
+        if (!on) {
+            this.stopSpinePainting();
+            localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
+            const painting = document.getElementById('staticViewerPainting');
+            if (painting) painting.hidden = false;
+            document.querySelector('.Canvas').style.visibility = 'hidden';
+            this.showSpineAnimationControl();
+            return;
+        }
+
+        const adapterClass = window.SpinePaintingAdapter;
+        if (!adapterClass) {
+            this.fallbackSpinePainting('Spine adapter is unavailable.');
+            return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.className = 'spine-painting-canvas';
+        canvas.setAttribute('aria-hidden', 'true');
+        document.querySelector('.Canvas').appendChild(canvas);
+        const adapter = new adapterClass(canvas, './assets/spine-probe/lafei_12/');
+        this.spinePainting = adapter;
+        adapter.onContextLost = () => {
+            if (this.spinePainting === adapter) {
+                this.fallbackSpinePainting('WebGL was lost. Showing the static illustration.');
+            }
+        };
+        document.querySelector('.Canvas').style.visibility = 'visible';
+        if (this.app?.view) this.app.view.style.visibility = 'hidden';
+        const painting = document.getElementById('staticViewerPainting');
+        if (painting) painting.hidden = true;
+        adapter.start().then(() => {
+            if (this.spinePainting !== adapter || !this.spinePaintingEnabled) {
+                adapter.dispose();
+                return;
+            }
+            this.showSpineAnimationControl('Spine 3.8.99 · normal loop');
+        }).catch(error => {
+            if (this.spinePainting !== adapter) return;
+            console.warn('Laffey Spine animation unavailable. Showing the static JP illustration.', error);
+            this.fallbackSpinePainting('Animation unavailable. Showing the static illustration.');
+        });
+    }
+
+    fallbackSpinePainting(message) {
+        this.stopSpinePainting();
+        localStorage.setItem('spineAnimationEnabled_131172', 'false');
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (checkbox) checkbox.checked = false;
+        const painting = document.getElementById('staticViewerPainting');
+        if (painting) painting.hidden = false;
+        document.querySelector('.Canvas').style.visibility = 'hidden';
+        this.showSpineAnimationControl(message);
     }
 
     stopStaticViewerPlayback() {
@@ -1082,6 +1191,8 @@ class Viewer {
     }
 
     clearModelForStaticView() {
+        this.stopSpinePainting();
+        this.app?.stop?.();
         if (this._nagamiTicker) {
             this.app.ticker.remove(this._nagamiTicker);
             this._nagamiTicker = null;
@@ -1620,6 +1731,8 @@ class Viewer {
     }
 
     async loadCharacter(value) {
+        this.stopSpinePainting();
+        this.app?.start?.();
         const loadSession = this.modelLoadSession = {};
         this.stopCurrentAudio();
         this.clearQuotePlayback();

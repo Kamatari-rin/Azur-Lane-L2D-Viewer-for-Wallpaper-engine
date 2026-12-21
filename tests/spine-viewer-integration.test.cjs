@@ -1,0 +1,68 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+const DockCatalog = require('../js/dock-catalog.js');
+
+function makeViewer(storage = new Map()) {
+    const nodes = new Map([
+        ['spineAnimationControl', { hidden: true }],
+        ['spineAnimationCheckbox', { checked: false }],
+        ['spineAnimationStatus', { textContent: '' }],
+    ]);
+    const document = {
+        getElementById: id => nodes.get(id) || { hidden: true, style: {} },
+        querySelector: () => ({ style: {} }),
+        body: { classList: { remove() {} } },
+    };
+    const localStorage = {
+        getItem: key => storage.get(key) ?? null,
+        setItem: (key, value) => storage.set(key, String(value)),
+    };
+    const context = { window: { DockCatalog, addEventListener() {} }, document, localStorage, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + '\nObject.create(Viewer.prototype)', context);
+    Object.assign(viewer, {
+        dockCatalog: [],
+        staticSkinCatalog: [{
+            shipId: '10117',
+            skins: [
+                { skinId: '101170', name: 'Base', isDefault: true, voices: [] },
+                { skinId: '131172', name: 'Lazy Daytime', voices: [] },
+                { skinId: '131171', name: 'Another skin', voices: [] },
+            ],
+        }],
+        loadStaticShipSkin(shipId, skin) { this.loadedStatic = [shipId, skin.skinId]; },
+        showSpineAnimationControl(message) {
+            nodes.get('spineAnimationControl').hidden = false;
+            nodes.get('spineAnimationStatus').textContent = message;
+        },
+        stopSpinePainting() {},
+        setSpineAnimationEnabled(enabled) { this.startedWith = enabled; },
+    });
+    return { viewer, nodes, storage };
+}
+
+test('only Laffey 131172 is classified as a Spine skin', () => {
+    const { viewer } = makeViewer();
+    const skins = viewer.unifiedSkinsForShip('10117');
+    assert.equal(skins.find(skin => skin.skinId === '131172').mode, 'spine');
+    assert.equal(skins.find(skin => skin.skinId === '131171').mode, 'static');
+    assert.equal(viewer.unifiedSkinsForShip('10118').length, 0);
+});
+
+test('Animation preference is read and written under the Laffey skin ID', () => {
+    const { viewer, nodes, storage } = makeViewer(new Map([['spineAnimationEnabled_131172', 'true']]));
+    assert.equal(viewer.selectUnifiedSkin('10117', '131172'), true);
+    assert.deepEqual(viewer.loadedStatic, ['10117', '131172']);
+    assert.equal(nodes.get('spineAnimationControl').hidden, false);
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, true);
+    assert.equal(viewer.startedWith, true);
+
+    viewer.setSpineAnimationEnabled = enabled => {
+        storage.set('spineAnimationEnabled_131172', String(enabled));
+        viewer.startedWith = enabled;
+    };
+    viewer.setSpineAnimationEnabled(false);
+    assert.equal(storage.get('spineAnimationEnabled_131172'), 'false');
+});

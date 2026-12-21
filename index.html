@@ -40,6 +40,10 @@
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
         #staticViewerPainting { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; object-fit: contain; pointer-events: none; }
         #staticViewerPainting[hidden] { display: none; }
+        #spineAnimationControl { margin: 10px 0; padding: 9px 10px; border: 1px solid #334155; border-radius: 7px; background: #1e293b; }
+        #spineAnimationControl[hidden] { display: none; }
+        #spineAnimationStatus { display: block; margin-top: 5px; color: #94a3b8; font-size: 11px; }
+        .spine-painting-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
         :root { --sidebar: min(340px, calc(100vw - 52px)); --rail: clamp(218px, 16vw, 260px); }
         #skinRail {
             position: fixed; top: 54px; right: var(--sidebar); z-index: 998;
@@ -712,6 +716,7 @@
 	<script src="js/local-bridge.js"></script>
 	<script src="lib/nagami-engine/nagami-bundle.js"></script>
 	<script src="js/napoli-voice-map.js"></script>
+	<script src="js/spine-painting-adapter.js"></script>
 	<script src="js/main.js"></script>
 </head>
 
@@ -759,6 +764,13 @@
             <div class="toggle-item">
                 <span>Subtitles</span>
                 <label class="switch"><input type="checkbox" id="showSubtitlesCheckbox" checked><span class="slider"></span></label>
+            </div>
+            <div id="spineAnimationControl" hidden>
+                <div class="toggle-item">
+                    <span>Animation</span>
+                    <label class="switch"><input type="checkbox" id="spineAnimationCheckbox"><span class="slider"></span></label>
+                </div>
+                <span id="spineAnimationStatus" role="status"></span>
             </div>
         <div id="viewerModelSettings">
             <div class="sec-title">Playback</div>
