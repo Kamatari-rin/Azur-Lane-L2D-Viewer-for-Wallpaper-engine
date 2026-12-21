@@ -648,6 +648,14 @@ class Viewer {
         const grid = document.getElementById('dockGrid');
         const summary = document.getElementById('dockSummary');
         if (!grid) return;
+        const densityControls = document.getElementById('dockDensityControls');
+        const densityPreference = localStorage.getItem('dockDensity');
+        this.setDockDensity(densityPreference || 'compact');
+        if (densityControls) {
+            for (const button of densityControls.querySelectorAll('[data-dock-density]')) {
+                button.onclick = () => this.setDockDensity(button.dataset.dockDensity);
+            }
+        }
         try {
             const response = await fetch('./assets/dock-catalog.json', { cache: 'no-store' });
             this.dockCatalog = response.ok ? await response.json() : [];
@@ -752,6 +760,21 @@ class Viewer {
             grid.appendChild(card);
         }
         if (summary) summary.textContent = grouped.size + ' ships · ' + this.dockCatalog.length + ' local Live2D skins';
+    }
+
+    setDockDensity(density) {
+        const allowed = ['large', 'medium', 'compact'];
+        const selected = allowed.includes(density) ? density : 'compact';
+        const dock = document.getElementById('dockView');
+        if (dock) dock.dataset.density = selected;
+        localStorage.setItem('dockDensity', selected);
+        const controls = document.getElementById('dockDensityControls');
+        if (controls) {
+            for (const button of controls.querySelectorAll('[data-dock-density]')) {
+                button.setAttribute('aria-pressed', String(button.dataset.dockDensity === selected));
+            }
+        }
+        return selected;
     }
 
     populateShipSkinSelect(shipId) {

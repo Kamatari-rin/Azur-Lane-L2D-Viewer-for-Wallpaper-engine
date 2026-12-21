@@ -152,6 +152,42 @@ test('Dock cards contain no portrait selector and open the saved skin', async ()
     assert.deepEqual(calls, ['hide', 'a2']);
 });
 
+test('Dock density defaults to Compact and persists the selected mode', async () => {
+    const dockView = { dataset: {} };
+    const buttons = ['large', 'medium', 'compact'].map(density => ({
+        dataset: { dockDensity: density },
+        attributes: {},
+        setAttribute(name, value) { this.attributes[name] = value; },
+    }));
+    const controls = { querySelectorAll: () => buttons };
+    const grid = { replaceChildren() {} };
+    const values = new Map();
+    const localStorage = {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+    };
+    const context = {
+        window: { addEventListener() {}, DockCatalog },
+        document: { getElementById: id => ({ dockView, dockDensityControls: controls, dockGrid: grid }[id] || null) },
+        localStorage,
+        fetch: async () => ({ ok: true, json: async () => [] }),
+        PIXI: { utils: {} },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    await viewer.buildDockCatalog();
+    assert.equal(dockView.dataset.density, 'compact');
+    assert.equal(values.get('dockDensity'), 'compact');
+    assert.equal(buttons[2].attributes['aria-pressed'], 'true');
+    buttons[1].onclick();
+    assert.equal(dockView.dataset.density, 'medium');
+    assert.equal(values.get('dockDensity'), 'medium');
+    assert.equal(buttons[1].attributes['aria-pressed'], 'true');
+    await viewer.buildDockCatalog();
+    assert.equal(dockView.dataset.density, 'medium');
+    assert.equal(viewer.setDockDensity('unknown'), 'compact');
+});
+
 test('confirmed Dock decoration map is limited to Napoli and Golden Hind', () => {
     const napoli = DockCatalog.decorationForShip('69902');
     const hind = DockCatalog.decorationForShip('960003');
