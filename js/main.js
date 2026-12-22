@@ -267,6 +267,8 @@ class Viewer {
         this.spinePaintingEnabled = false;
         this.viewerGeneration = 0;
         this.modeIntentRevision = 0;
+        this.qaModeEnabled = localStorage.getItem('qaModeEnabled') === 'true';
+        this.qaShipIndex = 0;
         this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
 		this.focusTarget = { x: 0, y: 0 };
         this.focusCurrent = { x: 0, y: 0 };
@@ -385,6 +387,35 @@ class Viewer {
                 this.setSpineAnimationEnabled(spineAnimationCheckbox.checked);
             });
         }
+
+        const qaCheckbox = document.getElementById('qaModeCheckbox');
+        if (qaCheckbox) {
+            qaCheckbox.checked = this.qaModeEnabled;
+            qaCheckbox.addEventListener('change', () => this.setQaMode(qaCheckbox.checked));
+        }
+        document.getElementById('qaPreviousButton')?.addEventListener('click', () => this.qaNavigate(-1));
+        document.getElementById('qaNextButton')?.addEventListener('click', () => this.qaNavigate(1));
+        document.getElementById('qaReportButton')?.addEventListener('click', () => this.toggleQaReportForm(true));
+        document.getElementById('qaCancelReportButton')?.addEventListener('click', () => this.toggleQaReportForm(false));
+        document.getElementById('qaSaveReportButton')?.addEventListener('click', () => this.saveQaReport());
+        document.getElementById('qaExportReportsButton')?.addEventListener('click', () => this.exportQaReports());
+        document.getElementById('qaCopyShipId')?.addEventListener('click', () => this.copyQaValue('shipId'));
+        document.getElementById('qaCopySkinId')?.addEventListener('click', () => this.copyQaValue('skinId'));
+        document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));
+        document.addEventListener('keydown', event => {
+            if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (!this.isQaShipOpen()) return;
+            const target = event.target;
+            if (!document.getElementById('qaReportForm')?.hidden) return;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT' || target.isContentEditable ||
+                document.getElementById('qaReportForm')?.contains(target))) return;
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                this.qaNavigate(event.key === 'ArrowLeft' ? -1 : 1);
+            }
+        });
+        this.updateQaControls();
 		const lookCb = document.getElementById('lookAtPointerCheckbox');
 		if (lookCb) {
 			lookCb.addEventListener('change', () => {
@@ -855,6 +886,7 @@ class Viewer {
         }
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
+        this.updateQaControls();
     }
 
     dockDecorationForShip(shipId, skins = []) {
@@ -969,6 +1001,218 @@ class Viewer {
             }
         }
         return selected;
+    }
+
+    qaShipIds() {
+        const ids = [];
+        const seen = new Set();
+        const add = row => {
+            if (!row || row.shipId === undefined || row.shipId === null) return;
+            const id = String(row.shipId);
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            ids.push(id);
+        };
+        // Match buildDockCatalog card order: installed groups first in
+        // dock-catalog order, followed by remaining full Dock rows.
+        for (const row of this.dockCatalog || []) add(row);
+        for (const row of this.fullDockCatalog || []) add(row);
+        for (const row of this.staticSkinCatalog || []) add(row);
+        return ids;
+    }
+
+    qaReports() {
+        try {
+            const records = JSON.parse(localStorage.getItem('manualQaReports') || '[]');
+            return Array.isArray(records) ? records.filter(item => item && typeof item === 'object') : [];
+        } catch (_) { return []; }
+    }
+
+    setQaMode(enabled) {
+        this.qaModeEnabled = Boolean(enabled);
+        localStorage.setItem('qaModeEnabled', String(this.qaModeEnabled));
+        const ids = this.qaShipIds();
+        if (this.qaModeEnabled && this.currentViewerShipId) {
+            this.qaShipIndex = Math.max(0, ids.indexOf(String(this.currentViewerShipId)));
+        }
+        this.updateQaControls();
+    }
+
+    updateQaControls() {
+        const enabled = Boolean(this.qaModeEnabled);
+        const shipOpen = this.isQaShipOpen();
+        const ids = this.qaShipIds();
+        const index = ids.indexOf(String(this.currentViewerShipId || ''));
+        const status = document.getElementById('qaModeStatus');
+        const navigation = document.getElementById('qaModeNavigation');
+        const reportButton = document.getElementById('qaReportButton');
+        const exportButton = document.getElementById('qaExportReportsButton');
+        const reports = this.qaReports();
+        if (status) {
+            status.hidden = !enabled || !shipOpen;
+            status.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship — / ${ids.length}`;
+        }
+        if (navigation) navigation.hidden = !enabled || !shipOpen;
+        const previous = document.getElementById('qaPreviousButton');
+        const next = document.getElementById('qaNextButton');
+        if (previous) previous.disabled = index <= 0;
+        if (next) next.disabled = index < 0 || index >= ids.length - 1;
+        if (reportButton) reportButton.hidden = !enabled || !shipOpen || index < 0;
+        const reference = document.getElementById('qaCurrentReference');
+        const skin = this.unifiedSkinsForShip(this.currentViewerShipId || '')
+            .find(item => String(item.skinId) === String(this.currentUnifiedSkinId || ''));
+        if (reference) reference.hidden = !enabled || !shipOpen || index < 0;
+        const assign = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '—'; };
+        assign('qaCurrentShipId', index >= 0 ? String(this.currentViewerShipId) : '—');
+        assign('qaCurrentSkinId', skin?.skinId || '—');
+        assign('qaCurrentPrefab', skin?.prefab || '—');
+        assign('qaCurrentMode', skin?.mode || (index >= 0 ? 'unprepared' : '—'));
+        if (exportButton) exportButton.hidden = !enabled || reports.length === 0;
+        this.renderQaReports();
+    }
+
+    qaNavigate(direction) {
+        if (!this.isQaShipOpen()) return false;
+        const ids = this.qaShipIds();
+        if (!ids.length) return false;
+        const current = ids.indexOf(String(this.currentViewerShipId || ''));
+        const start = current >= 0 ? current : Math.min(this.qaShipIndex, ids.length - 1);
+        const next = start + Math.sign(Number(direction));
+        if (next < 0 || next >= ids.length) return false;
+        this.qaOpenShip(ids[next]);
+        return true;
+    }
+
+    isQaShipOpen() {
+        return Boolean(this.qaModeEnabled && this.currentViewerShipId &&
+            document.getElementById('dockView')?.hidden === true);
+    }
+
+    qaOpenShip(shipId) {
+        const id = String(shipId);
+        const ids = this.qaShipIds();
+        this.qaShipIndex = Math.max(0, ids.indexOf(id));
+        const skins = this.unifiedSkinsForShip(id);
+        const saved = localStorage.getItem('viewerDefaultSkin_' + id);
+        const skin = skins.find(item => item.skinId === saved) || skins.find(item => item.isDefault) || skins[0];
+        if (skin) this.selectUnifiedSkin(id, skin.skinId);
+        else this.loadDockPortraitFallback(id);
+        this.updateQaControls();
+        return Boolean(skin);
+    }
+
+    qaAutoEnableSpine(skin) {
+        if (!this.qaModeEnabled || !skin || !['spine', 'dual'].includes(skin.mode)) return;
+        const revision = this.modeIntentRevision;
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (checkbox) checkbox.checked = true;
+        // QA activation is transient. It intentionally bypasses the persisted
+        // preference so existing Dynamic settings remain untouched.
+        this.setSpineAnimationEnabled(true, { persist: false, qa: true, revision });
+    }
+
+    toggleQaReportForm(show) {
+        const form = document.getElementById('qaReportForm');
+        if (form) form.hidden = !show;
+        if (show) document.getElementById('qaReportDescription')?.focus();
+    }
+
+    saveQaReport() {
+        const description = document.getElementById('qaReportDescription')?.value.trim();
+        if (!description) return false;
+        const id = String(this.currentViewerShipId || '');
+        const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || '')) || null;
+        const reference = this.qaReferenceValues();
+        const record = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            createdAt: new Date().toISOString(),
+            shipId: reference.shipId,
+            shipName: this.fullDockNames?.[id] || this.dockNames?.[id] || skin?.displayName || id || null,
+            skinId: reference.skinId,
+            skinName: skin?.displayName || null,
+            prefab: reference.prefab,
+            mode: reference.mode,
+            category: document.getElementById('qaReportCategory')?.value.trim() || null,
+            description,
+        };
+        const records = this.qaReports();
+        records.push(record);
+        localStorage.setItem('manualQaReports', JSON.stringify(records));
+        document.getElementById('qaReportDescription').value = '';
+        document.getElementById('qaReportCategory').value = '';
+        this.toggleQaReportForm(false);
+        this.updateQaControls();
+        return true;
+    }
+
+    qaReferenceValues() {
+        const shipId = String(this.currentViewerShipId || '');
+        const skin = this.unifiedSkinsForShip(shipId).find(item =>
+            String(item.skinId) === String(this.currentUnifiedSkinId || '')
+        ) || null;
+        const skinId = skin?.skinId || null;
+        return {
+            shipId: shipId || null,
+            skinId,
+            prefab: skin?.prefab || null,
+            mode: skin?.mode || (shipId ? 'unprepared' : null),
+            reference: `shipId=${shipId || '?'} skinId=${skinId || '?'} prefab=${skin?.prefab || '?'} type=${skin?.mode || (shipId ? 'unprepared' : '?')}`,
+        };
+    }
+
+    async copyQaValue(kind) {
+        const values = this.qaReferenceValues();
+        const value = kind === 'shipId' ? values.shipId : kind === 'skinId' ? values.skinId : values.reference;
+        if (!value) return false;
+        try {
+            await navigator.clipboard.writeText(String(value));
+            return true;
+        } catch (_) {
+            const field = document.createElement('textarea');
+            field.value = String(value);
+            field.style.position = 'fixed';
+            field.style.opacity = '0';
+            document.body.appendChild(field);
+            field.select();
+            const copied = document.execCommand('copy');
+            field.remove();
+            return copied;
+        }
+    }
+
+    renderQaReports() {
+        const container = document.getElementById('qaReportList');
+        if (!container) return;
+        const records = this.qaReports();
+        container.hidden = records.length === 0;
+        if (container.replaceChildren) container.replaceChildren();
+        else container.innerHTML = '';
+        for (const record of records) {
+            const item = document.createElement('div');
+            item.className = 'qa-report-item';
+            const summary = document.createElement('span');
+            summary.textContent = `${record.shipName || record.shipId || 'Unknown ship'} · ${record.skinName || record.skinId || 'No skin'} — ${record.description}`;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = 'Delete';
+            remove.addEventListener('click', () => {
+                localStorage.setItem('manualQaReports', JSON.stringify(this.qaReports().filter(value => value.id !== record.id)));
+                this.updateQaControls();
+            });
+            item.append(summary, remove);
+            container.appendChild(item);
+        }
+    }
+
+    exportQaReports() {
+        const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), reports: this.qaReports() };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `azurlane-viewer-qa-${new Date().toISOString().slice(0, 10)}.json`;
+        link.click();
+        URL.revokeObjectURL(url);
     }
 
     initSkinRail() {
@@ -1088,7 +1332,7 @@ class Viewer {
                 mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
-                prefab: spinePrefab,
+                prefab: spinePrefab || skin.animationPrefab || null,
                 painting: skin.painting || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
@@ -1152,6 +1396,7 @@ class Viewer {
             document.getElementById('staticViewerNotice').hidden = true;
             document.querySelector('.Canvas').style.visibility = 'visible';
             this.loadCharacter(skin.folder);
+            this.updateQaControls();
             return true;
         }
         if (skin.mode === 'dual' && skin.folder) {
@@ -1159,22 +1404,23 @@ class Viewer {
             this.selectedDualSkinFolder = skin.folder;
             document.body.classList.remove('static-viewer-mode');
             this.showSpineAnimationControl('', 'Live2D / Dynamic');
-            const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
+            const saved = this.qaModeEnabled || localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
             const checkbox = document.getElementById('spineAnimationCheckbox');
             if (checkbox) checkbox.checked = saved;
             Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
                 if (this.modeIntentRevision !== modeIntentRevision ||
                     this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId ||
                     document.getElementById('spineAnimationCheckbox')?.checked !== saved ||
-                    (localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true') !== saved) return;
+                    (!this.qaModeEnabled && (localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true') !== saved)) return;
                 this.showSpineAnimationControl('', 'Live2D / Dynamic');
-                if (saved) this.setSpineAnimationEnabled(true);
+                if (saved) this.setSpineAnimationEnabled(true, { persist: !this.qaModeEnabled, qa: this.qaModeEnabled });
             }).catch(() => {
                 if (this.modeIntentRevision === modeIntentRevision &&
                     this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId) {
                     this.showSpineAnimationControl('Live2D is unavailable.', 'Live2D / Dynamic');
                 }
             });
+            this.updateQaControls();
             return true;
         }
         if (skin.mode === 'spine') {
@@ -1182,11 +1428,18 @@ class Viewer {
             this.showSpineAnimationControl();
             const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
             const checkbox = document.getElementById('spineAnimationCheckbox');
-            if (checkbox) checkbox.checked = saved;
-            this.setSpineAnimationEnabled(saved);
+            if (this.qaModeEnabled) {
+                if (checkbox) checkbox.checked = false;
+                this.qaAutoEnableSpine(skin);
+            } else {
+                if (checkbox) checkbox.checked = saved;
+                this.setSpineAnimationEnabled(saved);
+            }
+            this.updateQaControls();
             return true;
         }
         this.loadStaticShipSkin(id, skin);
+        this.updateQaControls();
         return true;
     }
 
@@ -1221,7 +1474,7 @@ class Viewer {
         return selected?.folder || this.selectedDualSkinFolder || null;
     }
 
-    setSpineAnimationEnabled(enabled) {
+    setSpineAnimationEnabled(enabled, options = {}) {
         const generation = ++this.viewerGeneration;
         const modeIntentRevision = ++this.modeIntentRevision;
         const skinId = String(this.currentUnifiedSkinId || '');
@@ -1236,14 +1489,14 @@ class Viewer {
         }
         const on = Boolean(enabled);
         if (checkbox) checkbox.checked = on;
-        localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
+        if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
         const controlLabel = isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation';
         this.showSpineAnimationControl(on ? 'Loading local Spine animation…' : '', controlLabel);
         this.spinePaintingEnabled = on;
         if (!on) {
             this.stopSpinePainting();
             this.stopStaticViewerPlayback();
-            localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
+            if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
             if (isGoldenHindDual) {
                 const folder = this.resolveGoldenHindFolder();
                 if (!folder) {
@@ -1268,6 +1521,7 @@ class Viewer {
             if (painting) painting.hidden = false;
             document.querySelector('.Canvas').style.visibility = 'hidden';
             this.showSpineAnimationControl();
+            if (options.qa && this.currentUnifiedSkinId === skinId) this.qaOpenShip(this.qaShipIds()[this.qaShipIndex]);
             return;
         }
 
@@ -1337,7 +1591,9 @@ class Viewer {
         const isGoldenHindDual = this.currentViewerShipId === '960003' &&
             String(this.currentUnifiedSkinId) === '9600032';
         this.stopSpinePainting();
-        localStorage.setItem('spineAnimationEnabled_' + String(this.currentUnifiedSkinId || ''), 'false');
+        if (!this.qaModeEnabled) {
+            localStorage.setItem('spineAnimationEnabled_' + String(this.currentUnifiedSkinId || ''), 'false');
+        }
         const checkbox = document.getElementById('spineAnimationCheckbox');
         if (checkbox) checkbox.checked = false;
         if (isGoldenHindDual) {
@@ -1498,6 +1754,7 @@ class Viewer {
         const back = document.getElementById('dockBackBtn');
         if (dock) dock.hidden = true;
         if (back) back.hidden = false;
+        this.updateQaControls();
     }
     showDock() {
         this.viewerGeneration += 1;
@@ -1509,6 +1766,7 @@ class Viewer {
         this.voiceSession = this.modelLoadSession;
         this.clearModelForStaticView();
         this.currentStaticSkin = null;
+        this.toggleQaReportForm(false);
         document.body.classList.remove('static-viewer-mode');
         document.getElementById('staticViewerPainting').hidden = true;
         document.getElementById('staticViewerNotice').hidden = true;
@@ -1517,6 +1775,7 @@ class Viewer {
         if (dock) dock.hidden = false;
         if (back) back.hidden = true;
         this.updateRarityBadge(null);
+        this.updateQaControls();
         this.buildDockCatalog();
     }
 
