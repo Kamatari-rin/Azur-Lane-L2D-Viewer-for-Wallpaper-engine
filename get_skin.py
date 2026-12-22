@@ -682,7 +682,80 @@ def build_dock_catalog(assets_dir, char_dict):
     return entries
 
 
-def rebuild_js_lists():
+def local_static_l2d_catalog():
+    """Return JP Cubism identities from the cached static catalog."""
+    path = Path(ASSETS_DIR) / "static-skin-catalog.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+    catalog = []
+    for ship in data.get("ships", []):
+        ship_id = str(ship.get("shipId") or "")
+        for skin in ship.get("skins", []):
+            if skin.get("kind") != "live2d":
+                continue
+            catalog.append({
+                "ship_id": ship_id,
+                "skin_id": str(skin.get("skinId") or ""),
+                "skin_code": str(skin.get("animationPrefab") or ""),
+            })
+    return catalog
+
+
+def register_complete_local_jp_packages(catalog):
+    """Mark intact local packages ready when the cached JP catalog confirms them."""
+    registered = []
+    for item in catalog:
+        skin_id = str(item.get("skin_id") or "")
+        ship_id = str(item.get("ship_id") or "")
+        skin_code = str(item.get("skin_code") or "")
+        if not skin_id or not ship_id or not skin_code:
+            continue
+
+        for folder in sorted(os.listdir(ASSETS_DIR)):
+            skin_dir = Path(ASSETS_DIR) / folder
+            meta_path = skin_dir / "meta.json"
+            if not skin_dir.is_dir() or not meta_path.is_file():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (str(meta.get("skinId") or "") != skin_id or
+                    str(meta.get("shipId") or "") != ship_id or
+                    str(meta.get("skinCode") or "").casefold() != skin_code.casefold()):
+                continue
+
+            marker_path = Path(origin_marker_path(folder))
+            if marker_path.exists():
+                break
+            if skin_missing_resources(folder):
+                break
+            model_path = skin_dir / f"{folder}.model3.json"
+            try:
+                model = json.loads(model_path.read_text(encoding="utf-8"))
+                moc = model["FileReferences"]["Moc"]
+            except (OSError, ValueError, KeyError, TypeError):
+                break
+            if (str(model.get("Name") or "").casefold() != skin_code.casefold() or
+                    Path(moc).name.casefold() != f"{skin_code}.moc3".casefold()):
+                break
+
+            write_origin_marker(folder, skin_code, skin_id, "ready")
+            registered.append(folder)
+            break
+    return registered
+
+
+def rebuild_js_lists(catalog=None):
+    # Use the local JP catalog so the documented offline rebuild remains offline.
+    catalog = local_static_l2d_catalog() if catalog is None else catalog
+    registered = register_complete_local_jp_packages(catalog)
+    if registered:
+        print(f"[Lists] Registered {len(registered)} complete local JP packages.")
+
     char_dict = {}
     for folder in sorted(os.listdir(ASSETS_DIR)):
         folder_path = os.path.join(ASSETS_DIR, folder)

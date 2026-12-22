@@ -8,6 +8,61 @@ import get_skin
 
 
 class DockCatalogTests(unittest.TestCase):
+    def test_rebuild_registers_only_complete_catalog_confirmed_l2d_packages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            assets, js, bg = root / "assets", root / "js", root / "bg"
+            assets.mkdir()
+            js.mkdir()
+            bg.mkdir()
+            (assets / "static-skin-catalog.json").write_text(json.dumps({
+                "ships": [{"shipId": "55", "skins": [
+                    {"skinId": "5501", "kind": "live2d", "animationPrefab": "Offline_1"},
+                    {"skinId": "5502", "kind": "live2d", "animationPrefab": "partial_1"},
+                    {"skinId": "5503", "kind": "static", "animationPrefab": "static_1"},
+                ]}]
+            }), encoding="utf-8")
+
+            def make_package(folder, code, skin_id, with_texture=True):
+                package = assets / folder
+                (package / "motions").mkdir(parents=True)
+                (package / "textures").mkdir()
+                (package / "meta.json").write_text(json.dumps({
+                    "shipId": "55", "skinId": skin_id, "skinCode": code,
+                    "displayName": folder,
+                }), encoding="utf-8")
+                (package / f"{folder}.model3.json").write_text(json.dumps({
+                    "Name": code,
+                    "FileReferences": {
+                        "Moc": f"{code}.moc3",
+                        "Physics": f"{code}.physics3.json",
+                        "Textures": ["textures/texture_00.png"],
+                        "Motions": {"idle": [{"File": "motions/idle.motion3.json"}]},
+                    },
+                }), encoding="utf-8")
+                (package / f"{folder}.animator.json").write_text("{}", encoding="utf-8")
+                (package / "states.json").write_text("{}", encoding="utf-8")
+                (package / f"{code}.moc3").write_bytes(b"moc")
+                (package / f"{code}.physics3.json").write_text("{}", encoding="utf-8")
+                (package / "motions" / "idle.motion3.json").write_text("{}", encoding="utf-8")
+                if with_texture:
+                    (package / "textures" / "texture_00.png").write_bytes(b"png")
+
+            make_package("offline_package", "offline_1", "5501")
+            make_package("partial_package", "partial_1", "5502", with_texture=False)
+            with mock.patch.multiple(get_skin, ASSETS_DIR=str(assets), JS_DIR=str(js), BG_DIR=str(bg)):
+                get_skin.rebuild_js_lists()
+                marker = assets / "offline_package" / get_skin.JP_ORIGIN_MARKER
+                self.assertTrue(marker.is_file())
+                self.assertFalse((assets / "partial_package" / get_skin.JP_ORIGIN_MARKER).exists())
+                first_catalog = json.loads((assets / "dock-catalog.json").read_text(encoding="utf-8"))
+                get_skin.rebuild_js_lists()
+                second_catalog = json.loads((assets / "dock-catalog.json").read_text(encoding="utf-8"))
+
+            self.assertEqual(first_catalog, second_catalog)
+            self.assertEqual([(item["shipId"], item["skinId"], item["folder"]) for item in first_catalog],
+                             [("55", "5501", "offline_package")])
+
     def test_catalog_groups_multiple_skins_and_skips_missing_ids(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
