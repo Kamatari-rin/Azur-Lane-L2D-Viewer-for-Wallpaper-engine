@@ -109,6 +109,20 @@ test('only Laffey 131172 is classified as a Spine skin', () => {
     assert.equal(viewer.unifiedSkinsForShip('10118').length, 0);
 });
 
+test('imports a Spine skin from Dock through the package catalog and keeps its quote data', () => {
+    const { viewer } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '60306', skins: [
+        { skinId: '603062', name: 'Gorizia test', imagePath: 'gorizia.png' },
+    ] }];
+    viewer.staticQuotes = () => [{ key: 'main_1' }];
+    viewer.dockCatalog = [{ shipId: '60306', skinId: '603062', displayName: 'Gorizia test',
+        folder: 'spine-painting/geliqiya_3', mode: 'spine', prefab: 'geliqiya_3' }];
+    const skin = viewer.unifiedSkinsForShip('60306')[0];
+    assert.equal(skin.mode, 'spine');
+    assert.equal(skin.prefab, 'geliqiya_3');
+    assert.deepEqual(skin.voices.map(voice => voice.key), ['main_1']);
+});
+
 test('Golden Hind 9600032 remains one catalog entry with a dual display mode', () => {
     const { viewer } = makeViewer();
     viewer.dockCatalog = [{

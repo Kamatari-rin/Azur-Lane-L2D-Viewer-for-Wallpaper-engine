@@ -145,7 +145,8 @@
                 this.assetManager = new this.runtime.webgl.AssetManager(this.renderer.context, this.assetRoot);
                 for (const layer of this.descriptor.layers) {
                     this.assetManager.loadBinary(layer.skeleton || layer.name + '.skel.bytes');
-                    this.assetManager.loadTextureAtlas(layer.atlas || layer.name + '.atlas');
+                    const atlases = layer.atlases || [layer.atlas || layer.name + '.atlas'];
+                    for (const atlas of atlases) this.assetManager.loadTextureAtlas(atlas);
                 }
             } catch (error) {
                 this.settleStartup(error);
@@ -168,24 +169,35 @@
                     try {
                         for (const layer of this.descriptor.layers) {
                             const name = layer.name;
-                            const atlasName = layer.atlas || name + '.atlas';
                             const binaryName = layer.skeleton || name + '.skel.bytes';
-                            const atlas = this.assetManager.get(atlasName);
+                            const atlasNames = layer.atlases || [layer.atlas || name + '.atlas'];
+                            const atlases = atlasNames.map(atlasName => this.assetManager.get(atlasName));
+                            const atlas = atlases.length === 1 ? atlases[0] : {
+                                findRegion: regionName => {
+                                    for (const candidate of atlases) {
+                                        const region = candidate.findRegion(regionName);
+                                        if (region) return region;
+                                    }
+                                    return null;
+                                }
+                            };
                             const binary = this.assetManager.get(binaryName);
                             const binaryReader = new this.runtime.SkeletonBinary(
                                 new this.runtime.AtlasAttachmentLoader(atlas)
                             );
-                            if (typeof this.descriptor.scale === 'number') binaryReader.scale = this.descriptor.scale;
+                            const scale = layer.scale ?? this.descriptor.scale;
+                            if (typeof scale === 'number') binaryReader.scale = scale;
                             const data = binaryReader.readSkeletonData(binary);
                             const skeleton = new this.runtime.Skeleton(data);
                             const state = new this.runtime.AnimationState(
                                 new this.runtime.AnimationStateData(data)
                             );
-                            const animationName = this.descriptor.animation || 'normal';
+                            const animationName = layer.animation || this.descriptor.animation || 'normal';
                             const animation = data.findAnimation(animationName);
                             if (!animation) throw new Error(name + ' has no ' + animationName + ' animation.');
-                            state.setAnimationWith(0, animation, this.descriptor.loop !== false);
-                            this.layers.push({ skeleton, state });
+                            const loop = layer.loop ?? this.descriptor.loop ?? true;
+                            state.setAnimationWith(0, animation, loop);
+                            this.layers.push({ skeleton, state, timeScale: layer.timeScale ?? 1 });
                         }
                         this.worldBounds = this.measureBounds();
                         this.resize();
@@ -232,13 +244,23 @@
         }
 
         measureBounds() {
-            const skeleton = this.layers[0]?.skeleton;
-            if (!skeleton || typeof skeleton.getBounds !== 'function') return null;
-            const offset = new this.runtime.Vector2();
-            const size = new this.runtime.Vector2();
-            skeleton.updateWorldTransform();
-            skeleton.getBounds(offset, size);
-            return { offset, size };
+            const bounds = [];
+            for (const layer of this.layers) {
+                const skeleton = layer.skeleton;
+                if (typeof skeleton.getBounds !== 'function') continue;
+                const offset = new this.runtime.Vector2();
+                const size = new this.runtime.Vector2();
+                skeleton.updateWorldTransform();
+                skeleton.getBounds(offset, size);
+                if (size.x > 0 && size.y > 0) bounds.push({ offset, size });
+            }
+            if (!bounds.length) return null;
+            const left = Math.min(...bounds.map(item => item.offset.x));
+            const bottom = Math.min(...bounds.map(item => item.offset.y));
+            const right = Math.max(...bounds.map(item => item.offset.x + item.size.x));
+            const top = Math.max(...bounds.map(item => item.offset.y + item.size.y));
+            return { offset: new this.runtime.Vector2(left, bottom),
+                size: new this.runtime.Vector2(right - left, top - bottom) };
         }
 
         draw(now) {
@@ -246,7 +268,7 @@
             const delta = Math.min((now - this.previousTime) / 1000, 0.1);
             this.previousTime = now;
             for (const layer of this.layers) {
-                layer.state.update(delta);
+                layer.state.update(delta * layer.timeScale);
                 layer.state.apply(layer.skeleton);
                 layer.skeleton.updateWorldTransform();
             }

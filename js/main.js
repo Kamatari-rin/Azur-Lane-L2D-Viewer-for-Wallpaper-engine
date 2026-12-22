@@ -671,6 +671,13 @@ class Viewer {
             this.dockCatalog = [];
         }
         try {
+            const response = await fetch('./assets/spine-catalog.json', { cache: 'no-store' });
+            const data = response.ok ? await response.json() : null;
+            this.spineCatalog = new Map((data?.models || []).map(model => [String(model.prefab), model]));
+        } catch (_) {
+            this.spineCatalog = new Map();
+        }
+        try {
             const namesResponse = await fetch('./assets/dock-names-ja.json', { cache: 'no-store' });
             const names = namesResponse.ok ? await namesResponse.json() : {};
             this.dockNames = names && typeof names === 'object' && !Array.isArray(names) ? names : {};
@@ -1022,19 +1029,21 @@ class Viewer {
         for (const skin of prepared?.skins || []) {
             const key = String(skin.skinId);
             const live = installedById.get(key);
+            const spinePrefab = live?.prefab || (live?.mode === 'spine' ? live.folder?.split('/').pop() : null);
             skins.push({
                 shipId: id,
                 skinId: key,
                 displayName: skin.name,
-                mode: key === '131172' && id === '10117' ? 'spine' :
+                mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
+                prefab: spinePrefab,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
                 dockPortraitPath: skin.dockPortraitPath || null,
                 dockPortraitAvailable: skin.dockPortraitAvailable === true,
                 isDefault: skin.isDefault === true,
-                voices: live ? [] : this.staticQuotes(prepared, skin)
+                voices: live && live.mode !== 'spine' ? [] : this.staticQuotes(prepared, skin)
             });
             seen.add(key);
         }
@@ -1045,8 +1054,10 @@ class Viewer {
                 shipId: id,
                 skinId: key,
                 displayName: skin.displayName,
-                mode: key === '9600032' && id === '960003' ? 'dual' : 'live2d',
+                mode: skin.mode === 'spine' ? 'spine' :
+                    (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
                 folder: skin.folder,
+                prefab: skin.prefab,
                 imagePath: null,
                 imageAvailable: false,
                 isDefault: false,
@@ -1162,8 +1173,10 @@ class Viewer {
         const skinId = String(this.currentUnifiedSkinId || '');
         const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
         const isGoldenHindDual = this.currentViewerShipId === '960003' && skinId === '9600032';
+        const selectedSkin = this.unifiedSkinsForShip(this.currentViewerShipId || '').find(item => item.skinId === skinId);
+        const isImportedSpine = selectedSkin?.mode === 'spine' && selectedSkin.prefab;
         const checkbox = document.getElementById('spineAnimationCheckbox');
-        if (!isLaffeySpine && !isGoldenHindDual) {
+        if (!isLaffeySpine && !isGoldenHindDual && !isImportedSpine) {
             if (checkbox) checkbox.checked = false;
             return;
         }
@@ -1223,14 +1236,24 @@ class Viewer {
             if (checkbox) checkbox.checked = true;
             document.body.classList.remove('static-viewer-mode');
         }
+        const importedPackage = isImportedSpine ? this.spineCatalog?.get(String(selectedSkin.prefab)) : null;
+        if (isImportedSpine && !importedPackage) {
+            this.fallbackSpinePainting('Spine package catalog is unavailable.');
+            return;
+        }
         const canvas = document.createElement('canvas');
         canvas.className = 'spine-painting-canvas';
         canvas.setAttribute('aria-hidden', 'true');
         document.querySelector('.Canvas').appendChild(canvas);
-        const descriptor = isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
-            window.SpinePaintingDescriptors?.laffey;
-        const assetRoot = isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' :
-            './assets/spine-probe/lafei_12/';
+        const descriptor = isImportedSpine ? {
+            layers: importedPackage.layers,
+            animation: 'normal',
+            loop: true,
+            camera: { fitBounds: true, zoomFactor: 1.08, invertY: false }
+        } : (isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
+            window.SpinePaintingDescriptors?.laffey);
+        const assetRoot = isImportedSpine ? `./assets/${importedPackage.folder}/` :
+            (isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' : './assets/spine-probe/lafei_12/');
         const adapter = new adapterClass(canvas, assetRoot, descriptor);
         this.spinePainting = adapter;
         adapter.onContextLost = () => {
