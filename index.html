@@ -41,6 +41,9 @@
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
         .qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
         .qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
+        .qa-current-reference { margin: 6px 0; padding: 7px; background: #111827; border-radius: 5px; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+        .qa-copy-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
+        .qa-copy-buttons #qaCopyReference { grid-column: 1 / -1; }
         .qa-mode-navigation { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
         .qa-mode-panel textarea, .qa-mode-panel input[type="text"] { width: 100%; box-sizing: border-box; margin: 4px 0 8px; padding: 7px; border: 1px solid #475569; border-radius: 5px; background: #0f172a; color: #f8fafc; font: inherit; }
         .qa-report-list { max-height: 180px; overflow-y: auto; margin-top: 8px; font-size: 11px; }
@@ -840,6 +843,17 @@
                     <label class="switch"><input type="checkbox" id="qaModeCheckbox"><span class="slider"></span></label>
                 </div>
                 <div id="qaModeStatus" class="qa-mode-status" role="status" hidden></div>
+                <div id="qaCurrentReference" class="qa-current-reference" hidden>
+                    <div>shipId <code id="qaCurrentShipId">—</code></div>
+                    <div>skinId <code id="qaCurrentSkinId">—</code></div>
+                    <div>prefab <code id="qaCurrentPrefab">—</code></div>
+                    <div>type <code id="qaCurrentMode">—</code></div>
+                    <div class="qa-copy-buttons">
+                        <button id="qaCopyShipId" class="action-btn" type="button">Copy Ship ID</button>
+                        <button id="qaCopySkinId" class="action-btn" type="button">Copy Skin ID</button>
+                        <button id="qaCopyReference" class="action-btn" type="button">Copy Reference</button>
+                    </div>
+                </div>
                 <div id="qaModeNavigation" class="qa-mode-navigation" hidden>
                     <button id="qaPreviousButton" class="action-btn" type="button">← Previous</button>
                     <button id="qaNextButton" class="action-btn" type="button">Next →</button>

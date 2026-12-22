@@ -399,11 +399,16 @@ class Viewer {
         document.getElementById('qaCancelReportButton')?.addEventListener('click', () => this.toggleQaReportForm(false));
         document.getElementById('qaSaveReportButton')?.addEventListener('click', () => this.saveQaReport());
         document.getElementById('qaExportReportsButton')?.addEventListener('click', () => this.exportQaReports());
+        document.getElementById('qaCopyShipId')?.addEventListener('click', () => this.copyQaValue('shipId'));
+        document.getElementById('qaCopySkinId')?.addEventListener('click', () => this.copyQaValue('skinId'));
+        document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));
         document.addEventListener('keydown', event => {
             if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (!document.getElementById('dockView')?.hidden || !this.currentViewerShipId) return;
             const target = event.target;
             if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
-                target.tagName === 'SELECT' || target.isContentEditable)) return;
+                target.tagName === 'SELECT' || target.isContentEditable ||
+                document.getElementById('qaReportForm')?.contains(target))) return;
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                 event.preventDefault();
                 this.qaNavigate(event.key === 'ArrowLeft' ? -1 : 1);
@@ -1001,11 +1006,21 @@ class Viewer {
     }
 
     qaShipIds() {
-        const ids = new Set();
-        for (const row of [...(this.fullDockCatalog || []), ...(this.dockCatalog || []), ...(this.staticSkinCatalog || [])]) {
-            if (row && row.shipId !== undefined && row.shipId !== null && String(row.shipId)) ids.add(String(row.shipId));
-        }
-        return [...ids].sort((a, b) => Number(a) - Number(b));
+        const ids = [];
+        const seen = new Set();
+        const add = row => {
+            if (!row || row.shipId === undefined || row.shipId === null) return;
+            const id = String(row.shipId);
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            ids.push(id);
+        };
+        // Match buildDockCatalog card order: installed groups first in
+        // dock-catalog order, followed by remaining full Dock rows.
+        for (const row of this.dockCatalog || []) add(row);
+        for (const row of this.fullDockCatalog || []) add(row);
+        for (const row of this.staticSkinCatalog || []) add(row);
+        return ids;
     }
 
     qaReports() {
@@ -1023,7 +1038,6 @@ class Viewer {
             this.qaShipIndex = Math.max(0, ids.indexOf(String(this.currentViewerShipId)));
         }
         this.updateQaControls();
-        if (this.qaModeEnabled && !this.currentViewerShipId && ids.length) this.qaOpenShip(ids[0]);
     }
 
     updateQaControls() {
@@ -1040,7 +1054,20 @@ class Viewer {
             status.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship — / ${ids.length}`;
         }
         if (navigation) navigation.hidden = !enabled;
+        const previous = document.getElementById('qaPreviousButton');
+        const next = document.getElementById('qaNextButton');
+        if (previous) previous.disabled = index <= 0;
+        if (next) next.disabled = index < 0 || index >= ids.length - 1;
         if (reportButton) reportButton.hidden = !enabled || index < 0;
+        const reference = document.getElementById('qaCurrentReference');
+        const skin = this.unifiedSkinsForShip(this.currentViewerShipId || '')
+            .find(item => String(item.skinId) === String(this.currentUnifiedSkinId || ''));
+        if (reference) reference.hidden = !enabled || index < 0;
+        const assign = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '—'; };
+        assign('qaCurrentShipId', index >= 0 ? String(this.currentViewerShipId) : '—');
+        assign('qaCurrentSkinId', skin?.skinId || '—');
+        assign('qaCurrentPrefab', skin?.prefab || '—');
+        assign('qaCurrentMode', skin?.mode || (index >= 0 ? 'unprepared' : '—'));
         if (exportButton) exportButton.hidden = !enabled || reports.length === 0;
         this.renderQaReports();
     }
@@ -1050,7 +1077,8 @@ class Viewer {
         if (!ids.length) return false;
         const current = ids.indexOf(String(this.currentViewerShipId || ''));
         const start = current >= 0 ? current : Math.min(this.qaShipIndex, ids.length - 1);
-        const next = (start + Number(direction) + ids.length) % ids.length;
+        const next = start + Math.sign(Number(direction));
+        if (next < 0 || next >= ids.length) return false;
         this.qaOpenShip(ids[next]);
         return true;
     }
@@ -1089,15 +1117,16 @@ class Viewer {
         if (!description) return false;
         const id = String(this.currentViewerShipId || '');
         const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || '')) || null;
+        const reference = this.qaReferenceValues();
         const record = {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             createdAt: new Date().toISOString(),
-            shipId: id || null,
+            shipId: reference.shipId,
             shipName: this.fullDockNames?.[id] || this.dockNames?.[id] || skin?.displayName || id || null,
-            skinId: skin?.skinId || null,
+            skinId: reference.skinId,
             skinName: skin?.displayName || null,
-            prefab: skin?.prefab || null,
-            mode: skin?.mode || (id ? 'unprepared' : null),
+            prefab: reference.prefab,
+            mode: reference.mode,
             category: document.getElementById('qaReportCategory')?.value.trim() || null,
             description,
         };
@@ -1109,6 +1138,41 @@ class Viewer {
         this.toggleQaReportForm(false);
         this.updateQaControls();
         return true;
+    }
+
+    qaReferenceValues() {
+        const shipId = String(this.currentViewerShipId || '');
+        const skin = this.unifiedSkinsForShip(shipId).find(item =>
+            String(item.skinId) === String(this.currentUnifiedSkinId || '')
+        ) || null;
+        const skinId = skin?.skinId || null;
+        return {
+            shipId: shipId || null,
+            skinId,
+            prefab: skin?.prefab || null,
+            mode: skin?.mode || (shipId ? 'unprepared' : null),
+            reference: `shipId=${shipId || '?'} skinId=${skinId || '?'} prefab=${skin?.prefab || '?'} type=${skin?.mode || (shipId ? 'unprepared' : '?')}`,
+        };
+    }
+
+    async copyQaValue(kind) {
+        const values = this.qaReferenceValues();
+        const value = kind === 'shipId' ? values.shipId : kind === 'skinId' ? values.skinId : values.reference;
+        if (!value) return false;
+        try {
+            await navigator.clipboard.writeText(String(value));
+            return true;
+        } catch (_) {
+            const field = document.createElement('textarea');
+            field.value = String(value);
+            field.style.position = 'fixed';
+            field.style.opacity = '0';
+            document.body.appendChild(field);
+            field.select();
+            const copied = document.execCommand('copy');
+            field.remove();
+            return copied;
+        }
     }
 
     renderQaReports() {
@@ -1136,7 +1200,8 @@ class Viewer {
     }
 
     exportQaReports() {
-        const blob = new Blob([JSON.stringify(this.qaReports(), null, 2)], { type: 'application/json' });
+        const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), reports: this.qaReports() };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;

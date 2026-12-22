@@ -138,7 +138,7 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(values.get('viewerDefaultSkin_2'), 'stale-id');
 });
 
-test('QA mode navigates all catalog ships and saves report metadata without changing star choices', () => {
+test('QA navigation follows Dock card order and stops at both ends', () => {
     const values = new Map([['viewerDefaultSkin_2', '22'], ['spineAnimationEnabled_22', 'false']]);
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)
@@ -155,14 +155,31 @@ test('QA mode navigates all catalog ships and saves report metadata without chan
     viewer.selectUnifiedSkin = (shipId, skinId) => { viewer.currentViewerShipId = shipId; viewer.currentUnifiedSkinId = skinId; };
     viewer.loadDockPortraitFallback = shipId => { viewer.currentViewerShipId = shipId; viewer.currentUnifiedSkinId = ''; };
     viewer.updateQaControls = () => {};
+    assert.deepEqual(Array.from(viewer.qaShipIds()), ['2', '1', '3']);
     viewer.qaOpenShip('2');
     assert.equal(viewer.currentUnifiedSkinId, '22');
-    viewer.qaNavigate(1);
-    assert.equal(viewer.currentViewerShipId, '3');
-    viewer.qaNavigate(1);
+    assert.equal(viewer.qaNavigate(-1), false);
+    assert.equal(viewer.qaNavigate(1), true);
     assert.equal(viewer.currentViewerShipId, '1');
+    assert.equal(viewer.qaNavigate(1), true);
+    assert.equal(viewer.currentViewerShipId, '3');
+    assert.equal(viewer.qaNavigate(1), false);
     viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
     assert.equal(values.get('spineAnimationEnabled_22'), 'false');
+});
+
+test('turning QA Mode on while in Dock does not open a ship', () => {
+    const values = new Map();
+    const viewer = Object.create({});
+    Object.assign(viewer, { qaModeEnabled: false, currentViewerShipId: '', dockCatalog: [], fullDockCatalog: [{ shipId: '2' }], staticSkinCatalog: [], updateQaControls() {} });
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(target, viewer);
+    target.setQaMode(true);
+    assert.equal(target.currentViewerShipId, '');
 });
 
 test('QA report stores exact ship and skin metadata in localStorage', () => {
@@ -190,6 +207,25 @@ test('QA report stores exact ship and skin metadata in localStorage', () => {
     const records = JSON.parse(values.get('manualQaReports'));
     assert.deepEqual(Object.fromEntries(Object.entries(records[0]).filter(([key]) => key !== 'id' && key !== 'createdAt')),
         { shipId: '2', shipName: 'Ship two', skinId: '22', skinName: 'Skin two', prefab: 'test_prefab', mode: 'spine', category: 'portrait', description: 'Portrait crop is incorrect' });
+});
+
+test('QA reference exposes exact IDs and export uses schemaVersion', async () => {
+    const values = new Map();
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, navigator: { clipboard: { writeText: async value => { values.set('copied', value); } } }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
+    viewer.unifiedSkinsForShip = () => [{ skinId: '22', prefab: 'test_prefab', mode: 'spine', displayName: 'Test' }];
+    const reference = viewer.qaReferenceValues();
+    assert.equal(reference.shipId, '2');
+    assert.equal(reference.skinId, '22');
+    assert.equal(reference.prefab, 'test_prefab');
+    assert.equal(reference.mode, 'spine');
+    assert.equal(reference.reference, 'shipId=2 skinId=22 prefab=test_prefab type=spine');
+    await viewer.copyQaValue('reference');
+    assert.equal(values.get('copied'), 'shipId=2 skinId=22 prefab=test_prefab type=spine');
 });
 
 test('installed Spine card falls back to full Dock decorations and local portraits', async () => {
