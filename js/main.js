@@ -404,8 +404,9 @@ class Viewer {
         document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));
         document.addEventListener('keydown', event => {
             if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return;
-            if (!document.getElementById('dockView')?.hidden || !this.currentViewerShipId) return;
+            if (!this.isQaShipOpen()) return;
             const target = event.target;
+            if (!document.getElementById('qaReportForm')?.hidden) return;
             if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
                 target.tagName === 'SELECT' || target.isContentEditable ||
                 document.getElementById('qaReportForm')?.contains(target))) return;
@@ -886,9 +887,6 @@ class Viewer {
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
         this.updateQaControls();
-        if (this.qaModeEnabled && !this.currentViewerShipId && this.qaShipIds().length) {
-            this.qaOpenShip(this.qaShipIds()[0]);
-        }
     }
 
     dockDecorationForShip(shipId, skins = []) {
@@ -1042,6 +1040,7 @@ class Viewer {
 
     updateQaControls() {
         const enabled = Boolean(this.qaModeEnabled);
+        const shipOpen = this.isQaShipOpen();
         const ids = this.qaShipIds();
         const index = ids.indexOf(String(this.currentViewerShipId || ''));
         const status = document.getElementById('qaModeStatus');
@@ -1050,19 +1049,19 @@ class Viewer {
         const exportButton = document.getElementById('qaExportReportsButton');
         const reports = this.qaReports();
         if (status) {
-            status.hidden = !enabled;
+            status.hidden = !enabled || !shipOpen;
             status.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship — / ${ids.length}`;
         }
-        if (navigation) navigation.hidden = !enabled;
+        if (navigation) navigation.hidden = !enabled || !shipOpen;
         const previous = document.getElementById('qaPreviousButton');
         const next = document.getElementById('qaNextButton');
         if (previous) previous.disabled = index <= 0;
         if (next) next.disabled = index < 0 || index >= ids.length - 1;
-        if (reportButton) reportButton.hidden = !enabled || index < 0;
+        if (reportButton) reportButton.hidden = !enabled || !shipOpen || index < 0;
         const reference = document.getElementById('qaCurrentReference');
         const skin = this.unifiedSkinsForShip(this.currentViewerShipId || '')
             .find(item => String(item.skinId) === String(this.currentUnifiedSkinId || ''));
-        if (reference) reference.hidden = !enabled || index < 0;
+        if (reference) reference.hidden = !enabled || !shipOpen || index < 0;
         const assign = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '—'; };
         assign('qaCurrentShipId', index >= 0 ? String(this.currentViewerShipId) : '—');
         assign('qaCurrentSkinId', skin?.skinId || '—');
@@ -1073,6 +1072,7 @@ class Viewer {
     }
 
     qaNavigate(direction) {
+        if (!this.isQaShipOpen()) return false;
         const ids = this.qaShipIds();
         if (!ids.length) return false;
         const current = ids.indexOf(String(this.currentViewerShipId || ''));
@@ -1081,6 +1081,11 @@ class Viewer {
         if (next < 0 || next >= ids.length) return false;
         this.qaOpenShip(ids[next]);
         return true;
+    }
+
+    isQaShipOpen() {
+        return Boolean(this.qaModeEnabled && this.currentViewerShipId &&
+            document.getElementById('dockView')?.hidden === true);
     }
 
     qaOpenShip(shipId) {
@@ -1761,6 +1766,7 @@ class Viewer {
         this.voiceSession = this.modelLoadSession;
         this.clearModelForStaticView();
         this.currentStaticSkin = null;
+        this.toggleQaReportForm(false);
         document.body.classList.remove('static-viewer-mode');
         document.getElementById('staticViewerPainting').hidden = true;
         document.getElementById('staticViewerNotice').hidden = true;
@@ -1769,6 +1775,7 @@ class Viewer {
         if (dock) dock.hidden = false;
         if (back) back.hidden = true;
         this.updateRarityBadge(null);
+        this.updateQaControls();
         this.buildDockCatalog();
     }
 

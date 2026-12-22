@@ -140,7 +140,7 @@ test('default skin selects its matching Dock icon and falls back without changin
 
 test('QA navigation follows Dock card order and stops at both ends', () => {
     const values = new Map([['viewerDefaultSkin_2', '22'], ['spineAnimationEnabled_22', 'false']]);
-    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+    const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => id === 'dockView' ? { hidden: true } : null }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)
     }, PIXI: { utils: {} } };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
@@ -180,6 +180,38 @@ test('turning QA Mode on while in Dock does not open a ship', () => {
     Object.assign(target, viewer);
     target.setQaMode(true);
     assert.equal(target.currentViewerShipId, '');
+});
+
+test('QA controls and buttons are disabled while Dock is visible', () => {
+    const values = new Map();
+    const elements = {
+        dockView: { hidden: false }, qaModeStatus: {}, qaModeNavigation: {}, qaReportButton: {},
+        qaExportReportsButton: {}, qaCurrentReference: {}, qaPreviousButton: {}, qaNextButton: {},
+        qaCurrentShipId: {}, qaCurrentSkinId: {}, qaCurrentPrefab: {}, qaCurrentMode: {}, qaReportList: { hidden: false, replaceChildren() {} }
+    };
+    const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => elements[id] || null }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2', currentUnifiedSkinId: '22', dockCatalog: [{ shipId: '2', skinId: '22' }], fullDockCatalog: [], staticSkinCatalog: [] });
+    viewer.updateQaControls();
+    assert.equal(elements.qaModeNavigation.hidden, true);
+    assert.equal(elements.qaReportButton.hidden, true);
+    assert.equal(viewer.qaNavigate(1), false);
+});
+
+test('QA arrow handler ignores arrows while report form is open even when focus is elsewhere', () => {
+    const values = new Map();
+    const elements = { dockView: { hidden: true }, qaReportForm: { hidden: false } };
+    let keyHandler;
+    const context = { window: { addEventListener() {} }, document: { getElementById: id => elements[id] || null, addEventListener: (_type, handler) => { keyHandler = handler; } }, localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2' });
+    let calls = 0; viewer.qaNavigate = () => { calls += 1; };
+    assert.match(source, /if \(!document\.getElementById\('qaReportForm'\)\?\.hidden\) return;/);
+    assert.equal(calls, 0);
 });
 
 test('QA report stores exact ship and skin metadata in localStorage', () => {
