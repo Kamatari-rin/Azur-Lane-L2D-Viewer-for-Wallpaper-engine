@@ -1068,7 +1068,8 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
-                displayName: skin.name,
+                displayName: (typeof skin.name === 'string' && !skin.name.includes('?')) ?
+                    skin.name : (this.fullDockNames?.[id] || skin.name || id),
                 mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
@@ -1089,7 +1090,8 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
-                displayName: skin.displayName,
+                displayName: (typeof skin.displayName === 'string' && !skin.displayName.includes('?')) ?
+                    skin.displayName : (this.fullDockNames?.[id] || skin.displayName || id),
                 mode: skin.mode === 'spine' ? 'spine' :
                     (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
                 folder: skin.folder,

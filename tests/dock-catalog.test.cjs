@@ -198,6 +198,25 @@ test('Spine portrait resolution uses the exact JP painting mapping', () => {
     assert.ok(result.paths.includes('assets/static-skins/images/kenisibao-ui.png'));
 });
 
+test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.dockCatalog = [
+        { shipId: '89905', skinId: '899050', displayName: '?????', folder: 'static' },
+        { shipId: '29906', skinId: '299060', displayName: '????', folder: 'static' },
+        { shipId: '39908', skinId: '399080', displayName: '??', folder: 'static' },
+    ];
+    viewer.staticSkinCatalog = [
+        { shipId: '89905', skins: [{ skinId: '899050', name: '?????', isDefault: true }] },
+        { shipId: '29906', skins: [{ skinId: '299060', name: '????', isDefault: true }] },
+        { shipId: '39908', skins: [{ skinId: '399080', name: '??', isDefault: true }] },
+    ];
+    viewer.fullDockNames = { '89905': 'オラージュ', '29906': 'ダンカン', '39908': '高梁' };
+    assert.deepEqual(['89905', '29906', '39908'].map(id => viewer.unifiedSkinsForShip(id)[0].displayName),
+        ['オラージュ', 'ダンカン', '高梁']);
+});
+
 test('static scene cleanup preserves shared Cubism textures and is idempotent', () => {
     const calls = [];
     const model = { destroy: options => calls.push(['destroy', options]) };

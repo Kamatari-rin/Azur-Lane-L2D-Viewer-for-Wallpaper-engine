@@ -169,6 +169,24 @@ def voice_records(metadata):
 
 def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> dict:
     rows, revision = load_source()
+    # Some older JP metadata snapshots contain replacement question marks for
+    # newly added collaboration rows. The full JP Dock name manifest is built
+    # from the same ship IDs and is the authoritative local fallback. Keep this
+    # correction in the generator so a catalog rebuild does not reintroduce
+    # corrupted display names.
+    dock_names = {}
+    try:
+        value = json.loads((ASSETS / "dock-full-names-ja.json").read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            dock_names = {str(key): name for key, name in value.items() if isinstance(name, str) and name}
+    except (OSError, ValueError):
+        pass
+
+    def usable_name(value, ship_id):
+        if isinstance(value, str) and value and "?" not in value:
+            return value
+        return dock_names.get(str(ship_id)) or (value if isinstance(value, str) and value else f"Skin {ship_id}")
+
     selected = set(ship_ids)
     ships: dict[str, dict] = {}
     skin_rows = [row for row in rows if isinstance(row, dict) and str(row.get("ship_group")) in selected]
@@ -180,8 +198,9 @@ def prepare(ship_ids: tuple[str, ...] = SAMPLE_SHIPS, download: bool = True) -> 
             continue
         ship = ships.setdefault(ship_id, {"shipId": ship_id, "name": "", "skins": []})
         if not ship["name"] or row.get("group_index") == 0:
-            ship["name"] = row.get("name") or ship["name"]
+            ship["name"] = usable_name(row.get("name"), ship_id)
         skin = skin_record(row)
+        skin["name"] = usable_name(skin.get("name"), ship_id)
         image_rel, image_url = skin["imagePath"], skin["imageSource"]
         portrait_rel, portrait_url = skin["dockPortraitPath"], skin["dockPortraitSource"]
         try:
