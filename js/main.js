@@ -402,19 +402,7 @@ class Viewer {
         document.getElementById('qaCopyShipId')?.addEventListener('click', () => this.copyQaValue('shipId'));
         document.getElementById('qaCopySkinId')?.addEventListener('click', () => this.copyQaValue('skinId'));
         document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));
-        document.addEventListener('keydown', event => {
-            if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return;
-            if (!this.isQaShipOpen()) return;
-            const target = event.target;
-            if (!document.getElementById('qaReportForm')?.hidden) return;
-            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
-                target.tagName === 'SELECT' || target.isContentEditable ||
-                document.getElementById('qaReportForm')?.contains(target))) return;
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                event.preventDefault();
-                this.qaNavigate(event.key === 'ArrowLeft' ? -1 : 1);
-            }
-        });
+        document.addEventListener('keydown', event => this.handleQaKeydown(event));
         this.updateQaControls();
 		const lookCb = document.getElementById('lookAtPointerCheckbox');
 		if (lookCb) {
@@ -1003,6 +991,26 @@ class Viewer {
         return selected;
     }
 
+    handleQaKeydown(event) {
+        if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return false;
+        if (!this.isQaShipOpen()) return false;
+        const target = event.target;
+        if (!document.getElementById('qaReportForm')?.hidden) return false;
+        if (document.getElementById('charModal')?.classList.contains('open') ||
+            document.querySelector('dialog[open], [role="dialog"].open, .modal.open')) return false;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' || target.tagName === 'BUTTON' || target.tagName === 'A' || target.isContentEditable ||
+            target.closest?.('button, a, [role="button"], [contenteditable="true"]') ||
+            document.getElementById('qaReportForm')?.contains(target))) return false;
+        const key = String(event.key).toLowerCase();
+        if (!['arrowleft', 'a', 'arrowright', 'd', 'arrowup', 'w', 'arrowdown', 's'].includes(key)) return false;
+        const moved = key === 'arrowleft' || key === 'a' ? this.qaNavigate(-1) :
+            key === 'arrowright' || key === 'd' ? this.qaNavigate(1) :
+            this.qaNavigateSkin(key === 'arrowup' || key === 'w' ? -1 : 1);
+        if (moved) event.preventDefault();
+        return moved;
+    }
+
     qaShipIds() {
         const ids = [];
         const seen = new Set();
@@ -1083,6 +1091,18 @@ class Viewer {
         return true;
     }
 
+    qaNavigateSkin(direction) {
+        if (!this.isQaShipOpen()) return false;
+        const skins = this.unifiedSkinsForShip(String(this.currentViewerShipId));
+        if (skins.length < 2) return false;
+        const current = skins.findIndex(skin => String(skin.skinId) === String(this.currentUnifiedSkinId));
+        const start = current >= 0 ? current : 0;
+        const next = (start + Math.sign(Number(direction)) + skins.length) % skins.length;
+        this.selectUnifiedSkin(String(this.currentViewerShipId), skins[next].skinId);
+        this.updateQaControls();
+        return true;
+    }
+
     isQaShipOpen() {
         return Boolean(this.qaModeEnabled && this.currentViewerShipId &&
             document.getElementById('dockView')?.hidden === true);
@@ -1119,7 +1139,16 @@ class Viewer {
 
     saveQaReport() {
         const description = document.getElementById('qaReportDescription')?.value.trim();
-        if (!description) return false;
+        const category = document.getElementById('qaReportCategory')?.value || '';
+        const validation = document.getElementById('qaReportValidation');
+        const fail = message => {
+            if (validation) { validation.textContent = message; validation.hidden = false; }
+            document.getElementById('qaReportDescription')?.focus();
+            return false;
+        };
+        if (!category && !description) return fail('Choose a category or describe the problem.');
+        if (category === 'other' && !description) return fail('Add a description for “Другая проблема”.');
+        if (validation) { validation.textContent = ''; validation.hidden = true; }
         const id = String(this.currentViewerShipId || '');
         const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || '')) || null;
         const reference = this.qaReferenceValues();
@@ -1132,7 +1161,7 @@ class Viewer {
             skinName: skin?.displayName || null,
             prefab: reference.prefab,
             mode: reference.mode,
-            category: document.getElementById('qaReportCategory')?.value.trim() || null,
+            category: category || null,
             description,
         };
         const records = this.qaReports();

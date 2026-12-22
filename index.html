@@ -41,6 +41,7 @@
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
         .qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
         .qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
+        .qa-shortcuts { margin: 3px 0 8px; color: #94a3b8; font-size: 10px; line-height: 1.4; }
         .qa-current-reference { margin: 6px 0; padding: 7px; background: #111827; border-radius: 5px; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
         .qa-copy-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
         .qa-copy-buttons #qaCopyReference { grid-column: 1 / -1; }
@@ -49,6 +50,7 @@
         .qa-report-list { max-height: 180px; overflow-y: auto; margin-top: 8px; font-size: 11px; }
         .qa-report-item { margin: 5px 0; padding: 6px; border: 1px solid #334155; border-radius: 5px; }
         .qa-report-item button { float: right; }
+        .qa-report-validation { display: block; margin: 2px 0 7px; color: #fca5a5; font-size: 11px; }
         #staticViewerPainting { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; object-fit: contain; object-position: center; transform: scale(1.08); pointer-events: none; }
         #staticViewerPainting[hidden] { display: none; }
         #spineAnimationControl { margin: 10px 0; padding: 9px 10px; border: 1px solid #334155; border-radius: 7px; background: #1e293b; }
@@ -843,6 +845,7 @@
                     <label class="switch"><input type="checkbox" id="qaModeCheckbox"><span class="slider"></span></label>
                 </div>
                 <div id="qaModeStatus" class="qa-mode-status" role="status" hidden></div>
+                <div class="qa-shortcuts" aria-label="QA keyboard shortcuts">A / ← prev ship · D / → next ship · W / ↑ prev skin · S / ↓ next skin</div>
                 <div id="qaCurrentReference" class="qa-current-reference" hidden>
                     <div>shipId <code id="qaCurrentShipId">—</code></div>
                     <div>skinId <code id="qaCurrentSkinId">—</code></div>
@@ -861,9 +864,18 @@
                 <button id="qaReportButton" class="action-btn" type="button" hidden>Report a problem</button>
                 <div id="qaReportForm" hidden>
                     <label for="qaReportDescription">Problem description</label>
-                    <textarea id="qaReportDescription" rows="3" placeholder="Describe what you observed"></textarea>
+                    <textarea id="qaReportDescription" rows="3" placeholder="Required for an empty category or Other"></textarea>
                     <label for="qaReportCategory">Category (optional)</label>
-                    <input id="qaReportCategory" type="text" maxlength="80" placeholder="portrait, animation, quote…">
+                    <select id="qaReportCategory">
+                        <option value="">Select category</option>
+                        <option value="missing_default_skin">Нет стандартного скина</option>
+                        <option value="missing_voice">Нет озвучки</option>
+                        <option value="missing_static_dynamic">Не отображается статичная версия динамического скина</option>
+                        <option value="duplicate">Дубликат корабля / скина</option>
+                        <option value="dualform_split">DualForm отображается двумя отдельными скинами</option>
+                        <option value="other">Другая проблема</option>
+                    </select>
+                    <span id="qaReportValidation" class="qa-report-validation" role="alert" hidden></span>
                     <button id="qaSaveReportButton" class="action-btn" type="button">Save report</button>
                     <button id="qaCancelReportButton" class="action-btn" type="button">Cancel</button>
                 </div>

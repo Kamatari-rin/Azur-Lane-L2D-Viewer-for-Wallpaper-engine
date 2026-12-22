@@ -210,7 +210,7 @@ test('QA arrow handler ignores arrows while report form is open even when focus 
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
     Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2' });
     let calls = 0; viewer.qaNavigate = () => { calls += 1; };
-    assert.match(source, /if \(!document\.getElementById\('qaReportForm'\)\?\.hidden\) return;/);
+    assert.match(source, /handleQaKeydown\(event\)/);
     assert.equal(calls, 0);
 });
 
@@ -239,6 +239,72 @@ test('QA report stores exact ship and skin metadata in localStorage', () => {
     const records = JSON.parse(values.get('manualQaReports'));
     assert.deepEqual(Object.fromEntries(Object.entries(records[0]).filter(([key]) => key !== 'id' && key !== 'createdAt')),
         { shipId: '2', shipName: 'Ship two', skinId: '22', skinName: 'Skin two', prefab: 'test_prefab', mode: 'spine', category: 'portrait', description: 'Portrait crop is incorrect' });
+});
+
+test('QA skin shortcuts cycle JP skin order and allow specific category without comment', () => {
+    const values = new Map();
+    const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => id === 'dockView' ? { hidden: true } : null }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.qaModeEnabled = true; viewer.currentViewerShipId = '7'; viewer.currentUnifiedSkinId = '701';
+    viewer.staticSkinCatalog = [{ shipId: '7', skins: [
+        { skinId: '701', name: 'Base', isDefault: true }, { skinId: '702', name: 'Alt' }, { skinId: '703', name: 'Third' }
+    ] }]; viewer.dockCatalog = []; viewer.fullDockCatalog = [];
+    const selected = []; viewer.selectUnifiedSkin = (ship, skin) => { selected.push([ship, skin]); viewer.currentUnifiedSkinId = skin; };
+    viewer.updateQaControls = () => {};
+    assert.equal(viewer.qaNavigateSkin(1), true); assert.equal(viewer.currentUnifiedSkinId, '702');
+    assert.equal(viewer.qaNavigateSkin(1), true); assert.equal(viewer.currentUnifiedSkinId, '703');
+    assert.equal(viewer.qaNavigateSkin(1), true); assert.equal(viewer.currentUnifiedSkinId, '701');
+    assert.deepEqual(selected, [['7', '702'], ['7', '703'], ['7', '701']]);
+
+    const nodes = { qaReportDescription: { value: '' }, qaReportCategory: { value: 'missing_voice' }, qaReportForm: { hidden: false }, qaReportList: { hidden: false, replaceChildren() {} }, qaExportReportsButton: { hidden: true } };
+    viewer.currentUnifiedSkinId = '701'; viewer.fullDockNames = { '7': 'Ship' }; viewer.dockNames = {};
+    viewer.unifiedSkinsForShip = () => [{ skinId: '701', displayName: 'Base', mode: 'static' }];
+    context.document.getElementById = id => nodes[id] || (id === 'dockView' ? { hidden: true } : null);
+    assert.equal(viewer.saveQaReport(), true);
+});
+
+test('QA report requires description when category is empty or Other', () => {
+    const values = new Map();
+    const nodes = { qaReportDescription: { value: '', focus() {} }, qaReportCategory: { value: '' }, qaReportForm: { hidden: false }, qaReportValidation: { hidden: true, textContent: '' } };
+    const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => nodes[id] || null }, localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.currentViewerShipId = '1'; viewer.currentUnifiedSkinId = '101'; viewer.unifiedSkinsForShip = () => [];
+    assert.equal(viewer.saveQaReport(), false);
+    assert.equal(nodes.qaReportValidation.hidden, false);
+    assert.match(nodes.qaReportValidation.textContent, /category|describe/i);
+    nodes.qaReportCategory.value = 'other';
+    assert.equal(viewer.saveQaReport(), false);
+    assert.match(nodes.qaReportValidation.textContent, /description/i);
+});
+
+test('QA category values use the ALR-077 stable codes', () => {
+    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+    for (const code of ['missing_default_skin', 'missing_voice', 'missing_static_dynamic', 'duplicate', 'dualform_split', 'other']) {
+        assert.match(html, new RegExp(`value="${code}"`));
+    }
+});
+
+test('QA keyboard handler guards interactive controls and prevents only successful moves', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, document: {
+        getElementById: id => id === 'dockView' ? { hidden: true } : id === 'qaReportForm' ? { hidden: true, contains: () => false } : null,
+        querySelector: () => null,
+    }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2', currentUnifiedSkinId: '22' });
+    let moves = 0; viewer.qaNavigate = () => { moves += 1; return false; }; viewer.qaNavigateSkin = () => false;
+    let prevented = false;
+    assert.equal(viewer.handleQaKeydown({ key: 'ArrowRight', target: { tagName: 'BUTTON' }, preventDefault: () => { prevented = true; } }), false);
+    assert.equal(prevented, false); assert.equal(moves, 0);
+    assert.equal(viewer.handleQaKeydown({ key: 'ArrowRight', target: {}, preventDefault: () => { prevented = true; } }), false);
+    assert.equal(prevented, false);
+    viewer.qaNavigate = () => true;
+    assert.equal(viewer.handleQaKeydown({ key: 'd', target: {}, preventDefault: () => { prevented = true; } }), true);
+    assert.equal(prevented, true);
 });
 
 test('QA reference exposes exact IDs and export uses schemaVersion', async () => {
