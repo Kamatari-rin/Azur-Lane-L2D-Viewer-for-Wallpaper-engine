@@ -255,6 +255,7 @@ class Viewer {
         this.dockCatalog = [];
         this.dockNames = {};
         this.dockDecorations = null;
+        this.fullDockDecorations = {};
         this.dockShipMeta = {};
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
@@ -671,6 +672,13 @@ class Viewer {
             this.dockCatalog = [];
         }
         try {
+            const response = await fetch('./assets/spine-catalog.json', { cache: 'no-store' });
+            const data = response.ok ? await response.json() : null;
+            this.spineCatalog = new Map((data?.models || []).map(model => [String(model.prefab), model]));
+        } catch (_) {
+            this.spineCatalog = new Map();
+        }
+        try {
             const namesResponse = await fetch('./assets/dock-names-ja.json', { cache: 'no-store' });
             const names = namesResponse.ok ? await namesResponse.json() : {};
             this.dockNames = names && typeof names === 'object' && !Array.isArray(names) ? names : {};
@@ -715,6 +723,7 @@ class Viewer {
         } catch (_) {
             fullDecorations = {};
         }
+        this.fullDockDecorations = fullDecorations;
         try {
             const skinResponse = await fetch('./assets/static-skin-catalog.json', { cache: 'no-store' });
             const skinData = skinResponse.ok ? await skinResponse.json() : null;
@@ -737,12 +746,16 @@ class Viewer {
             card.className = 'dock-card';
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
-            if (window.DockCatalog.decorationForShip(shipId, this.dockDecorations)) card.classList.add('dock-card-decorated');
+            const fullDecoration = this.fullDockDecorations?.[shipId] || {};
+            const specificDecoration = this.dockDecorations?.[shipId] || {};
+            const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };
+            const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);
+            if (decoration) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
-            const portrait = this.dockPortraitResolution(shipId, skins, null);
+            const full = fullCatalog.find(item => String(item.shipId) === String(shipId));
+            const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
-            const decoration = window.DockCatalog.decorationForShip(shipId, this.dockDecorations);
             const appendDecorationImage = (path, className) => {
                 if (!path) return;
                 const layer = document.createElement('img');
@@ -764,6 +777,7 @@ class Viewer {
             this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
             visual.appendChild(image);
             appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+            appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
             appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
             appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
             const name = document.createElement('div');
@@ -852,19 +866,28 @@ class Viewer {
         if (selected?.dockPortraitAvailable === true &&
             /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || '')) {
             preferredPaths = [selected.dockPortraitPath];
+            if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
         } else if (selected?.mode === 'live2d' && selected.folder) {
             preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);
+            if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
         }
 
-        let fallbackPaths = [];
+        const fallbackPaths = [];
         if (installedSkins.length) {
             const folders = installedSkins.map(skin => skin.folder);
             const legacyFolder = window.DockCatalog.getPreference(
                 localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
             );
-            fallbackPaths = window.DockCatalog.portraitCandidates(legacyFolder);
-        } else if (fallbackPath) {
-            fallbackPaths = [fallbackPath];
+            fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
+        }
+        if (fallbackPath) fallbackPaths.push(fallbackPath);
+        const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
+        const staticSkins = staticShip?.skins || [];
+        const chosenStatic = staticSkins.find(skin => String(skin.skinId) === String(selected?.skinId)) ||
+            staticSkins.find(skin => skin.isDefault) || staticSkins[0];
+        for (const skin of [chosenStatic, ...staticSkins]) {
+            if (skin?.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+            if (skin?.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
         }
 
         const displayName = selected?.displayName ||
@@ -1022,19 +1045,21 @@ class Viewer {
         for (const skin of prepared?.skins || []) {
             const key = String(skin.skinId);
             const live = installedById.get(key);
+            const spinePrefab = live?.prefab || (live?.mode === 'spine' ? live.folder?.split('/').pop() : null);
             skins.push({
                 shipId: id,
                 skinId: key,
                 displayName: skin.name,
-                mode: key === '131172' && id === '10117' ? 'spine' :
+                mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
+                prefab: spinePrefab,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
                 dockPortraitPath: skin.dockPortraitPath || null,
                 dockPortraitAvailable: skin.dockPortraitAvailable === true,
                 isDefault: skin.isDefault === true,
-                voices: live ? [] : this.staticQuotes(prepared, skin)
+                voices: live && live.mode !== 'spine' ? [] : this.staticQuotes(prepared, skin)
             });
             seen.add(key);
         }
@@ -1045,8 +1070,10 @@ class Viewer {
                 shipId: id,
                 skinId: key,
                 displayName: skin.displayName,
-                mode: key === '9600032' && id === '960003' ? 'dual' : 'live2d',
+                mode: skin.mode === 'spine' ? 'spine' :
+                    (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
                 folder: skin.folder,
+                prefab: skin.prefab,
                 imagePath: null,
                 imageAvailable: false,
                 isDefault: false,
@@ -1162,8 +1189,10 @@ class Viewer {
         const skinId = String(this.currentUnifiedSkinId || '');
         const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
         const isGoldenHindDual = this.currentViewerShipId === '960003' && skinId === '9600032';
+        const selectedSkin = this.unifiedSkinsForShip(this.currentViewerShipId || '').find(item => item.skinId === skinId);
+        const isImportedSpine = selectedSkin?.mode === 'spine' && selectedSkin.prefab;
         const checkbox = document.getElementById('spineAnimationCheckbox');
-        if (!isLaffeySpine && !isGoldenHindDual) {
+        if (!isLaffeySpine && !isGoldenHindDual && !isImportedSpine) {
             if (checkbox) checkbox.checked = false;
             return;
         }
@@ -1223,14 +1252,24 @@ class Viewer {
             if (checkbox) checkbox.checked = true;
             document.body.classList.remove('static-viewer-mode');
         }
+        const importedPackage = isImportedSpine ? this.spineCatalog?.get(String(selectedSkin.prefab)) : null;
+        if (isImportedSpine && !importedPackage) {
+            this.fallbackSpinePainting('Spine package catalog is unavailable.');
+            return;
+        }
         const canvas = document.createElement('canvas');
         canvas.className = 'spine-painting-canvas';
         canvas.setAttribute('aria-hidden', 'true');
         document.querySelector('.Canvas').appendChild(canvas);
-        const descriptor = isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
-            window.SpinePaintingDescriptors?.laffey;
-        const assetRoot = isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' :
-            './assets/spine-probe/lafei_12/';
+        const descriptor = isImportedSpine ? {
+            layers: importedPackage.layers,
+            animation: 'normal',
+            loop: true,
+            camera: { fitBounds: true, zoomFactor: 0.85, invertY: false, padding: 0.88 }
+        } : (isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
+            window.SpinePaintingDescriptors?.laffey);
+        const assetRoot = isImportedSpine ? `./assets/${importedPackage.folder}/` :
+            (isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' : './assets/spine-probe/lafei_12/');
         const adapter = new adapterClass(canvas, assetRoot, descriptor);
         this.spinePainting = adapter;
         adapter.onContextLost = () => {

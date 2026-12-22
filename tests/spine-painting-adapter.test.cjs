@@ -137,6 +137,29 @@ test('loads the Golden Hind descriptor as one scaled normal-loop skeleton', asyn
     adapter.dispose();
 });
 
+test('loads all five ordered layers with per-layer atlas names and scales', async () => {
+    const h = harness();
+    const layers = Array.from({ length: 5 }, (_, index) => ({
+        name: `layer-${index + 1}`,
+        skeleton: `skeleton-${index + 1}.skel.bytes`,
+        atlases: [`atlas-${index + 1}.atlas`],
+        animation: 'idle', loop: true, timeScale: 0.8, scale: 0.01,
+    }));
+    const adapter = new h.adapters(h.canvas, './assets/spine-painting/five/', { layers });
+    const started = adapter.start();
+    await Promise.resolve();
+    h.flush();
+    await started;
+    assert.equal(adapter.layers.length, 5);
+    assert.deepEqual(h.calls.filter(call => call[0] === 'binary').map(call => call[1]),
+        layers.map(layer => layer.skeleton));
+    assert.deepEqual(h.calls.filter(call => call[0] === 'atlas').map(call => call[1]),
+        layers.map(layer => layer.atlases[0]));
+    assert.equal(h.calls.filter(call => call[0] === 'scale').length, 5);
+    assert.equal(h.calls.filter(call => call[0] === 'animation').length, 5);
+    adapter.dispose();
+});
+
 test('settles cancellation before the first resource polling frame', async () => {
     const h = harness();
     const adapter = new h.adapters(h.canvas, './assets/spine-probe/lafei_12/');
