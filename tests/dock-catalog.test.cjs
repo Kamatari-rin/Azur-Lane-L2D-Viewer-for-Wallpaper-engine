@@ -593,7 +593,7 @@ test('skin transitions stop audio, and returning to Dock invalidates pending mod
     assert.ok(events.includes('clear model'));
 });
 
-test('unprepared ship fallback clears prior ship voice and model state', () => {
+test('unprepared ship fallback clears prior state and never stretches a Dock portrait in the Viewer', () => {
     const classes = { add() {}, remove() {} };
     const elements = { staticViewerPainting: { hidden: true, dataset: {}, removeAttribute(name) { delete this[name]; } }, staticViewerNotice: { hidden: true } };
     const context = {
@@ -620,8 +620,69 @@ test('unprepared ship fallback clears prior ship voice and model state', () => {
     assert.deepEqual(Object.keys(viewer.paramOverrides), []);
     assert.equal(viewer.currentUnifiedSkinId, '');
     assert.equal(viewer.voiceSession, viewer.modelLoadSession);
-    assert.equal(elements.staticViewerPainting.src, './assets/dock-full/2.png');
+    assert.equal(elements.staticViewerPainting.hidden, true);
+    assert.equal(Object.hasOwn(elements.staticViewerPainting, 'src'), false);
     assert.equal(elements.staticViewerNotice.hidden, false);
+    assert.match(elements.staticViewerNotice.textContent, /full-size/i);
+});
+
+test('static skin without a full painting shows a placeholder instead of the Dock icon', () => {
+    const classes = { add() {}, remove() {} };
+    const painting = { hidden: false, alt: 'old art', src: 'old.png', removeAttribute(name) { delete this[name]; } };
+    const notice = { hidden: true, textContent: '' };
+    const context = {
+        window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} },
+        document: { body: { classList: classes }, getElementById: id => ({ staticViewerPainting: painting,
+            staticViewerNotice: notice }[id] || null),
+        querySelector: selector => selector === '.Canvas' ? { style: {} } : null },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, {
+        staticSkinCatalog: [{ shipId: '20314', name: 'サリー' }],
+        fullDockCatalog: [{ shipId: '20314', portraitPath: 'assets/dock-full/portraits/20314.png' }],
+        fullDockNames: {}, stopStaticViewerPlayback() {}, clearModelForStaticView() {},
+        populateShipSkinSelect() {}, buildQuotesGrid() {}, updateStaticViewerTitle() {}, hideDock() {},
+    });
+    viewer.loadStaticShipSkin('20314', { skinId: '203140', displayName: 'サリー', imageAvailable: false, voices: [] });
+    assert.equal(painting.hidden, true);
+    assert.equal(Object.hasOwn(painting, 'src'), false);
+    assert.equal(notice.hidden, false);
+    assert.match(notice.textContent, /full-size/i);
+});
+
+test('JP base skin and same-ID Spine model merge once and keep the saved Dynamic preference', () => {
+    const values = new Map([['spineAnimationEnabled_405070', 'true']]);
+    const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const checkbox = { checked: false };
+    const elements = { spineAnimationCheckbox: checkbox };
+    const context = {
+        window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} },
+        document: { getElementById: id => elements[id] || null },
+    };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    Object.assign(viewer, {
+        dockCatalog: [{ shipId: '40507', skinId: '405070', displayName: 'ゲッツ・フォン・ベルリヒンゲン',
+            folder: 'spine-painting/gezi', mode: 'spine', prefab: 'gezi' }],
+        staticSkinCatalog: [{ shipId: '40507', name: 'ゲッツ・フォン・ベルリヒンゲン', skins: [{
+            skinId: '405070', name: 'ゲッツ・フォン・ベルリヒンゲン', painting: 'gezi',
+            imagePath: 'assets/static-skins/images/gezi.png', imageAvailable: true, isDefault: true, voices: [],
+        }] }],
+        staticQuotes: () => [], loadStaticShipSkin(_shipId, skin) { this.loadedStaticSkin = skin; },
+        showSpineAnimationControl() {}, updateQaControls() {},
+    });
+    const merged = viewer.unifiedSkinsForShip('40507');
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].skinId, '405070');
+    assert.equal(merged[0].mode, 'spine');
+    assert.equal(merged[0].imageAvailable, true);
+    viewer.setSpineAnimationEnabled = (enabled, options) => { viewer.dynamicIntent = { enabled, options }; };
+    assert.equal(viewer.selectUnifiedSkin('40507', '405070'), true);
+    assert.equal(viewer.loadedStaticSkin.imagePath, 'assets/static-skins/images/gezi.png');
+    assert.deepEqual(viewer.dynamicIntent, { enabled: true, options: undefined });
+    assert.equal(checkbox.checked, true);
+    assert.equal(localStorage.getItem('spineAnimationEnabled_405070'), 'true');
 });
 
 

@@ -1696,33 +1696,22 @@ class Viewer {
         const full = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === String(shipId));
         painting.onerror = () => {
             if (this.currentStaticSkin !== skin) return;
-            const fallback = (this.fullDockCatalog || []).find(ship => String(ship.shipId) === String(shipId));
-            if (fallback?.portraitPath && painting.dataset.fallback !== 'true') {
-                painting.dataset.fallback = 'true';
-                painting.src = './' + fallback.portraitPath;
-                painting.alt = `${full?.name || skin.displayName} · Dock portrait`;
-                painting.hidden = false;
-            } else {
-                painting.hidden = true;
-            }
+            painting.removeAttribute('src');
+            painting.alt = '';
+            painting.hidden = true;
+            notice.textContent = 'The full-size JP skin illustration is unavailable locally.';
             notice.hidden = false;
         };
-        painting.dataset.fallback = 'false';
         if (skin.imageAvailable && skin.imagePath) {
             painting.src = './' + skin.imagePath;
             painting.alt = skin.displayName;
             painting.hidden = false;
             notice.hidden = true;
         } else {
-            const fallback = (this.fullDockCatalog || []).find(ship => String(ship.shipId) === String(shipId));
-            if (fallback?.portraitPath) {
-                painting.src = './' + fallback.portraitPath;
-                painting.alt = `${this.fullDockNames?.[shipId] || fallback.displayName} · Dock portrait`;
-                painting.hidden = false;
-            } else {
-                painting.removeAttribute('src');
-                painting.hidden = true;
-            }
+            painting.removeAttribute('src');
+            painting.alt = '';
+            painting.hidden = true;
+            notice.textContent = 'The full-size JP skin illustration is unavailable locally.';
             notice.hidden = false;
         }
         document.body.classList.add('static-viewer-mode');
@@ -1757,14 +1746,12 @@ class Viewer {
         document.querySelector('.Canvas').style.visibility = 'hidden';
         const painting = document.getElementById('staticViewerPainting');
         const notice = document.getElementById('staticViewerNotice');
-        if (fallback?.portraitPath) {
-            painting.src = './' + fallback.portraitPath;
-            painting.alt = this.fullDockNames?.[shipId] || fallback.displayName;
-            painting.hidden = false;
-        } else {
-            painting.removeAttribute('src');
-            painting.hidden = true;
-        }
+        painting.removeAttribute('src');
+        painting.alt = '';
+        painting.hidden = true;
+        notice.textContent = fallback
+            ? 'The full-size JP skin illustration is unavailable locally.'
+            : 'No full-size JP skin illustration is available for this entry.';
         notice.hidden = false;
         document.body.classList.add('static-viewer-mode');
         this.populateShipSkinSelect(shipId);
