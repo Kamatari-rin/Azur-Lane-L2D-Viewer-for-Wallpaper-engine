@@ -158,18 +158,37 @@ def fetch_png(url: str, destination: Path, force: bool = False) -> int:
     return len(payload)
 
 
-def make_catalog(metadata: dict[str, dict], installed: set[str]) -> list[dict]:
+def make_catalog(metadata: dict[str, dict], installed: set[str],
+                 default_skin_ids: dict[str, str] | None = None) -> list[dict]:
     catalog = []
     for ship_id, row in sorted(metadata.items(), key=lambda pair: int(pair[0])):
         catalog.append({
             "shipId": ship_id,
-            "skinId": str(row.get("templateId") or ship_id),
+            "skinId": str((default_skin_ids or {}).get(ship_id) or row.get("templateId") or ship_id),
             "displayName": str(row.get("name") or ship_id),
             "folder": ship_id,
             "modelAvailable": ship_id in installed,
             "painting": row.get("painting"),
         })
     return catalog
+
+
+def merge_catalog(existing: list[dict], updates: list[dict], selected_ship_ids: set[str]) -> list[dict]:
+    """Replace selected Dock groups while keeping every other local row intact."""
+    by_ship = {str(row.get("shipId")): row for row in updates if isinstance(row, dict)}
+    merged = []
+    found = set()
+    for row in existing:
+        if not isinstance(row, dict):
+            continue
+        ship_id = str(row.get("shipId") or "")
+        if ship_id in selected_ship_ids and ship_id in by_ship:
+            merged.append(by_ship[ship_id])
+            found.add(ship_id)
+        else:
+            merged.append(row)
+    merged.extend(row for ship_id, row in by_ship.items() if ship_id not in found)
+    return merged
 
 
 def prepare_decorations(metadata: dict[str, dict], dry_run: bool = False) -> tuple[dict, dict]:
@@ -283,6 +302,7 @@ def prepare_portraits(catalog: list[dict], dry_run: bool = False, previous_catal
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metadata", type=Path, help="Current JP ships.json. Fetches current Nagami metadata if omitted.")
+    parser.add_argument("--ships", nargs="+", help="Update only these ship groups and preserve the rest of the local Dock")
     parser.add_argument("--dry-run", action="store_true", help="Plan portrait URLs without downloading")
     args = parser.parse_args(argv)
     metadata_path = args.metadata or get_dock_assets.fetch_current_metadata()
@@ -290,9 +310,33 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(data, dict) or data.get("schemaVersion") != 4 or not isinstance(data.get("ships"), list):
         raise ValueError("Expected current Nagami schemaVersion 4 ships list")
     metadata = unique_metadata_rows(data["ships"])
+    selected_ship_ids = set(map(str, args.ships or ()))
+    if selected_ship_ids:
+        metadata = {ship_id: row for ship_id, row in metadata.items() if ship_id in selected_ship_ids}
+        missing = selected_ship_ids - set(metadata)
+        if missing:
+            parser.error("JP ship metadata is missing selected IDs: " + ", ".join(sorted(missing)))
     installed_rows = json.loads((ASSETS / "dock-catalog.json").read_text(encoding="utf-8"))
     installed = {str(row["shipId"]) for row in installed_rows if isinstance(row, dict) and row.get("shipId") is not None}
-    catalog = make_catalog(metadata, installed)
+    default_skin_ids = {}
+    if selected_ship_ids:
+        try:
+            static_data = json.loads((ASSETS / "static-skin-catalog.json").read_text(encoding="utf-8"))
+            for ship in static_data.get("ships", []):
+                ship_id = str(ship.get("shipId") or "")
+                if ship_id in selected_ship_ids:
+                    defaults = [skin for skin in ship.get("skins", []) if skin.get("isDefault") is True]
+                    if len(defaults) != 1 or not defaults[0].get("skinId"):
+                        parser.error(f"static JP catalog must contain exactly one default skin for {ship_id}")
+                    if defaults[0].get("painting") != metadata[ship_id].get("painting"):
+                        parser.error(f"static and Dock JP painting metadata disagree for {ship_id}")
+                    default_skin_ids[ship_id] = str(defaults[0]["skinId"])
+        except (OSError, ValueError, TypeError):
+            pass
+        missing_defaults = selected_ship_ids - set(default_skin_ids)
+        if missing_defaults:
+            parser.error("static JP catalog has no exact default skin mapping for: " + ", ".join(sorted(missing_defaults)))
+    catalog = make_catalog(metadata, installed, default_skin_ids)
     previous_catalog = []
     if FULL_CATALOG.is_file():
         try:
@@ -305,16 +349,20 @@ def main(argv: list[str] | None = None) -> int:
             item["portraitPath"] = portrait_records[item["shipId"]].get("path")
             item["portraitSource"] = portrait_records[item["shipId"]].get("url")
             item["portraitSha256"] = portrait_records[item["shipId"]].get("sha256")
-        atomic_json(FULL_CATALOG, catalog)
-        decorations, resource_manifest = prepare_decorations(metadata)
-        atomic_json(RESOURCE_MANIFEST, resource_manifest)
-        atomic_json(ASSETS / "dock-full-names-ja.json", {ship_id: row.get("name") for ship_id, row in metadata.items() if row.get("name")})
-        atomic_json(ASSETS / "dock-full-ship-meta.json", {ship_id: {"rarity": row.get("rarity")} for ship_id, row in metadata.items()})
-        atomic_json(ASSETS / "dock-full-decorations.json", decorations)
+        if selected_ship_ids:
+            atomic_json(FULL_CATALOG, merge_catalog(previous_catalog, catalog, selected_ship_ids))
+        else:
+            atomic_json(FULL_CATALOG, catalog)
+            decorations, resource_manifest = prepare_decorations(metadata)
+            atomic_json(RESOURCE_MANIFEST, resource_manifest)
+            atomic_json(ASSETS / "dock-full-names-ja.json", {ship_id: row.get("name") for ship_id, row in metadata.items() if row.get("name")})
+            atomic_json(ASSETS / "dock-full-ship-meta.json", {ship_id: {"rarity": row.get("rarity")} for ship_id, row in metadata.items()})
+            atomic_json(ASSETS / "dock-full-decorations.json", decorations)
     found = sum(row["status"] == "ready" for row in portrait_records.values())
     missing = sum(row["status"] == "missing" for row in portrait_records.values())
     installed_portraits = sum(row["status"] == "uses-installed-live2d-portrait" for row in portrait_records.values())
-    print(f"groups={len(metadata)} installed_live2d={len(installed)} non_live2d={len(metadata) - len(installed)} confirmed_portraits={found} installed_portraits={installed_portraits} missing_portraits={missing} total_portrait_files={found + installed_portraits}")
+    installed_selected = len(set(metadata) & installed)
+    print(f"groups={len(metadata)} installed_live2d={installed_selected} non_live2d={len(metadata) - installed_selected} confirmed_portraits={found} installed_portraits={installed_portraits} missing_portraits={missing} total_portrait_files={found + installed_portraits}")
     return 1 if missing else 0
 
 

@@ -1,8 +1,40 @@
 # ALR-076. Покрытие стандартных JP-скинов
 
-## Область и метод
+## Результат этапа реализации
 
-Это исследовательский этап. Проверены шесть записей ручного QA и отдельно три специальные записи. Каталоги Viewer и локальные файлы читались без изменений. PNG в `assets/` не скачивались.
+В рабочем каталоге до реализации все шесть ship groups отсутствовали в static catalog. Catalog содержал 860 ship groups и 2365 skins. В `dock-catalog-full.json` у шести строк был неверный `skinId` с суффиксом `1`, хотя их `painting` соответствовал JP base row с суффиксом `0`. После адресной реализации в static catalog 866 groups и 2371 skin. Добавлены ровно шесть base rows, каждый exact `skinId` встречается один раз. В full Dock исправлены ровно шесть связей. Повторный targeted rebuild оставляет итоговый JSON побайтно тем же.
+
+| shipId | Base skinId | Painting file | PNG size | Dimensions | SHA-256 |
+|---|---:|---|---:|---:|---|
+| `960018` | `9600180` | `assets/static-skins/images/tiejiaohao.png` | 35,833,315 | 3392×2640 | `615686e75b541b1a298d148e7fcaa984f36343153eb2475ea898841b738cd32a` |
+| `20314` | `203140` | `assets/static-skins/images/sali.png` | 54,321,987 | 3673×3696 | `4a2b2ae58da3b4aa95c3a71318a643d079dbbd1e7ec7f4846f45266fa6a23788` |
+| `40114` | `401140` | `assets/static-skins/images/z14.png` | 23,511,480 | 2258×2602 | `5e0950fedd8aae2f2ae290d95bd4d1b4f27aeab33934b93d3e9bfc285c9a2f39` |
+| `10720` | `107200` | `assets/static-skins/images/benningdun.png` | 51,815,943 | 4476×2893 | `5c8cbc748a0cf9981c4fd15faafeff92fa423815b108d9ca2f7793ed622fd174` |
+| `81801` | `818010` | `assets/static-skins/images/sebao.png` | 48,864,615 | 3554×3436 | `b730f9e7a75599183e80b5af3a0e705459561537838d47a5f4564f38f5b683f0` |
+| `40507` | `405070` | `assets/static-skins/images/gezi.png` | 95,334,022 | 5877×4054 | `454bb22404185c6c2fde44ea67d8f1dfdff3a97d637b7701df32a25d2f7dccd3` |
+
+Total painting bytes are **309,681,362**. Files are under ignored `assets/` and are not tracked. Full PNG integrity and decoded dimensions were checked. The source records resolve to `https://github.com/AzurLaneTools/AzurLaneLuaScripts/blob/4092fb2e3c78721da27b52863d8fd257c828d726/JP/sharecfgdata/ship_skin_template.lua`. The pinned AzurLaneData JSON used by the old generator does not contain these IDs. The generator now looks up only explicitly requested missing skinIds in the active JP Lua source and records both source revisions.
+
+The repeatable targeted commands are:
+
+```powershell
+python prepare_static_skin_mvp.py --ships 960018 20314 40114 10720 81801 40507 --skin-ids 9600180 203140 401140 107200 818010 405070 --images-only
+python prepare_full_dock.py --metadata assets/dock-source/ships-JP.json --ships 960018 20314 40114 10720 81801 40507
+```
+
+The first command validates metadata, prepares only the six requested full paintings and merges their rows into the existing static catalog. It does not fetch voice audio or shipyard icons. JP Quote metadata remains available in the rows, and existing local voice availability is retained. The second command uses each generated JP `isDefault` skin mapping for the selected groups and preserves every other full Dock row and all decoration/name catalogs.
+
+Across the 860 groups shared by the static and full Dock catalogs, `dock-catalog-full.json` `templateId` differs from the `group_index=0` JP skinId. Changing that rule globally would exceed this task's scope. The implementation adds a targeted `--ships` path and applies it only to these six. Existing Spine and alternate Dock rows are unchanged.
+
+Viewer now uses a placeholder when a full painting is missing. It never scales a Dock icon into the full-screen painting layer. For `405070`, one exact JP skin row carries both the static painting and its existing Spine mapping. Its Dynamic checkbox switches that same skin to Spine and back, with the saved `spineAnimationEnabled_405070` preference retained. No duplicate skin row was added.
+
+In Edge 159, all six base skinIds opened their exact local painting at the dimensions above with no placeholder. Existing alternatives were switched for `960018` (`9600181` Spine), `10720` (`107201` Cubism), `81801` (`818011` Cubism) and `40507` (`405071` Cubism). For `20314` and `40114`, Dock currently has no alternate skin row, so only their restored base row is available to switch to. `405070` was toggled from Static to Spine and back. Its Dynamic preference remained `true` after switching to `405071` and reopening the base.
+
+Node tests passed: 64. Python unittest passed: 63. `node --check js/main.js`, Python bytecode compilation for both changed generators and `git diff --check` passed. The Edge smoke produced no page exceptions. The six PNG files and generated JSON remain ignored. No voice audio was downloaded. Special IDs `990001–990003` and other ship groups were not changed.
+
+## Исследовательские данные до реализации
+
+В этом исходном исследовательском срезе были проверены шесть записей ручного QA и отдельно три специальные записи. Viewer и локальные файлы тогда не менялись. Состояние каталогов в таблицах ниже описывает состояние до реализации, зафиксированное в PR #34.
 
 JP metadata взяты из `assets/alr071-current-ship-skin-template.lua`. Ревизия AzurLaneLuaScripts зафиксирована в отчёте ALR-071 как `da6a8e71f5b03136e380a904bd5166f82c9e65e6`. Для записей сверены `id`, `ship_group`, `group_index`, `painting`, `prefab` и `skin_type`. Viewer каталоги: `assets/static-skin-catalog.json`, `assets/dock-catalog.json`, `assets/dock-catalog-full.json`. MuMu источники: `assets/alr071-hashes-painting.csv` и `assets/alr071-hashes.csv`.
 
@@ -41,7 +73,7 @@ Icons в `assets/static-skins/dock-icons/` — отдельные 216×288 shipy
 
 Общая причина — неполная регистрация JP base skin в static catalog и ошибочные/неполные связи skinId в Dock. Portrait fallback маскирует отсутствие полной painting, но не заменяет её.
 
-## Минимальное предложение для следующего этапа
+## План реализации из исследовательского PR
 
 1. Добавить точные `group_index=0` записи шести обычных кораблей в static catalog с реальными skinId, painting, именами и image source.
 2. Исправить Dock mappings `960018`, `20314`, `40114`, `10720` и `81801`, сохранив существующие Spine и alternate rows.
@@ -50,6 +82,6 @@ Icons в `assets/static-skins/dock-icons/` — отдельные 216×288 shipy
 5. Для `990001–990003` оставить специальную классификацию. При необходимости статичного режима подключать painting по exact metadata отдельно от обычных ship groups.
 6. Загружать только перечисленные painting/icons, проверять PNG и provenance. Игровые изображения должны остаться в ignored `assets/`.
 
-## Вывод
+## Вывод исследования до реализации
 
 Все девять точных JP painting доступны на source endpoint. Их PNG signature проверена byte-range запросом; полных файлов локально нет. Для шести обычных base skins MuMu painting manifest содержит оригинальные ресурсы. Локальные full Dock portraits имеются только для Яньбаардена, Салли и Z14. Локальные точные icons трёх специальных записей не являются paintings. Ресурсы не скачивались, Viewer и игровые файлы не изменялись.

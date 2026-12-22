@@ -46,6 +46,25 @@ class DockAssetPreparationTests(unittest.TestCase):
         self.assertEqual(catalog[1]["displayName"], "静的")
         self.assertEqual(prepare_full_dock.painting_candidates(catalog[1]), ["static"])
 
+    def test_scoped_full_dock_join_uses_exact_default_skin_and_preserves_other_groups(self):
+        metadata = {
+            "20314": {"templateId": "203141", "name": "サリー", "painting": "sali"},
+            "40114": {"templateId": "401141", "name": "Z14", "painting": "z14"},
+        }
+        catalog = prepare_full_dock.make_catalog(metadata, set(), {
+            "20314": "203140", "40114": "401140",
+        })
+        self.assertEqual([(row["shipId"], row["skinId"], row["painting"]) for row in catalog], [
+            ("20314", "203140", "sali"), ("40114", "401140", "z14"),
+        ])
+        existing = [{"shipId": "1", "skinId": "10"}, {"shipId": "20314", "skinId": "old"},
+                    {"shipId": "999", "skinId": "9990"}]
+        merged = prepare_full_dock.merge_catalog(existing, catalog, {"20314", "40114"})
+        self.assertEqual([(row["shipId"], row["skinId"]) for row in merged], [
+            ("1", "10"), ("20314", "203140"), ("999", "9990"), ("40114", "401140"),
+        ])
+        self.assertNotIn("203141", {row["skinId"] for row in merged})
+
     def test_full_catalog_dry_run_uses_original_shipyardicon_and_separate_paths(self):
         catalog = [
             {"shipId": "1", "modelAvailable": False, "painting": "test_name"},
