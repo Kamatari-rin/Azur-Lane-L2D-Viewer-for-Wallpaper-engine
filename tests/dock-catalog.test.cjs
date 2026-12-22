@@ -537,9 +537,13 @@ test('static JP lines use compact buttons, the existing audio player and subtitl
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
-    Object.assign(viewer, { currentStaticSkin: { voices: [{ key: 'main_1', text: '日本語の台詞', audioPath: 'assets/static-skins/audio/cue.ogg', available: true, specific: true }] }, voiceVolume: 0.65 });
+    Object.assign(viewer, { currentStaticSkin: { voices: [
+        { key: 'main_1', text: '日本語の台詞', audioPath: 'assets/static-skins/audio/cue.ogg', available: true, specific: true },
+        { key: 'battle', text: '迎撃する！', audioPath: 'assets/static-skins/audio/cv-9704043-battle/warcry.wav', available: true },
+        { key: 'invalid', audioPath: 'assets/static-skins/audio/../other.wav', available: true },
+    ] }, voiceVolume: 0.65 });
     await viewer.buildQuotesGrid();
-    assert.equal(grid.children.length, 1);
+    assert.equal(grid.children.length, 2);
     assert.equal(grid.children[0].className, 'quote-card skin-specific');
     assert.equal(grid.children[0].children[0].textContent, 'Main screen 1');
     grid.children[0].listeners.click();
@@ -549,6 +553,10 @@ test('static JP lines use compact buttons, the existing audio player and subtitl
     assert.equal(subtitleText.textContent, '日本語の台詞');
     viewer.stopCurrentAudio();
     assert.equal(subtitleText.textContent, '');
+    grid.children[1].listeners.click();
+    assert.equal(viewer.currentAudio.src, './assets/static-skins/audio/cv-9704043-battle/warcry.wav');
+    viewer.currentAudio.events.playing();
+    assert.equal(subtitleText.textContent, '迎撃する！');
 });
 
 

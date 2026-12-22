@@ -1591,7 +1591,7 @@ class Viewer {
             const skin = this.currentStaticSkin;
             const candidates = skin.voices || [];
             const checked = await Promise.all(candidates.map(async voice => {
-                if (!voice.available || !/^assets\/static-skins\/audio\/(?:[\w-]+\/)*[\w-]+\.ogg$/.test(voice.audioPath)) return null;
+                if (!voice.available || !/^assets\/static-skins\/audio\/(?:[\w-]+\/)*[\w-]+\.(?:ogg|wav)$/.test(voice.audioPath)) return null;
                 try {
                     const response = await fetch('./' + voice.audioPath, { method: 'HEAD', cache: 'no-store' });
                     return response.ok && response.headers.get('Content-Length') !== '0' ? voice : null;
