@@ -181,6 +181,23 @@ test('installed Spine card falls back to full Dock decorations and local portrai
     assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/3.png');
 });
 
+test('Spine portrait resolution uses the exact JP painting mapping', () => {
+    const values = new Map();
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.spineCatalog = new Map([['bote', { prefab: 'bote', jpSkins: [
+        { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui' }
+    ] }]]);
+    viewer.staticSkinCatalog = [];
+    viewer.dockCatalog = [{ shipId: '900001', skinId: '900001', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
+    const result = viewer.dockPortraitResolution('900001', viewer.dockCatalog, null);
+    assert.ok(result.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
+    assert.ok(result.paths.includes('assets/static-skins/images/kenisibao-ui.png'));
+});
+
 test('static scene cleanup preserves shared Cubism textures and is idempotent', () => {
     const calls = [];
     const model = { destroy: options => calls.push(['destroy', options]) };

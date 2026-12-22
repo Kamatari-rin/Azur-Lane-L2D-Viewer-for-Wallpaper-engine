@@ -873,12 +873,31 @@ class Viewer {
         }
 
         const fallbackPaths = [];
+        const addExactSkinMedia = skin => {
+            if (!skin) return;
+            if (skin.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+            if (skin.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
+            // Imported Spine packages carry the JP painting key in spine-catalog.json.
+            // Use that exact key for a cached static icon or painting. Atlas pages are
+            // deliberately excluded because they are not Dock portraits.
+            const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;
+            const mapping = model?.jpSkins?.find(row =>
+                String(row.shipId) === id && String(row.skinId) === String(skin.skinId)
+            ) || model?.jpSkins?.find(row => String(row.shipId) === id);
+            const painting = mapping?.painting;
+            if (painting && /^[\w-]+$/.test(painting)) {
+                fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);
+                fallbackPaths.push(`assets/static-skins/images/${painting}.png`);
+            }
+        };
+        addExactSkinMedia(selected);
         if (installedSkins.length) {
             const folders = installedSkins.map(skin => skin.folder);
             const legacyFolder = window.DockCatalog.getPreference(
                 localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
             );
             fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
+            installedSkins.forEach(addExactSkinMedia);
         }
         if (fallbackPath) fallbackPaths.push(fallbackPath);
         const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
@@ -1054,6 +1073,7 @@ class Viewer {
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
                 prefab: spinePrefab,
+                painting: skin.painting || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
                 dockPortraitPath: skin.dockPortraitPath || null,
@@ -1074,6 +1094,7 @@ class Viewer {
                     (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
                 folder: skin.folder,
                 prefab: skin.prefab,
+                painting: skin.painting || null,
                 imagePath: null,
                 imageAvailable: false,
                 isDefault: false,
