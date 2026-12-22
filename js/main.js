@@ -746,11 +746,11 @@ class Viewer {
             card.className = 'dock-card';
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
-            const fullDecoration = this.fullDockDecorations?.[shipId] || {};
+            const fullDecoration = this.dockDecorationForShip(shipId, skins);
             const specificDecoration = this.dockDecorations?.[shipId] || {};
             const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };
             const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);
-            if (decoration) card.classList.add('dock-card-decorated');
+            card.classList?.add(decoration ? 'dock-card-decorated' : 'dock-card-neutral');
             card.tabIndex = 0;
             const full = fullCatalog.find(item => String(item.shipId) === String(shipId));
             const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
@@ -807,7 +807,7 @@ class Viewer {
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
             const decoration = fullDecorations[shipId] || {};
-            if (decoration.background || decoration.frame) card.classList.add('dock-card-decorated');
+            card.classList?.add((decoration.background || decoration.frame) ? 'dock-card-decorated' : 'dock-card-neutral');
             card.tabIndex = 0;
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
@@ -855,6 +855,21 @@ class Viewer {
         }
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
+    }
+
+    dockDecorationForShip(shipId, skins = []) {
+        const id = String(shipId);
+        const direct = this.fullDockDecorations?.[id] || {};
+        if (Object.keys(direct).length) return direct;
+        // Alternate/event skin IDs can share an exact prefab with a normal JP
+        // ship. Reuse only that ship's verified decoration set. Unknown
+        // special IDs stay neutral below.
+        const model = skins.map(skin => skin.prefab && this.spineCatalog?.get(String(skin.prefab)))
+            .find(candidate => candidate?.jpSkins?.some(row => String(row.shipId) === id));
+        const alias = model?.jpSkins?.filter(row =>
+            Array.isArray(row.matchedFields) && row.matchedFields.includes('painting')
+        ).map(row => String(row.shipId)).find(candidate => this.fullDockDecorations?.[candidate]);
+        return alias ? (this.fullDockDecorations[alias] || {}) : {};
     }
 
     dockPortraitResolution(shipId, installedSkins, fallbackPath) {
