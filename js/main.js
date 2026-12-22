@@ -883,7 +883,7 @@ class Viewer {
             const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;
             const mapping = model?.jpSkins?.find(row =>
                 String(row.shipId) === id && String(row.skinId) === String(skin.skinId)
-            ) || model?.jpSkins?.find(row => String(row.shipId) === id);
+            );
             const painting = mapping?.painting;
             if (painting && /^[\w-]+$/.test(painting)) {
                 fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);

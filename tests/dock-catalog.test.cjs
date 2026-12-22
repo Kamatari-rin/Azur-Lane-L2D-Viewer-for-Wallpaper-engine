@@ -189,13 +189,17 @@ test('Spine portrait resolution uses the exact JP painting mapping', () => {
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
     viewer.spineCatalog = new Map([['bote', { prefab: 'bote', jpSkins: [
-        { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui' }
+        { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui' },
+        { shipId: '900001', skinId: '9000011', painting: 'other-exact-painting' }
     ] }]]);
     viewer.staticSkinCatalog = [];
     viewer.dockCatalog = [{ shipId: '900001', skinId: '900001', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
     const result = viewer.dockPortraitResolution('900001', viewer.dockCatalog, null);
     assert.ok(result.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
     assert.ok(result.paths.includes('assets/static-skins/images/kenisibao-ui.png'));
+    assert.ok(!result.paths.includes('assets/static-skins/dock-icons/other-exact-painting.png'));
+    const noMatch = viewer.dockPortraitResolution('900001', [{ shipId: '900001', skinId: 'missing', prefab: 'bote', folder: 'spine-painting/bote' }], null);
+    assert.ok(!noMatch.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
 });
 
 test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
