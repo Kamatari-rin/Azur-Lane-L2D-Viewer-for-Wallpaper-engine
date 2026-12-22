@@ -181,6 +181,63 @@ test('installed Spine card falls back to full Dock decorations and local portrai
     assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/3.png');
 });
 
+test('Spine portrait resolution uses the exact JP painting mapping', () => {
+    const values = new Map();
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.spineCatalog = new Map([['bote', { prefab: 'bote', jpSkins: [
+        { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui' },
+        { shipId: '900001', skinId: '9000011', painting: 'other-exact-painting' }
+    ] }]]);
+    viewer.staticSkinCatalog = [];
+    viewer.dockCatalog = [{ shipId: '900001', skinId: '900001', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
+    const result = viewer.dockPortraitResolution('900001', viewer.dockCatalog, null);
+    assert.ok(result.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
+    assert.ok(result.paths.includes('assets/static-skins/images/kenisibao-ui.png'));
+    assert.ok(!result.paths.includes('assets/static-skins/dock-icons/other-exact-painting.png'));
+    viewer.dockCatalog = [{ shipId: '900001', skinId: 'missing', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
+    const noMatch = viewer.dockPortraitResolution('900001', [{ shipId: '900001', skinId: 'missing', prefab: 'bote', folder: 'spine-painting/bote' }], null);
+    assert.ok(!noMatch.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
+});
+
+test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.dockCatalog = [
+        { shipId: '89905', skinId: '899050', displayName: '?????', folder: 'static' },
+        { shipId: '29906', skinId: '299060', displayName: '????', folder: 'static' },
+        { shipId: '39908', skinId: '399080', displayName: '??', folder: 'static' },
+    ];
+    viewer.staticSkinCatalog = [
+        { shipId: '89905', skins: [{ skinId: '899050', name: '?????', isDefault: true }] },
+        { shipId: '29906', skins: [{ skinId: '299060', name: '????', isDefault: true }] },
+        { shipId: '39908', skins: [{ skinId: '399080', name: '??', isDefault: true }] },
+    ];
+    viewer.fullDockNames = { '89905': 'オラージュ', '29906': 'ダンカン', '39908': '高梁' };
+    assert.deepEqual(['89905', '29906', '39908'].map(id => viewer.unifiedSkinsForShip(id)[0].displayName),
+        ['オラージュ', 'ダンカン', '高梁']);
+});
+
+test('ordinary alternate Spine IDs reuse verified Dock decoration and special IDs stay neutral', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.fullDockDecorations = { '20210': { frame: 'assets/frame.png' } };
+    viewer.spineCatalog = new Map([['geluosite_3', { jpSkins: [
+        { shipId: '20210', skinId: '202102', painting: 'geluosite_3', matchedFields: ['prefab', 'painting'] },
+        { shipId: '900457', skinId: '900457', painting: 'geluosite_3', matchedFields: ['prefab', 'painting'] },
+    ] }], ['bote', { jpSkins: [
+        { shipId: '10110', skinId: '101100', painting: 'bote', matchedFields: ['prefab', 'painting'] },
+        { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui', matchedFields: ['prefab'] },
+    ] }]]);
+    assert.equal(viewer.dockDecorationForShip('900457', [{ prefab: 'geluosite_3' }]).frame, 'assets/frame.png');
+    assert.equal(Object.keys(viewer.dockDecorationForShip('900001', [{ prefab: 'bote' }])).length, 0);
+});
+
 test('static scene cleanup preserves shared Cubism textures and is idempotent', () => {
     const calls = [];
     const model = { destroy: options => calls.push(['destroy', options]) };
@@ -519,7 +576,7 @@ test('full JP Dock renders when installed Live2D catalog is empty', async () => 
     Object.assign(viewer, { dockCatalog: [], loadCharacter: folder => calls.push(folder) });
     await viewer.buildDockCatalog();
     assert.equal(grid.children.length, 1);
-    assert.equal(grid.children[0].className, 'dock-card dock-card-static');
+    assert.equal(grid.children[0].className, 'dock-card dock-card-static dock-card-neutral');
     assert.equal(calls.length, 0);
     assert.equal(summary.textContent, '1 JP ships · 0 local Live2D skins');
 });
@@ -705,7 +762,7 @@ test('decorated card layers stay inside the card and missing layers are removed'
     assert.equal(decorated.children.some(layer => layer.className === 'dock-card-portrait'), true);
     assert.equal(decorated.children.some(layer => layer.className === 'dock-layer-rarity'), true);
     assert.equal(decorated.children.at(-1).className, 'dock-card-name');
-    assert.equal(grid.children[2].decorated, undefined);
+    assert.equal(grid.children[2].decorated, 'dock-card-neutral');
 });
 
 test('viewer rarity badge maps verified metadata and hides without data', () => {

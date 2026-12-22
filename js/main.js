@@ -746,11 +746,11 @@ class Viewer {
             card.className = 'dock-card';
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
-            const fullDecoration = this.fullDockDecorations?.[shipId] || {};
+            const fullDecoration = this.dockDecorationForShip(shipId, skins);
             const specificDecoration = this.dockDecorations?.[shipId] || {};
             const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };
             const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);
-            if (decoration) card.classList.add('dock-card-decorated');
+            card.classList?.add(decoration ? 'dock-card-decorated' : 'dock-card-neutral');
             card.tabIndex = 0;
             const full = fullCatalog.find(item => String(item.shipId) === String(shipId));
             const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
@@ -807,7 +807,7 @@ class Viewer {
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
             const decoration = fullDecorations[shipId] || {};
-            if (decoration.background || decoration.frame) card.classList.add('dock-card-decorated');
+            card.classList?.add((decoration.background || decoration.frame) ? 'dock-card-decorated' : 'dock-card-neutral');
             card.tabIndex = 0;
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
@@ -857,6 +857,21 @@ class Viewer {
         if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
     }
 
+    dockDecorationForShip(shipId, skins = []) {
+        const id = String(shipId);
+        const direct = this.fullDockDecorations?.[id] || {};
+        if (Object.keys(direct).length) return direct;
+        // Alternate/event skin IDs can share an exact prefab with a normal JP
+        // ship. Reuse only that ship's verified decoration set. Unknown
+        // special IDs stay neutral below.
+        const model = skins.map(skin => skin.prefab && this.spineCatalog?.get(String(skin.prefab)))
+            .find(candidate => candidate?.jpSkins?.some(row => String(row.shipId) === id));
+        const alias = model?.jpSkins?.filter(row =>
+            Array.isArray(row.matchedFields) && row.matchedFields.includes('painting')
+        ).map(row => String(row.shipId)).find(candidate => this.fullDockDecorations?.[candidate]);
+        return alias ? (this.fullDockDecorations[alias] || {}) : {};
+    }
+
     dockPortraitResolution(shipId, installedSkins, fallbackPath) {
         const id = String(shipId);
         const skins = this.unifiedSkinsForShip(id);
@@ -873,12 +888,31 @@ class Viewer {
         }
 
         const fallbackPaths = [];
+        const addExactSkinMedia = skin => {
+            if (!skin) return;
+            if (skin.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+            if (skin.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
+            // Imported Spine packages carry the JP painting key in spine-catalog.json.
+            // Use that exact key for a cached static icon or painting. Atlas pages are
+            // deliberately excluded because they are not Dock portraits.
+            const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;
+            const mapping = model?.jpSkins?.find(row =>
+                String(row.shipId) === id && String(row.skinId) === String(skin.skinId)
+            );
+            const painting = mapping?.painting;
+            if (painting && /^[\w-]+$/.test(painting)) {
+                fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);
+                fallbackPaths.push(`assets/static-skins/images/${painting}.png`);
+            }
+        };
+        addExactSkinMedia(selected);
         if (installedSkins.length) {
             const folders = installedSkins.map(skin => skin.folder);
             const legacyFolder = window.DockCatalog.getPreference(
                 localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
             );
             fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
+            installedSkins.forEach(addExactSkinMedia);
         }
         if (fallbackPath) fallbackPaths.push(fallbackPath);
         const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
@@ -1049,11 +1083,13 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
-                displayName: skin.name,
+                displayName: (typeof skin.name === 'string' && !skin.name.includes('?')) ?
+                    skin.name : (this.fullDockNames?.[id] || skin.name || id),
                 mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' : (live ? 'live2d' : 'static')),
                 folder: live?.folder || null,
                 prefab: spinePrefab,
+                painting: skin.painting || null,
                 imagePath: skin.imagePath || null,
                 imageAvailable: skin.imageAvailable === true,
                 dockPortraitPath: skin.dockPortraitPath || null,
@@ -1069,11 +1105,13 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
-                displayName: skin.displayName,
+                displayName: (typeof skin.displayName === 'string' && !skin.displayName.includes('?')) ?
+                    skin.displayName : (this.fullDockNames?.[id] || skin.displayName || id),
                 mode: skin.mode === 'spine' ? 'spine' :
                     (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
                 folder: skin.folder,
                 prefab: skin.prefab,
+                painting: skin.painting || null,
                 imagePath: null,
                 imageAvailable: false,
                 isDefault: false,
