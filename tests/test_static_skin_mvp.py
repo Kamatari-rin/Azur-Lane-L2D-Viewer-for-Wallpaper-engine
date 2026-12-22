@@ -40,6 +40,28 @@ def ogg_bytes():
 
 
 class StaticSkinMvpTests(unittest.TestCase):
+    def test_images_only_rebuild_preserves_recovered_voices_byte_for_byte(self):
+        voices = [{"key": "detail", "text": "サリー", "own": True, "cue": "sali/detail",
+                   "audioPath": "assets/recovered/sali/detail.wav", "audioSource": "cue/sali.b",
+                   "streamIndex": 7, "audioCue": "detail", "cueField": "cue",
+                   "available": True, "status": "mumu", "sha256": "a" * 64}]
+        original = json.dumps(voices, ensure_ascii=False, indent=2).encode("utf-8")
+        catalog = {"ships": [{"shipId": "20314", "skins": [
+            {"skinId": "203140", "voices": voices, "imageAvailable": False},
+        ]}]}
+        updates = {"ships": [{"shipId": "20314", "skins": [
+            {"skinId": "203140", "voices": [{"audioPath": "detail.ogg"}], "imageAvailable": True},
+            {"skinId": "203141", "voices": [{"key": "login"}]},
+        ]}]}
+        for _ in range(2):
+            catalog = mvp.merge_catalog(catalog, updates, {"20314"}, images_only=True)
+            ship, = catalog["ships"]
+            base, alternate = ship["skins"]
+            self.assertEqual([base["skinId"], alternate["skinId"]], ["203140", "203141"])
+            self.assertTrue(base["imageAvailable"])
+            self.assertEqual(json.dumps(base["voices"], ensure_ascii=False, indent=2).encode("utf-8"), original)
+            self.assertEqual(alternate["voices"], [{"key": "login"}])
+
     def test_targeted_lua_parser_reads_only_exact_skin_metadata(self):
         source = '''_G.pg.base.ship_skin_template[9600180] = {
     name = "ヤーンバアデン",

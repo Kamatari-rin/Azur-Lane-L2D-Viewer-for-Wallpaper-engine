@@ -244,7 +244,7 @@ def merge_catalog(existing: dict, updates: dict, selected_ship_ids: set[str], im
             else:
                 merged_skin = {**old_skin, **replacement}
                 if images_only:
-                    for field in ("dockPortraitPath", "dockPortraitSource", "dockPortraitAvailable",
+                    for field in ("voices", "dockPortraitPath", "dockPortraitSource", "dockPortraitAvailable",
                                   "dockPortraitWidth", "dockPortraitHeight", "dockPortraitSha256"):
                         if field in old_skin:
                             merged_skin[field] = old_skin[field]
