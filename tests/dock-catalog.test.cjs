@@ -138,6 +138,60 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(values.get('viewerDefaultSkin_2'), 'stale-id');
 });
 
+test('QA mode navigates all catalog ships and saves report metadata without changing star choices', () => {
+    const values = new Map([['viewerDefaultSkin_2', '22'], ['spineAnimationEnabled_22', 'false']]);
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.fullDockCatalog = [{ shipId: '1' }, { shipId: '2' }, { shipId: '3' }];
+    viewer.dockCatalog = [{ shipId: '2', skinId: '21', displayName: 'Base', folder: 'base' },
+        { shipId: '2', skinId: '22', displayName: 'Spine', folder: 'spine-painting/test', mode: 'spine', prefab: 'test' }];
+    viewer.staticSkinCatalog = [{ shipId: '2', skins: [{ skinId: '21', name: 'Base JP', isDefault: true }] }];
+    viewer.fullDockNames = { '1': 'No skins', '2': 'Ship two', '3': 'No portrait' };
+    viewer.spineCatalog = new Map([['test', { jpSkins: [{ shipId: '2', skinId: '22', painting: 'test' }] }]]);
+    viewer.qaModeEnabled = true;
+    viewer.selectUnifiedSkin = (shipId, skinId) => { viewer.currentViewerShipId = shipId; viewer.currentUnifiedSkinId = skinId; };
+    viewer.loadDockPortraitFallback = shipId => { viewer.currentViewerShipId = shipId; viewer.currentUnifiedSkinId = ''; };
+    viewer.updateQaControls = () => {};
+    viewer.qaOpenShip('2');
+    assert.equal(viewer.currentUnifiedSkinId, '22');
+    viewer.qaNavigate(1);
+    assert.equal(viewer.currentViewerShipId, '3');
+    viewer.qaNavigate(1);
+    assert.equal(viewer.currentViewerShipId, '1');
+    viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
+    assert.equal(values.get('spineAnimationEnabled_22'), 'false');
+});
+
+test('QA report stores exact ship and skin metadata in localStorage', () => {
+    const values = new Map();
+    const nodes = {
+        qaReportDescription: { value: 'Portrait crop is incorrect' },
+        qaReportCategory: { value: 'portrait' },
+        qaReportForm: { hidden: false },
+        qaReportList: { hidden: false, replaceChildren() {} },
+        qaExportReportsButton: { hidden: true },
+    };
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
+    }, document: { getElementById: id => nodes[id] || null }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
+    viewer.fullDockNames = { '2': 'Ship two' }; viewer.dockNames = {};
+    viewer.staticSkinCatalog = [];
+    viewer.dockCatalog = [{ shipId: '2', skinId: '22', displayName: 'Skin two', prefab: 'test_prefab', mode: 'spine' }];
+    viewer.unifiedSkinsForShip = () => [{ skinId: '22', displayName: 'Skin two', prefab: 'test_prefab', mode: 'spine' }];
+    viewer.qaModeEnabled = true;
+    viewer.updateQaControls = () => {};
+    assert.equal(viewer.saveQaReport(), true);
+    const records = JSON.parse(values.get('manualQaReports'));
+    assert.deepEqual(Object.fromEntries(Object.entries(records[0]).filter(([key]) => key !== 'id' && key !== 'createdAt')),
+        { shipId: '2', shipName: 'Ship two', skinId: '22', skinName: 'Skin two', prefab: 'test_prefab', mode: 'spine', category: 'portrait', description: 'Portrait crop is incorrect' });
+});
+
 test('installed Spine card falls back to full Dock decorations and local portraits', async () => {
     class Element {
         constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.className = ''; this.classList = { add: name => { this.className += ' ' + name; } }; }

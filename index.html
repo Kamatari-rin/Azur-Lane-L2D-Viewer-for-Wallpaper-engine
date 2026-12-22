@@ -39,6 +39,13 @@
         .dock-layer-class { top: 9%; left: 3%; max-width: 27%; height: auto; z-index: 4; }
         .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
         .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
+        .qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
+        .qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
+        .qa-mode-navigation { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+        .qa-mode-panel textarea, .qa-mode-panel input[type="text"] { width: 100%; box-sizing: border-box; margin: 4px 0 8px; padding: 7px; border: 1px solid #475569; border-radius: 5px; background: #0f172a; color: #f8fafc; font: inherit; }
+        .qa-report-list { max-height: 180px; overflow-y: auto; margin-top: 8px; font-size: 11px; }
+        .qa-report-item { margin: 5px 0; padding: 6px; border: 1px solid #334155; border-radius: 5px; }
+        .qa-report-item button { float: right; }
         #staticViewerPainting { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; object-fit: contain; object-position: center; transform: scale(1.08); pointer-events: none; }
         #staticViewerPainting[hidden] { display: none; }
         #spineAnimationControl { margin: 10px 0; padding: 9px 10px; border: 1px solid #334155; border-radius: 7px; background: #1e293b; }
@@ -827,6 +834,28 @@
             <button class="action-btn" onclick="reloadAnimation()">Reload Animation</button>
             <button class="action-btn" onclick="localStorage.clear(); location.reload();">Reset All Settings</button>
         </div>
+            <div id="qaModePanel" class="qa-mode-panel">
+                <div class="toggle-item">
+                    <span>QA Mode</span>
+                    <label class="switch"><input type="checkbox" id="qaModeCheckbox"><span class="slider"></span></label>
+                </div>
+                <div id="qaModeStatus" class="qa-mode-status" role="status" hidden></div>
+                <div id="qaModeNavigation" class="qa-mode-navigation" hidden>
+                    <button id="qaPreviousButton" class="action-btn" type="button">← Previous</button>
+                    <button id="qaNextButton" class="action-btn" type="button">Next →</button>
+                </div>
+                <button id="qaReportButton" class="action-btn" type="button" hidden>Report a problem</button>
+                <div id="qaReportForm" hidden>
+                    <label for="qaReportDescription">Problem description</label>
+                    <textarea id="qaReportDescription" rows="3" placeholder="Describe what you observed"></textarea>
+                    <label for="qaReportCategory">Category (optional)</label>
+                    <input id="qaReportCategory" type="text" maxlength="80" placeholder="portrait, animation, quote…">
+                    <button id="qaSaveReportButton" class="action-btn" type="button">Save report</button>
+                    <button id="qaCancelReportButton" class="action-btn" type="button">Cancel</button>
+                </div>
+                <div id="qaReportList" class="qa-report-list" hidden></div>
+                <button id="qaExportReportsButton" class="action-btn" type="button" hidden>Export QA reports</button>
+            </div>
         </div>
 
         <div id="tab-quotes" class="tab-pane">
