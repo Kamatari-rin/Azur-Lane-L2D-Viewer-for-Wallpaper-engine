@@ -115,6 +115,7 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(resolution.skinId, '12');
     assert.deepEqual(Array.from(resolution.paths), [
         'assets/other/icon.png', 'assets/other/icon.webp', 'assets/other/icon.jpg', 'assets/other/icon.jpeg',
+        'assets/static-skins/dock-icons/base.png', 'assets/static-skins/dock-icons/l2d.png',
     ]);
     values.set('viewerDefaultSkin_1', '13');
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
@@ -137,9 +138,9 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(values.get('viewerDefaultSkin_2'), 'stale-id');
 });
 
-test('static default-skin icon is applied to its Dock card while other ships use old portraits', async () => {
+test('installed Spine card falls back to full Dock decorations and local portraits', async () => {
     class Element {
-        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { add() {} }; }
+        constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.className = ''; this.classList = { add: name => { this.className += ' ' + name; } }; }
         appendChild(item) { item.parentNode = this; this.children.push(item); }
         append(...items) { items.forEach(item => this.appendChild(item)); }
         replaceChildren(...items) { this.children = items; }
@@ -154,19 +155,30 @@ test('static default-skin icon is applied to its Dock card while other ships use
         document: { getElementById: id => id === 'dockGrid' ? grid : id === 'dockSummary' ? new Element('p') : null, createElement: tag => new Element(tag) },
         localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
         PIXI: { utils: {} },
-        fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? [
-            { shipId: '2', displayName: 'Other Ship', portraitPath: 'assets/dock-full/2.png' },
-            { shipId: '3', displayName: 'Untouched Ship', portraitPath: 'assets/dock-full/3.png' },
-        ] : url.includes('static-skin-catalog') ? { ships: [{ shipId: '2', skins: [
-            { skinId: '21', name: '普通', dockPortraitPath: 'assets/static-skins/dock-icons/painting.png', dockPortraitAvailable: true, voices: [] },
-        ] }] } : [] }),
+        fetch: async url => ({ ok: true, json: async () => url.includes('spine-catalog') ? { models: [] } :
+            url.includes('dock-catalog-full') ? [
+                { shipId: '2', displayName: 'Other Ship', portraitPath: 'assets/dock-full/portraits/2.png' },
+                { shipId: '3', displayName: 'Untouched Ship', portraitPath: 'assets/dock-full/portraits/3.png' },
+            ] : url.includes('dock-full-decorations') ? { '2': { background: 'assets/full-bg.png', frame: 'assets/full-frame.png', rarity: 'assets/rarity.png' } } :
+                url.includes('static-skin-catalog') ? { ships: [{ shipId: '2', skins: [
+                    { skinId: '21', name: '普通', dockPortraitPath: 'assets/static-skins/dock-icons/painting.png', dockPortraitAvailable: true, voices: [] },
+                ] }] } : [] }),
     };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
     viewer.dockCatalog = [];
+    viewer.dockCatalog = [{ shipId: '2', skinId: '22', displayName: 'Spine skin', folder: 'spine-painting/prefab', mode: 'spine', prefab: 'prefab' }];
+    viewer.unifiedSkinsForShip = () => [{ shipId: '2', skinId: '22', displayName: 'Spine skin', mode: 'spine', folder: 'spine-painting/prefab' }];
     await viewer.buildDockCatalog();
-    assert.equal(grid.children[0].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/static-skins/dock-icons/painting.png');
-    assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/3.png');
+    assert.equal(viewer.fullDockDecorations['2'].rarity, 'assets/rarity.png');
+    assert.equal(DockCatalog.decorationForShip('2', viewer.fullDockDecorations).rarity, 'assets/rarity.png');
+    const card = grid.children[0];
+    const visual = card.children[0];
+    assert.ok(card.className.includes('dock-card-decorated'));
+    assert.equal(visual.children.find(item => item.className === 'dock-layer-background').src, './assets/full-bg.png');
+    assert.equal(visual.children.find(item => item.className === 'dock-layer-frame').src, './assets/full-frame.png');
+    assert.equal(visual.children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/2.png');
+    assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/3.png');
 });
 
 test('static scene cleanup preserves shared Cubism textures and is idempotent', () => {
@@ -684,15 +696,14 @@ test('decorated card layers stay inside the card and missing layers are removed'
     await viewer.buildDockCatalog();
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
-        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-class', 'dock-layer-faction',
-        'dock-card-name',
+        'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity',
+        'dock-layer-class', 'dock-layer-faction', 'dock-card-name',
     ]);
     const missing = decorated.children[0];
     missing.onerror();
     assert.equal(decorated.children.includes(missing), false);
     assert.equal(decorated.children.some(layer => layer.className === 'dock-card-portrait'), true);
-    assert.equal(decorated.children.some(layer => layer.className === 'dock-layer-rarity'), false);
-    assert.equal(decorated.children.at(-1).textContent, 'ナポリ');
+    assert.equal(decorated.children.some(layer => layer.className === 'dock-layer-rarity'), true);
     assert.equal(decorated.children.at(-1).className, 'dock-card-name');
     assert.equal(grid.children[2].decorated, undefined);
 });

@@ -785,6 +785,75 @@ def rebuild_js_lists(catalog=None):
         f.write("const charData = " + json.dumps(sorted_chars, indent=4, ensure_ascii=False) + ";\n")
 
     dock_catalog = build_dock_catalog(ASSETS_DIR, sorted_chars)
+    # Spine registrations share Dock's canonical JSON with this Cubism rebuild.
+    # Preserve only entries whose package is still listed and structurally intact.
+    spine_catalog_path = Path(ASSETS_DIR) / "spine-catalog.json"
+    dock_path = Path(ASSETS_DIR) / "dock-catalog.json"
+    try:
+        spine_catalog = json.loads(spine_catalog_path.read_text(encoding="utf-8"))
+        existing_dock = json.loads(dock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        spine_catalog, existing_dock = {}, []
+    if isinstance(spine_catalog, dict) and isinstance(existing_dock, list):
+        valid_prefabs = set()
+        for model in spine_catalog.get("models", []):
+            prefab = str(model.get("prefab") or "")
+            folder = str(model.get("folder") or "")
+            package_dir = Path(ASSETS_DIR) / folder
+            if not prefab or not folder or not package_dir.is_dir():
+                continue
+            layers = model.get("layers")
+            if not isinstance(layers, list) or not layers:
+                continue
+            if any(not (package_dir / layer.get("skeleton", "")).is_file() or
+                   not layer.get("atlases") or
+                   any(not (package_dir / atlas).is_file() for atlas in layer.get("atlases", []))
+                   for layer in layers):
+                continue
+            valid_prefabs.add(prefab)
+        package_entries = {}
+        special_entries = {}
+        for model in spine_catalog.get("models", []):
+            prefab = str(model.get("prefab") or "")
+            if prefab not in valid_prefabs:
+                if prefab in {"lafei_12", "jinluhao_4"}:
+                    for skin in model.get("jpSkins", []):
+                        ship_id, skin_id = str(skin.get("shipId") or ""), str(skin.get("skinId") or "")
+                        if ship_id and skin_id:
+                            special_entries[(ship_id, skin_id)] = {
+                                "shipId": ship_id, "skinId": skin_id,
+                                "displayName": skin.get("nameJP") or f"{prefab} · {skin_id}",
+                                "folder": str(model.get("folder") or f"spine-painting/{prefab}"),
+                                "mode": "dual" if prefab == "jinluhao_4" else "spine",
+                                "prefab": prefab,
+                            }
+                continue
+            for skin in model.get("jpSkins", []):
+                ship_id, skin_id = str(skin.get("shipId") or ""), str(skin.get("skinId") or "")
+                if ship_id and skin_id:
+                    package_entries[(ship_id, skin_id)] = {
+                        "shipId": ship_id, "skinId": skin_id,
+                        "displayName": skin.get("nameJP") or f"{prefab} · {skin_id}",
+                        "folder": str(model["folder"]), "mode": "spine", "prefab": prefab,
+                    }
+        for entry in existing_dock:
+            valid_spine = entry.get("mode") == "spine" and str(entry.get("prefab") or "") in valid_prefabs
+            existing_dual = entry.get("mode") == "dual"
+            if ((valid_spine or existing_dual) and str(entry.get("shipId") or "") and
+                    str(entry.get("skinId") or "")):
+                dock_catalog.append(entry)
+        present = {(str(entry.get("shipId")), str(entry.get("skinId"))) for entry in dock_catalog}
+        dock_catalog.extend(entry for key, entry in package_entries.items() if key not in present)
+        present = {(str(entry.get("shipId")), str(entry.get("skinId"))) for entry in dock_catalog}
+        dock_catalog.extend(entry for key, entry in special_entries.items() if key not in present)
+        # Keep one canonical row per ship/skin pair, preferring the explicitly
+        # validated Spine row only when the generated Cubism entry lacks it.
+        unique = {}
+        for entry in dock_catalog:
+            key = (str(entry.get("shipId")), str(entry.get("skinId")))
+            unique.setdefault(key, entry)
+        dock_catalog = sorted(unique.values(), key=lambda entry: (
+            str(entry.get("displayName", "")).casefold(), str(entry.get("skinId", ""))))
     write_json_atomic(Path(ASSETS_DIR) / "dock-catalog.json", dock_catalog)
 
     bg_files = sorted([

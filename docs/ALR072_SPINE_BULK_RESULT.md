@@ -38,6 +38,14 @@ Machine report с каждой записью, статусом, причино�
 
 Viewer загружает `spine-catalog.json`, находит пакет через Dock `prefab`, и отображает произвольное число layers. Atlas lookup поддерживает несколько atlas на layer. Учитываются scale и timeScale слоя, animation и loop. Bounds камеры объединяют bounds всех layers. Существующая таблица skin сохраняет связь prefab с несколькими skinId. Для Spine skin остаются доступны статические JP Quotes.
 
+Обычный rebuild через `get_skin.py --rebuild-catalog` теперь сохраняет валидные Spine entries из `spine-catalog.json`. Проверяется наличие каталога, package folder, skeleton и atlas файлов. Существующие special entries Golden Hind и Laffey сохраняются. Повторная генерация идемпотентна.
+
+Установленные карточки Dock используют тот же набор оформления, что и полный JP Dock. Для portrait сначала используется выбранный локальный skin icon, затем portrait из полного Dock, локальные static skin images и Dock icon модели. Spine atlas не используется как Dock portrait. Рамка, фон, редкость, class и faction layers добавляются в едином порядке для всех карточек.
+
+`assets/spine-bulk-report.json` различает `extractedSkinIds`, `registeredSkinIds`, `registeredPackageMappings`, `skippedRegistrationCollisions` и `prefabAssociationWarnings`. В локальном каталоге зарегистрированы все 215 уникальных skinId. Шесть доступных skinId принадлежат другому импортированному prefab, чем в альтернативной записи JP mapping. Viewer использует фактическую Dock-связь и соответствующий зарегистрированный пакет.
+
+В Edge загружено 924 Dock-карточки. 913 карточек имеют локально доступные decoration assets, 912 имеют загружаемый portrait. Одиннадцать shipId не имеют подготовленного портрета в локальном полном Dock или static skin cache. У Spine больше не используются atlas textures как Dock portraits.
+
 Laffey и Golden Hind сохраняют прежние отдельные пути загрузки. Napoli не затронут, статический каталог, озвучка и Cubism не менялись. Обычные модели без проверенного spine пакета сохраняют свой прежний Viewer mode.
 
 ## Проверка в Edge
@@ -59,6 +67,6 @@ Kewei проверена в Edge как запись с доступным stati
 
 ## Проверки кода
 
-Успешно выполнены `node --check` для изменённых JS файлов, `python -m py_compile prepare_spine_bulk.py` и 18 focused Node tests для Spine adapter и Viewer integration. Включены проверки пяти слоёв, per-layer atlas и scale, регистрации Spine skin в Unified Viewer и сохранения Quotes.
+Успешно выполнены `node --check` для изменённых JS файлов, `python -m py_compile` для Python модулей, **49 Node tests** и **59 Python tests**. Включены проверки пяти слоёв, per-layer atlas и scale, регистрации Spine skin в Unified Viewer, сохранения Quotes, fallback portrait и decoration, фактических skinId и двух порядков rebuild Dock.
 
 Подробную визуальную приёмку остальных моделей следует выполнять по мере просмотра в Viewer. Автоматический отчёт подтверждает извлечение и совместимость с parser, но не заменяет ручную оценку композиции, clipping, текстур и всех анимаций.

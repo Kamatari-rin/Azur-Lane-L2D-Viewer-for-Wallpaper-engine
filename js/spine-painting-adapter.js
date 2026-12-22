@@ -234,7 +234,8 @@
             } : this.worldBounds;
             const worldWidth = camera?.worldWidth || worldBounds?.size.x || 1864;
             const worldHeight = camera?.worldHeight || worldBounds?.size.y || 1393;
-            const fitZoom = Math.max(worldWidth / width, worldHeight / height) * 1.08;
+            const fitZoom = Math.max(worldWidth / width, worldHeight / height) *
+                (camera?.padding || 1.08);
             this.renderer.camera.zoom = fitZoom * (camera?.zoomFactor || 1);
             const centerX = worldBounds ? worldBounds.offset.x + worldBounds.size.x / 2 : -1;
             const centerY = worldBounds ? worldBounds.offset.y + worldBounds.size.y / 2 : 330;

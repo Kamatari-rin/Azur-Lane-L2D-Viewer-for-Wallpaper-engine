@@ -105,6 +105,48 @@ class DockCatalogTests(unittest.TestCase):
                 "displayName": "Offline Ship - Skin", "folder": "offline_skin"
             }])
 
+    def test_normal_rebuild_preserves_valid_spine_rows_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            assets, js, bg = root / "assets", root / "js", root / "bg"
+            assets.mkdir(); js.mkdir(); bg.mkdir()
+            skin = assets / "cubism_skin"
+            skin.mkdir()
+            (skin / "meta.json").write_text(json.dumps({
+                "shipId": "246", "skinId": "246001", "displayName": "Cubism"}), encoding="utf-8")
+            package = assets / "spine-painting" / "test_prefab"
+            package.mkdir(parents=True)
+            (package / "test.skel.bytes").write_bytes(b"skeleton")
+            (package / "test.atlas").write_text("page.png\nsize: 1,1\n", encoding="utf-8")
+            spine = {"schemaVersion": 1, "models": [{"prefab": "test_prefab",
+                "folder": "spine-painting/test_prefab", "layers": [{"skeleton": "test.skel.bytes",
+                "atlases": ["test.atlas"]}], "jpSkins": [{"shipId": "77", "skinId": "77001"}]},
+                {"prefab": "lafei_12", "folder": "spine-painting/lafei_12",
+                 "jpSkins": [{"shipId": "10117", "skinId": "131172"}]},
+                {"prefab": "jinluhao_4", "folder": "spine-painting/jinluhao_4",
+                 "jpSkins": [{"shipId": "960003", "skinId": "9600033"}]}]}
+            (assets / "spine-catalog.json").write_text(json.dumps(spine), encoding="utf-8")
+            # Laffey and Golden Hind have their own existing Viewer entries.
+            preserved = [{"shipId": "10117", "skinId": "131172", "displayName": "Laffey",
+                          "folder": "lafei_12", "mode": "spine", "prefab": "lafei_12"},
+                         {"shipId": "960003", "skinId": "9600032", "displayName": "Golden Hind",
+                          "folder": "special", "mode": "dual"},
+                         {"shipId": "77", "skinId": "77001", "displayName": "Spine",
+                          "folder": "spine-painting/test_prefab", "mode": "spine", "prefab": "test_prefab"}]
+            (assets / "dock-catalog.json").write_text(json.dumps(preserved), encoding="utf-8")
+            with mock.patch.multiple(get_skin, ASSETS_DIR=str(assets), JS_DIR=str(js), BG_DIR=str(bg)), \
+                    mock.patch.object(get_skin, "is_skin_complete", return_value=True):
+                self.assertEqual(get_skin.main(["--rebuild-catalog"]), 0)
+                first = json.loads((assets / "dock-catalog.json").read_text(encoding="utf-8"))
+                self.assertEqual(get_skin.main(["--rebuild-catalog"]), 0)
+                second = json.loads((assets / "dock-catalog.json").read_text(encoding="utf-8"))
+            self.assertEqual(first, second)
+            self.assertEqual({(x["shipId"], x["skinId"]) for x in second},
+                             {("246", "246001"), ("77", "77001"), ("960003", "9600032"),
+                              ("10117", "131172"), ("960003", "9600033")})
+            self.assertEqual(next(x for x in second if x["skinId"] == "77001")["mode"], "spine")
+            self.assertEqual(next(x for x in second if x["skinId"] == "9600032")["mode"], "dual")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -255,6 +255,7 @@ class Viewer {
         this.dockCatalog = [];
         this.dockNames = {};
         this.dockDecorations = null;
+        this.fullDockDecorations = {};
         this.dockShipMeta = {};
         this.localVoiceMode = false;
         this.localVoiceMetadata = null;
@@ -722,6 +723,7 @@ class Viewer {
         } catch (_) {
             fullDecorations = {};
         }
+        this.fullDockDecorations = fullDecorations;
         try {
             const skinResponse = await fetch('./assets/static-skin-catalog.json', { cache: 'no-store' });
             const skinData = skinResponse.ok ? await skinResponse.json() : null;
@@ -744,12 +746,16 @@ class Viewer {
             card.className = 'dock-card';
             card.dataset.shipId = shipId;
             card.setAttribute('role', 'button');
-            if (window.DockCatalog.decorationForShip(shipId, this.dockDecorations)) card.classList.add('dock-card-decorated');
+            const fullDecoration = this.fullDockDecorations?.[shipId] || {};
+            const specificDecoration = this.dockDecorations?.[shipId] || {};
+            const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };
+            const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);
+            if (decoration) card.classList.add('dock-card-decorated');
             card.tabIndex = 0;
-            const portrait = this.dockPortraitResolution(shipId, skins, null);
+            const full = fullCatalog.find(item => String(item.shipId) === String(shipId));
+            const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
             const visual = document.createElement('div');
             visual.className = 'dock-card-visual';
-            const decoration = window.DockCatalog.decorationForShip(shipId, this.dockDecorations);
             const appendDecorationImage = (path, className) => {
                 if (!path) return;
                 const layer = document.createElement('img');
@@ -771,6 +777,7 @@ class Viewer {
             this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
             visual.appendChild(image);
             appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+            appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
             appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
             appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
             const name = document.createElement('div');
@@ -859,19 +866,28 @@ class Viewer {
         if (selected?.dockPortraitAvailable === true &&
             /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || '')) {
             preferredPaths = [selected.dockPortraitPath];
+            if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
         } else if (selected?.mode === 'live2d' && selected.folder) {
             preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);
+            if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
         }
 
-        let fallbackPaths = [];
+        const fallbackPaths = [];
         if (installedSkins.length) {
             const folders = installedSkins.map(skin => skin.folder);
             const legacyFolder = window.DockCatalog.getPreference(
                 localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
             );
-            fallbackPaths = window.DockCatalog.portraitCandidates(legacyFolder);
-        } else if (fallbackPath) {
-            fallbackPaths = [fallbackPath];
+            fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
+        }
+        if (fallbackPath) fallbackPaths.push(fallbackPath);
+        const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
+        const staticSkins = staticShip?.skins || [];
+        const chosenStatic = staticSkins.find(skin => String(skin.skinId) === String(selected?.skinId)) ||
+            staticSkins.find(skin => skin.isDefault) || staticSkins[0];
+        for (const skin of [chosenStatic, ...staticSkins]) {
+            if (skin?.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+            if (skin?.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
         }
 
         const displayName = selected?.displayName ||
@@ -1249,7 +1265,7 @@ class Viewer {
             layers: importedPackage.layers,
             animation: 'normal',
             loop: true,
-            camera: { fitBounds: true, zoomFactor: 1.08, invertY: false }
+            camera: { fitBounds: true, zoomFactor: 0.85, invertY: false, padding: 0.88 }
         } : (isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind :
             window.SpinePaintingDescriptors?.laffey);
         const assetRoot = isImportedSpine ? `./assets/${importedPackage.folder}/` :

@@ -390,19 +390,51 @@ def rebuild_catalogs(items: list[dict[str, Any]]) -> tuple[int, int]:
     temporary = SPINE_CATALOG_PATH.with_suffix(".json.part")
     temporary.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, SPINE_CATALOG_PATH)
-    registered = sum(1 for item in items if item.get("status") == "ready"
-                     for skin in item.get("jpSkins", [])
-                     if (str(skin["shipId"]), str(skin["skinId"])) in by_key and
-                     by_key[(str(skin["shipId"]), str(skin["skinId"]))].get("mode") == "spine")
+    expected = {(str(skin["shipId"]), str(skin["skinId"]))
+                for item in items if item.get("status") == "ready"
+                for skin in item.get("jpSkins", [])}
+    actual = {(str(row.get("shipId")), str(row.get("skinId")))
+              for row in dock if row.get("mode") == "spine"}
+    registered = len(expected & actual)
     return len(dock), registered
 
 
 def save_report(path: Path, report: dict[str, Any]) -> None:
     report["prefabsProcessed"] = len(report.get("items", []))
     report["modelsImported"] = sum(item.get("status") == "ready" for item in report.get("items", []))
-    registered_skin_ids = {str(skin["skinId"]) for item in report.get("items", [])
-                           if item.get("status") == "ready" for skin in item.get("jpSkins", [])}
-    report["skinIdsRegistered"] = len(registered_skin_ids)
+    report["extractedSkinIds"] = len({str(skin["skinId"]) for item in report.get("items", [])
+                                      if item.get("status") == "ready" for skin in item.get("jpSkins", [])})
+    try:
+        dock = json.loads(DOCK_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        dock = []
+    expected = {(str(item["prefab"]), str(skin["shipId"]), str(skin["skinId"]))
+                for item in report.get("items", []) if item.get("status") == "ready"
+                for skin in item.get("jpSkins", [])}
+    actual = {(str(row.get("prefab")), str(row.get("shipId")), str(row.get("skinId")))
+              for row in dock if row.get("mode") == "spine"}
+    expected_ids = {(ship_id, skin_id) for _, ship_id, skin_id in expected}
+    actual_ids = {(ship_id, skin_id) for _, ship_id, skin_id in actual}
+    registered = expected_ids & actual_ids
+    report["extractedSkinIds"] = len({skin_id for _, _, skin_id in expected})
+    report["registeredSkinIds"] = len({skin_id for _, skin_id in registered})
+    report["skinIdsRegistered"] = report["registeredSkinIds"]
+    report["registeredPackageMappings"] = len(expected & actual)
+    report["skippedRegistrationCollisions"] = [
+        {"prefab": prefab, "shipId": ship_id, "skinId": skin_id}
+        for prefab, ship_id, skin_id in sorted(expected - actual)
+        if (ship_id, skin_id) not in actual_ids and any(
+            row.get("shipId") == ship_id and row.get("skinId") == skin_id for row in dock
+        )
+    ]
+    report["prefabAssociationWarnings"] = [
+        {"prefab": prefab, "shipId": ship_id, "skinId": skin_id,
+         "registeredPrefab": next((row.get("prefab") for row in dock
+                                    if row.get("mode") == "spine" and
+                                    str(row.get("shipId")) == ship_id and str(row.get("skinId")) == skin_id), None)}
+        for prefab, ship_id, skin_id in sorted(expected - actual)
+        if (ship_id, skin_id) in actual_ids
+    ]
     report["newResourceBytes"] = sum(item.get("resourceBytes", 0) for item in report.get("items", []))
     temporary = path.with_suffix(".json.part")
     temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
