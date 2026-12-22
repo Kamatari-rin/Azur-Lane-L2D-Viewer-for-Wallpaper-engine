@@ -407,12 +407,17 @@ class Viewer {
             if (!this.isQaShipOpen()) return;
             const target = event.target;
             if (!document.getElementById('qaReportForm')?.hidden) return;
+            if (document.getElementById('charModal')?.classList.contains('open')) return;
             if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
                 target.tagName === 'SELECT' || target.isContentEditable ||
                 document.getElementById('qaReportForm')?.contains(target))) return;
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const key = String(event.key).toLowerCase();
+            if (key === 'arrowleft' || key === 'a' || key === 'arrowright' || key === 'd' ||
+                key === 'arrowup' || key === 'w' || key === 'arrowdown' || key === 's') {
                 event.preventDefault();
-                this.qaNavigate(event.key === 'ArrowLeft' ? -1 : 1);
+                if (key === 'arrowleft' || key === 'a') this.qaNavigate(-1);
+                else if (key === 'arrowright' || key === 'd') this.qaNavigate(1);
+                else this.qaNavigateSkin(key === 'arrowup' || key === 'w' ? -1 : 1);
             }
         });
         this.updateQaControls();
@@ -1083,6 +1088,18 @@ class Viewer {
         return true;
     }
 
+    qaNavigateSkin(direction) {
+        if (!this.isQaShipOpen()) return false;
+        const skins = this.unifiedSkinsForShip(String(this.currentViewerShipId));
+        if (skins.length < 2) return false;
+        const current = skins.findIndex(skin => String(skin.skinId) === String(this.currentUnifiedSkinId));
+        const start = current >= 0 ? current : 0;
+        const next = (start + Math.sign(Number(direction)) + skins.length) % skins.length;
+        this.selectUnifiedSkin(String(this.currentViewerShipId), skins[next].skinId);
+        this.updateQaControls();
+        return true;
+    }
+
     isQaShipOpen() {
         return Boolean(this.qaModeEnabled && this.currentViewerShipId &&
             document.getElementById('dockView')?.hidden === true);
@@ -1119,7 +1136,9 @@ class Viewer {
 
     saveQaReport() {
         const description = document.getElementById('qaReportDescription')?.value.trim();
-        if (!description) return false;
+        const category = document.getElementById('qaReportCategory')?.value || '';
+        if (!category && !description) return false;
+        if (category === 'other' && !description) return false;
         const id = String(this.currentViewerShipId || '');
         const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || '')) || null;
         const reference = this.qaReferenceValues();
@@ -1132,7 +1151,7 @@ class Viewer {
             skinName: skin?.displayName || null,
             prefab: reference.prefab,
             mode: reference.mode,
-            category: document.getElementById('qaReportCategory')?.value.trim() || null,
+            category: category || null,
             description,
         };
         const records = this.qaReports();
