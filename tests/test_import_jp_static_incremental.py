@@ -1,4 +1,5 @@
 import json
+import hashlib
 import struct
 import tempfile
 import unittest
@@ -58,6 +59,12 @@ class IncrementalStaticImportTests(unittest.TestCase):
         self.source_patch.stop()
         self.temp.cleanup()
 
+    def write_pending_journal(self, entries, expected="0" * 64):
+        journal = {"schemaVersion": 1, "files": entries, "expectedReceiptSha256": expected}
+        pending = self.receipt.with_name(self.receipt.name + ".pending")
+        pending.write_text(json.dumps(journal), encoding="utf-8")
+        return pending
+
     def test_dry_run_is_default_and_does_not_download_or_write(self):
         with patch.object(importer, "request_bytes", side_effect=AssertionError("dry-run downloaded")):
             result = importer.import_selected(("101",), plan_path=self.plan, catalog_path=self.catalog,
@@ -71,6 +78,74 @@ class IncrementalStaticImportTests(unittest.TestCase):
             importer.import_selected(tuple(str(index) for index in range(21)), plan_path=self.plan,
                                      catalog_path=self.catalog, dock_metadata_path=self.dock,
                                      receipt_path=self.receipt)
+
+    def test_malicious_journal_paths_are_rejected_before_recovery(self):
+        outside = self.root.parent / "alr080-outside.png"
+        self.write_pending_journal([
+            {"path": str(self.catalog.resolve()), "backup": None},
+            {"path": str(self.receipt.resolve()), "backup": None},
+            {"path": str(outside), "backup": None},
+        ])
+        before = self.catalog.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "uncontrolled target path"):
+            importer.recover_pending_transaction(self.receipt, self.catalog)
+        self.assertEqual(self.catalog.read_bytes(), before)
+        self.assertTrue(self.receipt.with_name(self.receipt.name + ".pending").exists())
+        outside.unlink(missing_ok=True)
+
+        backup = self.root.parent / "alr080-external-backup.part"
+        backup.write_bytes(b"external")
+        self.write_pending_journal([
+            {"path": str(self.catalog.resolve()), "backup": str(backup), "sha256": hashlib.sha256(b"external").hexdigest()},
+            {"path": str(self.receipt.resolve()), "backup": None},
+        ])
+        with self.assertRaisesRegex(RuntimeError, "uncontrolled backup path"):
+            importer.recover_pending_transaction(self.receipt, self.catalog)
+        backup.unlink(missing_ok=True)
+
+        traversal = self.root / "assets/static-skins/images/../outside.png"
+        self.write_pending_journal([
+            {"path": str(self.catalog.resolve()), "backup": None},
+            {"path": str(self.receipt.resolve()), "backup": None},
+            {"path": str(traversal), "backup": None},
+        ])
+        with self.assertRaisesRegex(RuntimeError, "uncontrolled target path"):
+            importer.recover_pending_transaction(self.receipt, self.catalog)
+
+    def test_dry_run_with_pending_journal_is_read_only_and_reports_diagnostic(self):
+        pending = self.write_pending_journal([
+            {"path": str(self.catalog.resolve()), "backup": None},
+            {"path": str(self.receipt.resolve()), "backup": None},
+        ])
+        catalog_before = self.catalog.read_bytes()
+        with patch.object(importer, "request_bytes", side_effect=AssertionError("dry-run downloaded")):
+            result = importer.import_selected(("101",), apply=False, plan_path=self.plan, catalog_path=self.catalog,
+                                              dock_metadata_path=self.dock, receipt_path=self.receipt)
+        self.assertTrue(result["pendingTransaction"]["present"])
+        self.assertTrue(result["pendingTransaction"]["valid"])
+        self.assertEqual(self.catalog.read_bytes(), catalog_before)
+        self.assertFalse(self.receipt.exists())
+        self.assertTrue(pending.exists())
+
+    def test_corrupt_or_missing_backup_does_not_partially_restore(self):
+        current_catalog = self.catalog.read_bytes()
+        backup = self.root / ".alr080-backup-catalog.part"
+        backup.write_bytes(b"corrupt")
+        entries = [
+            {"path": str(self.catalog.resolve()), "backup": str(backup.resolve()),
+             "sha256": hashlib.sha256(b"expected").hexdigest()},
+            {"path": str(self.receipt.resolve()), "backup": None},
+        ]
+        self.write_pending_journal(entries)
+        with self.assertRaisesRegex(RuntimeError, "backup is corrupt"):
+            importer.recover_pending_transaction(self.receipt, self.catalog)
+        self.assertEqual(self.catalog.read_bytes(), current_catalog)
+        backup.unlink()
+
+        self.write_pending_journal(entries)
+        with self.assertRaisesRegex(RuntimeError, "backup is missing"):
+            importer.recover_pending_transaction(self.receipt, self.catalog)
+        self.assertEqual(self.catalog.read_bytes(), current_catalog)
 
     def test_apply_skips_valid_image_on_repeat_and_preserves_metadata(self):
         image = png_bytes()
@@ -189,10 +264,15 @@ class IncrementalStaticImportTests(unittest.TestCase):
         with patch.object(importer, "request_bytes", side_effect=responses):
             result = importer.import_selected(("101", "102", "107"), apply=True, plan_path=self.plan,
                                               catalog_path=self.catalog, dock_metadata_path=self.dock,
-                                              receipt_path=self.receipt)
+                                              receipt_path=self.receipt,
+                                              run_summary_path=self.root / "run-summary.json")
         self.assertEqual([record["skinId"] for record in result["records"]], ["102"])
         self.assertEqual({failure["skinId"] for failure in result["batches"][0]["failed"]}, {"101", "107"})
         self.assertEqual(result["failedCount"], 2)
+        summary = json.loads((self.root / "run-summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["status"], "partial")
+        self.assertEqual(summary["confirmedSkinIds"], ["102"])
+        self.assertNotEqual((self.root / "run-summary.json").resolve(), self.receipt.resolve())
         self.assertEqual(json.loads(self.receipt.read_text(encoding="utf-8"))["records"][0]["skinId"], "102")
         self.assertFalse((self.root / "assets/static-skins/images/one.png").exists())
         self.assertTrue((self.root / "assets/static-skins/images/two.png").exists())

@@ -31,6 +31,7 @@ DEFAULT_PLAN = ROOT / "assets/alr078-jp-library-update-plan.json"
 DEFAULT_CATALOG = ROOT / "assets/static-skin-catalog.json"
 DEFAULT_DOCK_METADATA = ROOT / "assets/dock-source/ships-JP.json"
 DEFAULT_RECEIPT = ROOT / "assets/alr080-static-import-receipt.json"
+DEFAULT_RUN_SUMMARY = ROOT / "assets/alr080-static-run-summary.json"
 MAX_PILOT_SKINS = 20
 IMAGE_DIRECTORY = Path("assets/static-skins/images")
 PAINTING_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -77,8 +78,40 @@ def transaction_path(receipt_path: Path) -> Path:
     return receipt_path.with_name(receipt_path.name + ".pending")
 
 
+def _resolved(path: Path | str) -> Path:
+    return Path(path).resolve()
+
+
+def _inside(path: Path, directory: Path) -> bool:
+    try:
+        path.relative_to(directory)
+    except ValueError:
+        return False
+    return True
+
+
 def _json_bytes(payload: dict) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def write_run_summary(path: Path, result: dict) -> str | None:
+    summary = {
+        "schemaVersion": 1,
+        "status": "partial" if result.get("failed") and result.get("records") else
+                  ("failed" if result.get("failed") else "complete"),
+        "finishedAt": datetime.now(timezone.utc).isoformat(),
+        "sourceRevision": result.get("sourceRevision"),
+        "confirmedSkinIds": [record.get("skinId") for record in result.get("records", [])],
+        "failed": result.get("failed", []),
+        "downloadedCount": result.get("downloadedCount", 0),
+        "reusedCount": result.get("reusedCount", 0),
+        "receiptPath": result.get("receiptPath"),
+    }
+    try:
+        atomic_json_write(path, summary)
+    except (OSError, ValueError) as error:
+        return str(error)
+    return None
 
 
 def _remove_transaction_files(journal: dict) -> None:
@@ -88,24 +121,82 @@ def _remove_transaction_files(journal: dict) -> None:
             Path(backup).unlink(missing_ok=True)
 
 
-def recover_pending_transaction(receipt_path: Path) -> None:
+def _validate_pending_transaction(receipt_path: Path, catalog_path: Path) -> tuple[dict, list[tuple[Path, bytes | None]]]:
     journal_path = transaction_path(receipt_path)
-    if not journal_path.is_file():
-        return
     journal = read_json(journal_path, "pending import transaction")
     if not isinstance(journal, dict) or not isinstance(journal.get("files"), list):
         raise RuntimeError(f"pending import transaction is invalid: {journal_path}")
+    expected_journal = _resolved(journal_path)
+    image_root = _resolved(ROOT / IMAGE_DIRECTORY)
+    expected_catalog = _resolved(catalog_path)
+    expected_receipt = _resolved(receipt_path)
+    backup_root = expected_receipt.parent
+    expected_targets = {expected_catalog: "catalog", expected_receipt: "receipt"}
+    entries: list[tuple[Path, bytes | None]] = []
+    seen_targets: set[Path] = set()
+    expected_hash = journal.get("expectedReceiptSha256")
+    if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+        raise RuntimeError(f"pending import transaction has an invalid receipt hash: {journal_path}")
+    for entry in journal["files"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise RuntimeError(f"pending import transaction has an invalid file entry: {journal_path}")
+        target = _resolved(entry["path"])
+        if target in seen_targets:
+            raise RuntimeError(f"pending import transaction repeats target path: {target}")
+        seen_targets.add(target)
+        kind = expected_targets.get(target)
+        if kind is None:
+            if not _inside(target, image_root) or target.suffix.lower() != ".png":
+                raise RuntimeError(f"pending import transaction has an uncontrolled target path: {target}")
+        backup_value = entry.get("backup")
+        if backup_value is None:
+            backup = None
+        elif isinstance(backup_value, str):
+            backup_path = _resolved(backup_value)
+            if not _inside(backup_path, backup_root) or not backup_path.name.startswith(".alr080-backup-") or backup_path.suffix != ".part":
+                raise RuntimeError(f"pending import transaction has an uncontrolled backup path: {backup_path}")
+            if not backup_path.is_file():
+                raise RuntimeError(f"pending import transaction backup is missing: {backup_path}")
+            backup = backup_path.read_bytes()
+            backup_hash = entry.get("sha256")
+            if not isinstance(backup_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", backup_hash):
+                raise RuntimeError(f"pending import transaction backup hash is missing: {backup_path}")
+            if hashlib.sha256(backup).hexdigest() != backup_hash:
+                raise RuntimeError(f"pending import transaction backup is corrupt: {backup_path}")
+        else:
+            raise RuntimeError(f"pending import transaction has an invalid backup path: {target}")
+        entries.append((target, backup))
+    if seen_targets != set(expected_targets) and not seen_targets.issuperset(set(expected_targets)):
+        raise RuntimeError(f"pending import transaction does not cover catalog and receipt: {journal_path}")
+    if expected_journal in seen_targets:
+        raise RuntimeError(f"pending import transaction targets its own journal: {journal_path}")
+    return journal, entries
+
+
+def pending_transaction_diagnostic(receipt_path: Path, catalog_path: Path) -> dict:
+    journal_path = transaction_path(receipt_path)
+    if not journal_path.is_file():
+        return {"present": False, "path": str(journal_path)}
+    try:
+        journal, entries = _validate_pending_transaction(receipt_path, catalog_path)
+        return {"present": True, "path": str(journal_path), "valid": True,
+                "fileCount": len(entries), "expectedReceiptSha256": journal["expectedReceiptSha256"]}
+    except (OSError, RuntimeError, ValueError) as error:
+        return {"present": True, "path": str(journal_path), "valid": False, "error": str(error)}
+
+
+def recover_pending_transaction(receipt_path: Path, catalog_path: Path) -> None:
+    journal_path = transaction_path(receipt_path)
+    if not journal_path.is_file():
+        return
+    journal, entries = _validate_pending_transaction(receipt_path, catalog_path)
     expected = journal.get("expectedReceiptSha256")
     receipt_matches = False
     if isinstance(expected, str) and receipt_path.is_file():
         receipt_matches = hashlib.sha256(receipt_path.read_bytes()).hexdigest() == expected
     if not receipt_matches:
-        for entry in journal["files"]:
-            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
-                raise RuntimeError(f"pending import transaction has an invalid file entry: {journal_path}")
-            backup_path = entry.get("backup")
-            backup = Path(backup_path).read_bytes() if isinstance(backup_path, str) else None
-            restore_bytes(Path(entry["path"]), backup)
+        for target, backup in entries:
+            restore_bytes(target, backup)
     _remove_transaction_files(journal)
     journal_path.unlink(missing_ok=True)
 
@@ -115,7 +206,7 @@ def begin_transaction(receipt_path: Path, files: list[tuple[Path, bytes | None]]
     backups = []
     for path, data in files:
         if data is None:
-            backups.append({"path": str(path), "backup": None})
+            backups.append({"path": str(_resolved(path)), "backup": None})
             continue
         fd, name = tempfile.mkstemp(prefix=".alr080-backup-", suffix=".part", dir=receipt_path.parent)
         try:
@@ -125,7 +216,8 @@ def begin_transaction(receipt_path: Path, files: list[tuple[Path, bytes | None]]
             if os.path.exists(name):
                 os.remove(name)
             raise
-        backups.append({"path": str(path), "backup": name})
+        backups.append({"path": str(_resolved(path)), "backup": str(_resolved(name)),
+                        "sha256": hashlib.sha256(data).hexdigest()})
     journal = {"schemaVersion": 1, "files": backups,
                "expectedReceiptSha256": hashlib.sha256(expected_receipt).hexdigest()}
     atomic_json_write(journal_path, journal)
@@ -253,6 +345,7 @@ def import_selected(
     dock_metadata_path: Path = DEFAULT_DOCK_METADATA,
     receipt_path: Path = DEFAULT_RECEIPT,
     source_validator=None,
+    run_summary_path: Path = DEFAULT_RUN_SUMMARY,
 ) -> dict:
     if not skin_ids:
         raise ValueError("--skin-ids requires at least one skin ID")
@@ -262,7 +355,10 @@ def import_selected(
     if len(set(normalized)) != len(normalized):
         raise ValueError("--skin-ids must be unique")
 
-    recover_pending_transaction(receipt_path)
+    pending_diagnostic = pending_transaction_diagnostic(receipt_path, catalog_path)
+    if apply:
+        recover_pending_transaction(receipt_path, catalog_path)
+        pending_diagnostic = {"present": False, "path": str(transaction_path(receipt_path))}
     plan = read_json(plan_path, "ALR-078 JSON plan")
     rows = plan_rows(plan)
     missing = [skin_id for skin_id in normalized if skin_id not in rows]
@@ -340,11 +436,15 @@ def import_selected(
     if not apply:
         return {"schemaVersion": 1, "status": "dry-run", "plan": str(plan_path), "records": records,
                 "failed": failures, "sourceRevision": source_revision,
-                "downloadedCount": 0, "reusedCount": reused_count}
+                "downloadedCount": 0, "reusedCount": reused_count,
+                "pendingTransaction": pending_diagnostic}
     if not records:
-        return {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
-                "failed": failures, "sourceRevision": source_revision,
-                "downloadedCount": 0, "reusedCount": reused_count}
+        result = {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
+                  "failed": failures, "sourceRevision": source_revision,
+                  "downloadedCount": 0, "reusedCount": reused_count,
+                  "receiptPath": str(receipt_path)}
+        result["summaryError"] = write_run_summary(run_summary_path, result)
+        return result
 
     catalog_backup = catalog_path.read_bytes() if catalog_path.is_file() else None
     image_backups = {path: path.read_bytes() if path.is_file() else None for path in pending_by_path}
@@ -379,9 +479,12 @@ def import_selected(
         for failure in failures
     )]
     if not records:
-        return {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
-                "failed": failures, "sourceRevision": source_revision,
-                "downloadedCount": 0, "reusedCount": reused_count}
+        result = {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
+                  "failed": failures, "sourceRevision": source_revision,
+                  "downloadedCount": 0, "reusedCount": reused_count,
+                  "receiptPath": str(receipt_path)}
+        result["summaryError"] = write_run_summary(run_summary_path, result)
+        return result
     updates = {"schemaVersion": catalog.get("schemaVersion", 1), "source": catalog.get("source", {}),
                "ships": list(updates_by_ship.values())}
     merged = merge_catalog(catalog, updates, set(updates_by_ship), images_only=True)
@@ -419,6 +522,8 @@ def import_selected(
         if journal is not None:
             _remove_transaction_files(journal)
         journal_path.unlink(missing_ok=True)
+        receipt["receiptPath"] = str(receipt_path)
+        receipt["summaryError"] = write_run_summary(run_summary_path, receipt)
         return receipt
     except Exception:
         if journal is not None:
@@ -433,18 +538,26 @@ def import_selected(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--skin-ids", nargs="+", required=True)
+    parser.add_argument("--skin-ids", nargs="+")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="download and update the catalog")
     mode.add_argument("--dry-run", action="store_true", help="show planned work without downloading (default)")
+    mode.add_argument("--recover", action="store_true", help="recover a pending transaction without importing")
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--dock-metadata", type=Path, default=DEFAULT_DOCK_METADATA)
     parser.add_argument("--receipt", type=Path, default=DEFAULT_RECEIPT)
+    parser.add_argument("--run-summary", type=Path, default=DEFAULT_RUN_SUMMARY)
     args = parser.parse_args()
+    if args.recover:
+        recover_pending_transaction(args.receipt, args.catalog)
+        print(json.dumps({"status": "recovered", "receipt": str(args.receipt)}, ensure_ascii=False, sort_keys=True))
+        return 0
+    if not args.skin_ids:
+        parser.error("--skin-ids is required unless --recover is used")
     result = import_selected(tuple(args.skin_ids), apply=args.apply, plan_path=args.plan,
                              catalog_path=args.catalog, dock_metadata_path=args.dock_metadata,
-                             receipt_path=args.receipt)
+                             receipt_path=args.receipt, run_summary_path=args.run_summary)
     summary = {key: result.get(key, 0) for key in ("status", "downloadedCount", "reusedCount")}
     summary["failedCount"] = len(result.get("failed", []))
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
