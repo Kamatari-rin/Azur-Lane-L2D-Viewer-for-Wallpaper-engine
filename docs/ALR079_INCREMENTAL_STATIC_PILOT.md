@@ -22,8 +22,7 @@ Receipt записан в `assets/alr079-static-import-receipt.json`. В нём 
 
 ## Проверки
 
-- `python -m unittest tests.test_import_jp_static_incremental -v` — 4 теста
-- fault-injection и negative-path tests импортёра — 8 тестов
+- `python -m unittest tests.test_import_jp_static_incremental -v` — 8 тестов, включая fault-injection и negative-path проверки
 - Полный Python suite — выполнен без ошибок
 - `git diff --check` — без ошибок
 - Edge smoke — `PYTHONPATH=. python assets/alr068-edge-smoke.py`, 5/5 сцен открыты в Edge
