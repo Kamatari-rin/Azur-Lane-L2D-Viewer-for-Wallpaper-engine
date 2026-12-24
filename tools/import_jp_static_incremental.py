@@ -24,13 +24,14 @@ from prepare_static_skin_mvp import (
     request_bytes,
     skin_record,
     valid_image,
+    load_targeted_lua_rows,
 )
 
 DEFAULT_PLAN = ROOT / "assets/alr078-jp-library-update-plan.json"
 DEFAULT_CATALOG = ROOT / "assets/static-skin-catalog.json"
 DEFAULT_DOCK_METADATA = ROOT / "assets/dock-source/ships-JP.json"
-DEFAULT_RECEIPT = ROOT / "assets/alr079-static-import-receipt.json"
-MAX_PILOT_SKINS = 5
+DEFAULT_RECEIPT = ROOT / "assets/alr080-static-import-receipt.json"
+MAX_PILOT_SKINS = 20
 IMAGE_DIRECTORY = Path("assets/static-skins/images")
 PAINTING_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -72,6 +73,65 @@ def restore_bytes(path: Path, data: bytes | None) -> None:
             os.remove(temporary)
 
 
+def transaction_path(receipt_path: Path) -> Path:
+    return receipt_path.with_name(receipt_path.name + ".pending")
+
+
+def _json_bytes(payload: dict) -> bytes:
+    return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _remove_transaction_files(journal: dict) -> None:
+    for entry in journal.get("files", []):
+        backup = entry.get("backup") if isinstance(entry, dict) else None
+        if isinstance(backup, str):
+            Path(backup).unlink(missing_ok=True)
+
+
+def recover_pending_transaction(receipt_path: Path) -> None:
+    journal_path = transaction_path(receipt_path)
+    if not journal_path.is_file():
+        return
+    journal = read_json(journal_path, "pending import transaction")
+    if not isinstance(journal, dict) or not isinstance(journal.get("files"), list):
+        raise RuntimeError(f"pending import transaction is invalid: {journal_path}")
+    expected = journal.get("expectedReceiptSha256")
+    receipt_matches = False
+    if isinstance(expected, str) and receipt_path.is_file():
+        receipt_matches = hashlib.sha256(receipt_path.read_bytes()).hexdigest() == expected
+    if not receipt_matches:
+        for entry in journal["files"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise RuntimeError(f"pending import transaction has an invalid file entry: {journal_path}")
+            backup_path = entry.get("backup")
+            backup = Path(backup_path).read_bytes() if isinstance(backup_path, str) else None
+            restore_bytes(Path(entry["path"]), backup)
+    _remove_transaction_files(journal)
+    journal_path.unlink(missing_ok=True)
+
+
+def begin_transaction(receipt_path: Path, files: list[tuple[Path, bytes | None]], expected_receipt: bytes) -> dict:
+    journal_path = transaction_path(receipt_path)
+    backups = []
+    for path, data in files:
+        if data is None:
+            backups.append({"path": str(path), "backup": None})
+            continue
+        fd, name = tempfile.mkstemp(prefix=".alr080-backup-", suffix=".part", dir=receipt_path.parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+        except Exception:
+            if os.path.exists(name):
+                os.remove(name)
+            raise
+        backups.append({"path": str(path), "backup": name})
+    journal = {"schemaVersion": 1, "files": backups,
+               "expectedReceiptSha256": hashlib.sha256(expected_receipt).hexdigest()}
+    atomic_json_write(journal_path, journal)
+    return journal
+
+
 def _id_sort(value: str) -> tuple[int, object]:
     return (0, int(value)) if value.isdigit() else (1, value)
 
@@ -91,6 +151,37 @@ def plan_rows(plan: dict) -> dict[str, dict]:
         if isinstance(row, dict) and row.get("id") is not None:
             rows[str(row["id"])] = row
     return rows
+
+
+# The targeted Lua parser exposes the scalar identity fields below. The ALR-078
+# JSON normalizer also carries spine_use_live2d, but Lua does not expose that
+# field in the targeted row and it cannot be used for an exact source check.
+SOURCE_FIELDS = ("id", "ship_group", "group_index", "name", "painting", "prefab", "skin_type")
+
+
+def _source_value(value):
+    return str(value) if isinstance(value, (int, float)) else value
+
+
+def validate_current_source(plan: dict, selected: list[dict]) -> str:
+    expected = plan.get("source", {}).get("revision") if isinstance(plan.get("source"), dict) else None
+    if not isinstance(expected, str) or not expected:
+        raise RuntimeError("ALR-078 plan has no JP source revision")
+    source_rows, current_revision = load_targeted_lua_rows({str(row["id"]) for row in selected})
+    if current_revision != expected:
+        raise RuntimeError(f"JP source revision changed: plan={expected} current={current_revision}")
+    current_by_id = {str(row.get("id")): row for row in source_rows}
+    for planned in selected:
+        skin_id = str(planned["id"])
+        current = current_by_id.get(skin_id)
+        if current is None:
+            raise RuntimeError(f"skin {skin_id} is absent from current JP source")
+        for field in SOURCE_FIELDS:
+            if _source_value(current.get(field)) != _source_value(planned.get(field)):
+                raise RuntimeError(f"skin {skin_id} does not match ALR-078 plan field {field}")
+        if current.get("l2d_animations"):
+            raise RuntimeError(f"skin {skin_id} has dynamic Live2D animation metadata")
+    return expected
 
 
 def dock_ship_rows(path: Path) -> dict[str, dict]:
@@ -161,6 +252,7 @@ def import_selected(
     catalog_path: Path = DEFAULT_CATALOG,
     dock_metadata_path: Path = DEFAULT_DOCK_METADATA,
     receipt_path: Path = DEFAULT_RECEIPT,
+    source_validator=None,
 ) -> dict:
     if not skin_ids:
         raise ValueError("--skin-ids requires at least one skin ID")
@@ -170,12 +262,17 @@ def import_selected(
     if len(set(normalized)) != len(normalized):
         raise ValueError("--skin-ids must be unique")
 
+    recover_pending_transaction(receipt_path)
     plan = read_json(plan_path, "ALR-078 JSON plan")
     rows = plan_rows(plan)
     missing = [skin_id for skin_id in normalized if skin_id not in rows]
     if missing:
         raise ValueError("skin IDs are absent from ALR-078 plan: " + ", ".join(missing))
     selected = [rows[skin_id] for skin_id in normalized]
+    source_revision = (source_validator or validate_current_source)(plan, selected)
+    expected_revision = plan.get("source", {}).get("revision") if isinstance(plan.get("source"), dict) else None
+    if source_revision != expected_revision:
+        raise RuntimeError(f"JP source revision changed: plan={expected_revision} current={source_revision}")
     non_static = [str(row.get("id")) for row in selected if not is_static_row(row)]
     if non_static:
         raise ValueError("dynamic/Spine/DualForm records are excluded: " + ", ".join(non_static))
@@ -197,28 +294,43 @@ def import_selected(
     if previous_receipt and (not isinstance(previous_receipt, dict) or
                              not isinstance(previous_receipt.get("records", []), list)):
         raise RuntimeError("existing import receipt has no records list")
+    previous_source = previous_receipt.get("source", {}) if isinstance(previous_receipt, dict) else {}
+    if previous_receipt and (not isinstance(previous_source, dict) or
+                             previous_source.get("revision") != source_revision):
+        raise RuntimeError("existing receipt belongs to a different JP source revision")
     records = []
-    pending_writes: list[tuple[Path, bytes]] = []
+    failures = []
+    pending_by_path: dict[Path, bytes] = {}
     reused_count = 0
     downloaded_count = 0
+    planned_cache: dict[Path, bytes] = {}
     for row in selected:
         skin_id = str(row["id"])
         ship_id = str(row["ship_group"])
-        image_rel, image_url = _painting_path(row)
+        try:
+            image_rel, image_url = _painting_path(row)
+        except (RuntimeError, ValueError) as error:
+            failures.append({"shipId": ship_id, "skinId": skin_id, "error": str(error)})
+            continue
         image_path = ROOT / image_rel
         data, state = local_valid_image(image_path)
         if data is not None:
             reused_count += 1
+        elif image_path in planned_cache:
+            data, state = planned_cache[image_path], "downloaded"
         elif not apply:
             state = "would_download"
         else:
             try:
                 data = request_bytes(image_url, MAX_IMAGE_BYTES)
             except (OSError, ValueError, urllib.error.URLError) as error:
-                raise RuntimeError(f"{ship_id}/{skin_id}: image download failed: {error}") from error
+                failures.append({"shipId": ship_id, "skinId": skin_id, "error": f"image download failed: {error}"})
+                continue
             if not valid_image(data):
-                raise RuntimeError(f"{ship_id}/{skin_id}: downloaded image is not a valid PNG")
-            pending_writes.append((image_path, data))
+                failures.append({"shipId": ship_id, "skinId": skin_id, "error": "downloaded image is not a valid PNG"})
+                continue
+            pending_by_path[image_path] = data
+            planned_cache[image_path] = data
             downloaded_count += 1
             state = "downloaded"
         records.append({"shipId": ship_id, "skinId": skin_id, "painting": row.get("painting"),
@@ -227,65 +339,95 @@ def import_selected(
 
     if not apply:
         return {"schemaVersion": 1, "status": "dry-run", "plan": str(plan_path), "records": records,
+                "failed": failures, "sourceRevision": source_revision,
+                "downloadedCount": 0, "reusedCount": reused_count}
+    if not records:
+        return {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
+                "failed": failures, "sourceRevision": source_revision,
                 "downloadedCount": 0, "reusedCount": reused_count}
 
     catalog_backup = catalog_path.read_bytes() if catalog_path.is_file() else None
-    image_backups = {path: path.read_bytes() if path.is_file() else None for path, _ in pending_writes}
+    image_backups = {path: path.read_bytes() if path.is_file() else None for path in pending_by_path}
+    updates_by_ship: dict[str, dict] = {}
+    for row, record in zip((row for row in selected if str(row["id"]) in {r["skinId"] for r in records}), records):
+        skin = skin_record(row)
+        old_skin = existing.get((str(row["ship_group"]), str(row["id"])))
+        if old_skin:
+            # Keep catalog-owned voice, animation and recovery metadata when a
+            # plan row is refreshed. The painting fields below are the only
+            # resource fields this importer owns.
+            skin = {**skin, **old_skin}
+        skin["imagePath"] = record["preparedResourcePath"]
+        skin["imageSource"] = f"{ASSET_BASE}/JP/painting/{row['painting']}.png"
+        skin["painting"] = row["painting"]
+        skin["imageAvailable"] = True
+        skin["imageBytes"] = record["bytes"]
+        skin["imageSha256"] = record["sha256"]
+        ship_id = str(row["ship_group"])
+        if ship_id in existing_ships:
+            ship = updates_by_ship.setdefault(ship_id, {**existing_ships[ship_id], "skins": []})
+        else:
+            dock_name = dock_rows[ship_id].get("name")
+            if not isinstance(dock_name, str) or not dock_name:
+                failures.append({"shipId": ship_id, "skinId": str(row["id"]),
+                                 "error": "confirmed Dock metadata has no ship name"})
+                continue
+            ship = updates_by_ship.setdefault(ship_id, {"shipId": ship_id, "name": dock_name, "skins": []})
+        ship["skins"].append(skin)
+    records = [record for record in records if not any(
+        record["shipId"] == failure.get("shipId") and record["skinId"] == failure.get("skinId")
+        for failure in failures
+    )]
+    if not records:
+        return {"schemaVersion": 1, "status": "failed", "plan": str(plan_path), "records": [],
+                "failed": failures, "sourceRevision": source_revision,
+                "downloadedCount": 0, "reusedCount": reused_count}
+    updates = {"schemaVersion": catalog.get("schemaVersion", 1), "source": catalog.get("source", {}),
+               "ships": list(updates_by_ship.values())}
+    merged = merge_catalog(catalog, updates, set(updates_by_ship), images_only=True)
+    old_records = {(str(record.get("shipId")), str(record.get("skinId"))): record
+                   for record in previous_receipt.get("records", []) if isinstance(record, dict)}
+    old_records.update({(record["shipId"], record["skinId"]): record for record in records})
+    previous_batches = previous_receipt.get("batches", []) if isinstance(previous_receipt, dict) else []
+    if not isinstance(previous_batches, list):
+        previous_batches = []
+    batch = {"importedAt": datetime.now(timezone.utc).isoformat(), "records": records,
+             "failed": failures, "downloadedCount": downloaded_count, "reusedCount": reused_count}
+    previous_downloaded = previous_receipt.get("downloadedCount", 0) if isinstance(previous_receipt, dict) else 0
+    previous_reused = previous_receipt.get("reusedCount", 0) if isinstance(previous_receipt, dict) else 0
+    previous_failed = previous_receipt.get("failedCount", 0) if isinstance(previous_receipt, dict) else 0
+    receipt = {"schemaVersion": 1, "status": "imported", "plan": str(plan_path),
+               "source": {**plan.get("source", {}), "revision": source_revision},
+               "importedAt": batch["importedAt"], "records": list(old_records.values()),
+               "batches": [*previous_batches, batch],
+               "downloadedCount": previous_downloaded + downloaded_count,
+               "reusedCount": previous_reused + reused_count,
+               "failed": failures, "failedCount": previous_failed + len(failures)}
+    receipt_bytes = _json_bytes(receipt)
+    journal_path = transaction_path(receipt_path)
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    journal = None
     try:
-        for path, data in pending_writes:
+        journal = begin_transaction(receipt_path,
+                                    [(catalog_path, catalog_backup), (receipt_path, receipt_backup),
+                                     *[(path, backup) for path, backup in image_backups.items()]],
+                                    receipt_bytes)
+        for path, data in pending_by_path.items():
             write_bytes_atomic(path, data)
-        updates_by_ship: dict[str, dict] = {}
-        for row, record in zip(selected, records):
-            skin = skin_record(row)
-            old_skin = existing.get((str(row["ship_group"]), str(row["id"])))
-            if old_skin:
-                # Keep catalog-owned voice, animation and recovery metadata when a
-                # plan row is refreshed. The painting fields below are the only
-                # resource fields this importer owns.
-                skin = {**skin, **old_skin}
-            skin["imagePath"] = record["preparedResourcePath"]
-            skin["imageSource"] = f"{ASSET_BASE}/JP/painting/{row['painting']}.png"
-            skin["painting"] = row["painting"]
-            skin["imageAvailable"] = True
-            skin["imageBytes"] = record["bytes"]
-            skin["imageSha256"] = record["sha256"]
-            ship_id = str(row["ship_group"])
-            if ship_id in existing_ships:
-                ship = updates_by_ship.setdefault(ship_id, {**existing_ships[ship_id], "skins": []})
-            else:
-                dock_name = dock_rows[ship_id].get("name")
-                if not isinstance(dock_name, str) or not dock_name:
-                    raise RuntimeError(f"{ship_id}: confirmed Dock metadata has no ship name")
-                ship = updates_by_ship.setdefault(ship_id, {"shipId": ship_id, "name": dock_name, "skins": []})
-            ship["skins"].append(skin)
-        updates = {"schemaVersion": catalog.get("schemaVersion", 1), "source": catalog.get("source", {}),
-                   "ships": list(updates_by_ship.values())}
-        merged = merge_catalog(catalog, updates, set(updates_by_ship), images_only=True)
         atomic_json_write(catalog_path, merged)
-
-        old_records = {(
-            str(record.get("shipId")), str(record.get("skinId"))
-        ): record for record in previous_receipt.get("records", []) if isinstance(record, dict)}
-        old_records.update({(record["shipId"], record["skinId"]): record for record in records})
-        previous_batches = previous_receipt.get("batches", []) if isinstance(previous_receipt, dict) else []
-        if not isinstance(previous_batches, list):
-            previous_batches = []
-        batch = {"importedAt": datetime.now(timezone.utc).isoformat(), "records": records,
-                 "downloadedCount": downloaded_count, "reusedCount": reused_count}
-        previous_downloaded = previous_receipt.get("downloadedCount", 0) if isinstance(previous_receipt, dict) else 0
-        previous_reused = previous_receipt.get("reusedCount", 0) if isinstance(previous_receipt, dict) else 0
-        receipt = {"schemaVersion": 1, "status": "imported", "plan": str(plan_path),
-                   "source": plan.get("source", {}), "importedAt": batch["importedAt"],
-                   "records": list(old_records.values()), "batches": [*previous_batches, batch],
-                   "downloadedCount": previous_downloaded + downloaded_count,
-                   "reusedCount": previous_reused + reused_count}
         atomic_json_write(receipt_path, receipt)
+        if journal is not None:
+            _remove_transaction_files(journal)
+        journal_path.unlink(missing_ok=True)
         return receipt
     except Exception:
-        restore_bytes(catalog_path, catalog_backup)
-        for path, backup in image_backups.items():
-            restore_bytes(path, backup)
-        restore_bytes(receipt_path, receipt_backup)
+        if journal is not None:
+            restore_bytes(catalog_path, catalog_backup)
+            for path, backup in image_backups.items():
+                restore_bytes(path, backup)
+            restore_bytes(receipt_path, receipt_backup)
+            _remove_transaction_files(journal)
+            journal_path.unlink(missing_ok=True)
         raise
 
 
@@ -303,7 +445,9 @@ def main() -> int:
     result = import_selected(tuple(args.skin_ids), apply=args.apply, plan_path=args.plan,
                              catalog_path=args.catalog, dock_metadata_path=args.dock_metadata,
                              receipt_path=args.receipt)
-    print(json.dumps({key: result[key] for key in ("status", "downloadedCount", "reusedCount")}, ensure_ascii=False, sort_keys=True))
+    summary = {key: result.get(key, 0) for key in ("status", "downloadedCount", "reusedCount")}
+    summary["failedCount"] = len(result.get("failed", []))
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
     return 0
 
 
