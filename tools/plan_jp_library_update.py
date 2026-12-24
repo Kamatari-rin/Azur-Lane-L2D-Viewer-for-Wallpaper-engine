@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse, hashlib, json, os, tempfile, urllib.request
 from pathlib import Path
+from prepare_static_skin_mvp import valid_image
 
 ROOT = Path(__file__).resolve().parents[1]
 API_URL = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/main"
@@ -125,14 +126,18 @@ def validate_import_receipt(path: Path, current: dict[str, dict], static_path: P
         resource = record.get("preparedResourcePath")
         if row is None or str(row.get("ship_group")) != ship_id: errors.append(f"{ship_id}/{skin_id}: not an exact current JP record")
         if key not in static_pairs: errors.append(f"{ship_id}/{skin_id}: absent from static catalog")
+        catalog_path = static_pairs.get(key, {}).get("imagePath")
+        if not isinstance(catalog_path, str) or not catalog_path: errors.append(f"{ship_id}/{skin_id}: static catalog imagePath is missing")
         if not isinstance(resource, str) or not resource: errors.append(f"{ship_id}/{skin_id}: missing preparedResourcePath")
         else:
             resource_path = (ROOT / resource).resolve() if not Path(resource).is_absolute() else Path(resource).resolve()
             if not resource_path.is_file(): errors.append(f"{ship_id}/{skin_id}: prepared resource is absent")
-            catalog_path = static_pairs.get(key, {}).get("imagePath")
             if catalog_path and resource.replace("\\", "/") != str(catalog_path).replace("\\", "/"):
                 catalog_resolved = (ROOT / catalog_path).resolve()
                 if resource_path != catalog_resolved: errors.append(f"{ship_id}/{skin_id}: receipt resource does not match catalog imagePath")
+            try:
+                if not valid_image(resource_path.read_bytes()): errors.append(f"{ship_id}/{skin_id}: prepared resource is not a valid PNG")
+            except OSError as error: errors.append(f"{ship_id}/{skin_id}: cannot read prepared resource: {error}")
         if not errors or not any(item.startswith(f"{ship_id}/{skin_id}:") for item in errors): confirmed.add(skin_id)
     if errors: raise RuntimeError("invalid import receipt: " + "; ".join(errors))
     return confirmed
@@ -182,12 +187,23 @@ def build_plan(previous_path: Path = DEFAULT_PREVIOUS, output_path: Path = DEFAU
         pending = {str(row.get("id")) for row in changes["newSkins"]} | {str(row["skinId"]) for row in changes["changedSkins"]}
         if not confirmed <= pending: raise RuntimeError("import receipt includes no longer-pending skinIds: " + ", ".join(sorted(confirmed - pending, key=id_sort_key)))
     plan = {"schemaVersion": 2, "status": "ready", "source": source, "baseline": baseline_source, "counts": {key: len(value) for key, value in changes.items()}, "changes": changes, "oldJpSkinsMissingFromLocalLibrary": old_missing_inventory(baseline, dock_path, local)}
-    atomic_write(output_path, plan)
     if accept:
         promoted = dict(baseline)
         promoted.update({skin_id: current[skin_id] for skin_id in confirmed})
-        baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(baseline_path, {"schemaVersion": 1, "source": source, "importReceipt": display_path(import_receipt_path), "records": promoted})
+        baseline_payload = {"schemaVersion": 1, "source": source, "importReceipt": display_path(import_receipt_path), "records": promoted}
+        old_baseline = baseline_path.read_bytes() if baseline_path.is_file() else None
+        old_plan = output_path.read_bytes() if output_path.is_file() else None
+        try:
+            atomic_write(baseline_path, baseline_payload)
+            atomic_write(output_path, plan)
+        except Exception:
+            if old_baseline is None: baseline_path.unlink(missing_ok=True)
+            else: baseline_path.write_bytes(old_baseline)
+            if old_plan is None: output_path.unlink(missing_ok=True)
+            else: output_path.write_bytes(old_plan)
+            raise
+    else:
+        atomic_write(output_path, plan)
     return plan
 
 def main() -> int:

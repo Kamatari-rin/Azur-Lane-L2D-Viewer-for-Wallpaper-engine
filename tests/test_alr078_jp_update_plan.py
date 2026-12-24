@@ -1,12 +1,22 @@
 import json
 import tempfile
 import unittest
+import struct
+import zlib
+from unittest.mock import patch
 from pathlib import Path
 
 from tools import plan_jp_library_update as planner
 
 
 class Alr078PlanTests(unittest.TestCase):
+    @staticmethod
+    def png_bytes():
+        def chunk(kind, data):
+            body = kind + data
+            return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+        header = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0\0\0\0\0")) + chunk(b"IEND", b"")
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -88,7 +98,7 @@ class Alr078PlanTests(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text())["counts"]["newSkins"], 1)
         imported = self.root / "imported.json"
         prepared = self.root / "prepared" / "200.png"
-        prepared.parent.mkdir(); prepared.write_bytes(b"prepared")
+        prepared.parent.mkdir(); prepared.write_bytes(self.png_bytes())
         self.static.write_text(json.dumps({"ships": [{"shipId": "10", "skins": [{"skinId": "101"}]}, {"shipId": "20", "skins": [{"skinId": "200", "imagePath": str(prepared)}]}]}), encoding="utf-8")
         imported.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": str(prepared)}]}), encoding="utf-8")
         planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, import_receipt_path=imported, static_path=self.static, dock_path=self.root / "dock.json")
@@ -130,6 +140,49 @@ class Alr078PlanTests(unittest.TestCase):
         self.static.write_text("{broken", encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "corrupt local static catalog"):
             planner.build_plan(self.previous, self.root / "plan.json", source_file=source, static_path=self.static, dock_path=self.root / "dock.json")
+
+    def test_receipt_rejects_missing_path_bad_png_and_mismatch(self):
+        source = self.root / "source.json"; source.write_text(json.dumps({"200": {"id": 200, "ship_group": 20}}), encoding="utf-8")
+        prepared = self.root / "prepared.png"; prepared.write_bytes(self.png_bytes())
+        cases = [(None, self.png_bytes()), (str(prepared), b"not png"), (str(self.root / "other.png"), self.png_bytes())]
+        for index, (image_path, content) in enumerate(cases):
+            resource = self.root / f"resource-{index}.png"; resource.write_bytes(content)
+            static = self.root / f"static-{index}.json"
+            row = {"skinId": "200"}
+            if image_path is not None: row["imagePath"] = image_path
+            static.write_text(json.dumps({"ships": [{"shipId": "20", "skins": [row]}]}), encoding="utf-8")
+            receipt = self.root / f"receipt-{index}.json"; receipt.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": str(resource)}]}), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "invalid import receipt"):
+                planner.build_plan(self.previous, self.root / f"plan-{index}.json", source_file=source, static_path=static, accept=True, import_receipt_path=receipt, dock_path=self.root / "dock.json")
+
+    def test_partial_import_keeps_other_pending_skin(self):
+        baseline = self.root / "baseline.json"; source = self.root / "source.json"
+        source.write_text(json.dumps({"200": {"id": 200, "ship_group": 20}, "201": {"id": 201, "ship_group": 20}}), encoding="utf-8")
+        prepared = self.root / "prepared.png"; prepared.write_bytes(self.png_bytes())
+        self.static.write_text(json.dumps({"ships": [{"shipId": "20", "skins": [{"skinId": "200", "imagePath": str(prepared)}, {"skinId": "201", "imagePath": str(prepared)}]}]}), encoding="utf-8")
+        receipt = self.root / "receipt.json"; receipt.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": str(prepared)}]}), encoding="utf-8")
+        planner.build_plan(self.previous, self.root / "plan.json", baseline_path=baseline, source_file=source, static_path=self.static, accept=True, import_receipt_path=receipt, dock_path=self.root / "dock.json")
+        next_plan = planner.build_plan(self.previous, self.root / "next.json", baseline_path=baseline, source_file=source, static_path=self.static, dock_path=self.root / "dock.json")
+        self.assertEqual([r["id"] for r in next_plan["changes"]["newSkins"]], [201])
+
+    def test_atomic_write_failure_restores_previous_plan_and_baseline(self):
+        baseline = self.root / "baseline.json"; output = self.root / "plan.json"
+        old_baseline = json.dumps({"schemaVersion": 1, "records": {"100": {"id": 100, "ship_group": 10}}})
+        baseline.write_text(old_baseline, encoding="utf-8"); output.write_text(json.dumps({"marker": "old"}), encoding="utf-8")
+        source = self.root / "source.json"; source.write_text(json.dumps({"100": {"id": 100, "ship_group": 10}, "200": {"id": 200, "ship_group": 20}}), encoding="utf-8")
+        prepared = self.root / "prepared.png"; prepared.write_bytes(self.png_bytes())
+        self.static.write_text(json.dumps({"ships": [{"shipId": "20", "skins": [{"skinId": "200", "imagePath": str(prepared)}]}]}), encoding="utf-8")
+        receipt = self.root / "receipt.json"; receipt.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": str(prepared)}]}), encoding="utf-8")
+        real_write = planner.atomic_write
+        calls = []
+        def fail_second(path, payload):
+            calls.append(path)
+            if len(calls) == 2: raise OSError("disk full")
+            return real_write(path, payload)
+        with self.assertRaisesRegex(OSError, "disk full"), patch.object(planner, "atomic_write", side_effect=fail_second):
+            planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source, static_path=self.static, accept=True, import_receipt_path=receipt, dock_path=self.root / "dock.json")
+        self.assertEqual(baseline.read_text(encoding="utf-8"), old_baseline)
+        self.assertEqual(json.loads(output.read_text())["marker"], "old")
 
     def test_source_file_is_reproducible_and_old_missing_inventory_is_dock_scoped(self):
         source = self.root / "source.json"
