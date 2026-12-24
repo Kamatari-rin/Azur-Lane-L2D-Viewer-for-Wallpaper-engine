@@ -2,7 +2,7 @@
 
 Ветка создана от `main` после merge PR #39. Добавлен `tools/run_jp_static_batches.py`, который использует существующий ALR-080 importer для discovery, revision validation, recovery, receipt merge и PNG reuse.
 
-Runner автоматически сравнивает ALR-078 plan с текущим catalog и валидными локальными PNG, исключает Dynamic/Live2D/Spine/DualForm и неподтверждённые Dock groups, строит последовательные batches по 20 skinId и ограничивает apply значением `--max-skins` до 60. Без `--max-skins` выполняется read-only dry-run. Apply защищён lock-файлом с PID и stale-lock recovery. Отдельный ignored report записывается в `assets/alr081-static-batch-report.json`.
+Runner автоматически сравнивает ALR-078 plan с текущим catalog и валидными локальными PNG, исключает Dynamic/Live2D/Spine/DualForm и неподтверждённые Dock groups, строит последовательные batches по 20 skinId и ограничивает apply значением `--max-skins` до 60. `--max-skins` сам по себе не включает запись. Только явный `--apply --max-skins N` изменяет файлы, остальные режимы read-only. Общий PID lock координируется с прямым ALR-080 importer и устанавливается до чтения catalog. Отдельный ignored report записывается после каждой завершённой партии в `assets/alr081-static-batch-report.json`.
 
 ALR-080 receipt другой JP revision не используется. Для этого runner выбран отдельный `assets/alr081-static-import-receipt.json`. `--accept` не выполняется, Dock cards не изменяются.
 
@@ -10,7 +10,7 @@ ALR-080 receipt другой JP revision не используется. Для �
 
 План был обновлён без `--accept`, когда revision изменился с `b9e3942b173b3c503dc0547882060918dcedce26` на `7afd42767a7603c567c4901aa6bb70637341e307`.
 
-Проведён ограниченный пилот из 40 новых static skinId в двух batches по 20. Один SSL failure был повторён отдельной партией. Валидные PNG из первой партии повторно не скачивались.
+Проведён ограниченный пилот из 40 новых static skinId в двух batches по 20. Один SSL failure был повторён отдельной партией. Валидные PNG из первой партии повторно не скачивались. Inventory report разделяет `eligible`, `alreadyPrepared`, `excluded` и `pending`, включая imagePath и hash когда они есть в catalog.
 
 | skinId | shipId |
 | --- | --- |

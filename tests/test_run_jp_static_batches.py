@@ -1,5 +1,6 @@
 import json
 import struct
+import sys
 import tempfile
 import unittest
 import zlib
@@ -93,7 +94,9 @@ class StaticBatchRunnerTests(unittest.TestCase):
 
     def test_lock_conflict_prevents_apply(self):
         self.lock.write_text(json.dumps({"pid": __import__("os").getpid()}), encoding="utf-8")
-        with patch.object(runner.importer, "import_selected") as importer_call:
+        with patch.object(runner.importer, "_pid_alive", return_value=True), patch.object(
+            runner.importer, "import_selected"
+        ) as importer_call:
             with self.assertRaisesRegex(RuntimeError, "already running"):
                 runner.run_batches(apply=True, max_skins=2, plan_path=self.plan, catalog_path=self.catalog,
                                    dock_metadata_path=self.dock, receipt_path=self.receipt,
@@ -120,17 +123,76 @@ class StaticBatchRunnerTests(unittest.TestCase):
         self.assertEqual(report["failed"][0]["skinId"], "102")
 
     def test_valid_local_png_and_catalog_record_are_not_candidates(self):
-        catalog = {"schemaVersion": 1, "ships": [{"shipId": "10", "name": "Ship",
-                                                    "skins": [{"skinId": "101"}]}]}
-        self.catalog.write_text(json.dumps(catalog), encoding="utf-8")
+        catalog = {"schemaVersion": 1, "ships": [{"shipId": "10", "name": "Ship", "skins": []}]}
         image = self.root / "assets/static-skins/images/one.png"
         image.parent.mkdir(parents=True)
         image.write_bytes(png_bytes())
+        catalog["ships"][0]["skins"] = [{"skinId": "101", "imagePath": "assets/static-skins/images/one.png",
+                                           "imageSha256": __import__("hashlib").sha256(image.read_bytes()).hexdigest()}]
+        self.catalog.write_text(json.dumps(catalog), encoding="utf-8")
         with patch.object(runner.importer, "validate_current_source", return_value="a" * 40):
             result = runner.run_batches(plan_path=self.plan, catalog_path=self.catalog,
                                         dock_metadata_path=self.dock, receipt_path=self.receipt,
                                         report_path=self.report, lock_path=self.lock)
         self.assertEqual(result["selectedSkinIds"], ["102"])
+
+    def test_stale_catalog_image_path_or_hash_is_pending(self):
+        image = self.root / "assets/static-skins/images/one.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(png_bytes())
+        catalog = {"schemaVersion": 1, "ships": [{"shipId": "10", "name": "Ship",
+                                                    "skins": [{"skinId": "101", "imagePath": "wrong.png",
+                                                                "imageSha256": "0" * 64}]}]}
+        self.catalog.write_text(json.dumps(catalog), encoding="utf-8")
+        with patch.object(runner.importer, "validate_current_source", return_value="a" * 40):
+            result = runner.run_batches(plan_path=self.plan, catalog_path=self.catalog,
+                                        dock_metadata_path=self.dock, receipt_path=self.receipt,
+                                        report_path=self.report, lock_path=self.lock)
+        pending = next(item for item in result["inventory"]["eligible"] if item["skinId"] == "101")
+        self.assertEqual(pending["reason"], "catalog_image_metadata_mismatch")
+
+    def test_cli_max_skins_without_apply_remains_dry_run(self):
+        with patch.object(runner, "run_batches", return_value={"status": "dry-run", "candidateCount": 2,
+                                                                 "importedCount": None, "reusedCount": None,
+                                                                 "failedCount": None}) as run:
+            with patch.object(sys, "argv", ["run_jp_static_batches.py", "--max-skins", "2"]):
+                self.assertEqual(runner.main(), 0)
+        self.assertFalse(run.call_args.kwargs["apply"])
+        self.assertEqual(run.call_args.kwargs["max_skins"], 2)
+
+        with patch.object(runner, "run_batches", return_value={"status": "complete", "candidateCount": 2,
+                                                                 "importedCount": 2, "reusedCount": 0,
+                                                                 "failedCount": 0}) as run:
+            with patch.object(sys, "argv", ["run_jp_static_batches.py", "--apply", "--max-skins", "2"]):
+                self.assertEqual(runner.main(), 0)
+        self.assertTrue(run.call_args.kwargs["apply"])
+
+    def test_report_is_written_after_each_completed_batch(self):
+        rows = [{"id": index, "ship_group": 10, "name": str(index), "painting": f"p{index}",
+                 "skin_type": 0, "spine_use_live2d": 0} for index in range(101, 126)]
+        self.plan.write_text(json.dumps({"status": "ready", "source": {"revision": "a" * 40},
+                                         "changes": {"newSkins": rows, "changedSkins": []}}), encoding="utf-8")
+        fake = lambda ids, **kwargs: {"status": "imported", "sourceRevision": "a" * 40,
+                                      "records": [{"skinId": value, "status": "downloaded"} for value in ids],
+                                      "failed": []}
+        writes = []
+        real_write = runner.importer.atomic_json_write
+
+        def capture(path, payload):
+            writes.append(json.loads(json.dumps(payload)))
+            return real_write(path, payload)
+
+        with patch.object(runner.importer, "import_selected", side_effect=fake), patch.object(
+            runner.importer, "atomic_json_write", side_effect=capture
+        ):
+            runner.run_batches(apply=True, max_skins=25, plan_path=self.plan, catalog_path=self.catalog,
+                               dock_metadata_path=self.dock, receipt_path=self.receipt,
+                               report_path=self.report, lock_path=self.lock,
+                               source_validator=lambda _plan, _rows: "a" * 40)
+        report_writes = [payload for payload in writes if payload.get("batches") is not None]
+        self.assertGreaterEqual(len(report_writes), 3)
+        self.assertEqual(report_writes[0]["completedBatches"], 1)
+        self.assertEqual(report_writes[1]["completedBatches"], 2)
 
 
 if __name__ == "__main__":

@@ -79,6 +79,16 @@ class IncrementalStaticImportTests(unittest.TestCase):
                                      catalog_path=self.catalog, dock_metadata_path=self.dock,
                                      receipt_path=self.receipt)
 
+    def test_direct_apply_respects_shared_process_lock(self):
+        lock = self.root / "shared.lock"
+        lock.write_text(json.dumps({"pid": __import__("os").getpid()}), encoding="utf-8")
+        with patch.object(importer, "_pid_alive", return_value=True), patch.object(
+            importer, "request_bytes", side_effect=AssertionError("writer must be blocked")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "already running"):
+                importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                         dock_metadata_path=self.dock, receipt_path=self.receipt, lock_path=lock)
+
     def test_malicious_journal_paths_are_rejected_before_recovery(self):
         outside = self.root.parent / "alr080-outside.png"
         self.write_pending_journal([
