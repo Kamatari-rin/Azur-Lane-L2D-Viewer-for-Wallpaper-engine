@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,62 +30,6 @@ def read_json(path: Path, label: str):
 
 def _id_sort(value: str) -> tuple[int, object]:
     return (0, int(value)) if value.isdigit() else (1, value)
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-class RunLock:
-    def __init__(self, path: Path):
-        self.path = path
-        self.acquired = False
-
-    def acquire(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(2):
-            try:
-                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                try:
-                    payload = json.loads(self.path.read_text(encoding="utf-8"))
-                    pid = int(payload.get("pid"))
-                except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
-                    raise RuntimeError(f"batch runner lock is invalid: {self.path}") from error
-                if _pid_alive(pid):
-                    raise RuntimeError(f"batch runner is already running with pid {pid}")
-                self.path.unlink()
-                continue
-            try:
-                payload = {"pid": os.getpid(), "startedAt": datetime.now(timezone.utc).isoformat()}
-                os.write(descriptor, json.dumps(payload).encode("utf-8"))
-            finally:
-                os.close(descriptor)
-            self.acquired = True
-            return
-        raise RuntimeError(f"could not acquire batch runner lock: {self.path}")
-
-    def release(self) -> None:
-        if self.acquired:
-            self.path.unlink(missing_ok=True)
-            self.acquired = False
-
-    def __enter__(self):
-        self.acquire()
-        return self
-
-    def __exit__(self, _type, _value, _traceback):
-        self.release()
-
-
-# Use the exact same lock implementation and path as direct ALR-080 imports.
-RunLock = importer.ProcessLock
 
 
 def discover_inventory(
@@ -213,6 +156,9 @@ def _run_batches_locked(
             previous_report = read_json(report_path, "previous batch report")
         except RuntimeError:
             previous_report = None
+    previous_runs = previous_report.get("runs", []) if isinstance(previous_report, dict) else []
+    if not isinstance(previous_runs, list):
+        previous_runs = []
     report = {
         "schemaVersion": 1,
         "status": "dry-run" if not apply else "running",
@@ -226,6 +172,7 @@ def _run_batches_locked(
         "inventory": {"eligible": candidates, "alreadyPrepared": inventory["alreadyPrepared"],
                       "excluded": skipped, "pending": pending},
         "batches": [],
+        "runs": previous_runs,
     }
     if isinstance(previous_report, dict) and previous_report.get("status") == "running":
         report["recoveredFrom"] = {
@@ -275,6 +222,16 @@ def _run_batches_locked(
     report["failed"] = failed
     report["confirmedSkinIds"] = [record.get("skinId") for result in results
                                    for record in result.get("records", [])]
+    report["runs"].append({
+        "startedAt": report["startedAt"],
+        "finishedAt": report["finishedAt"],
+        "sourceRevision": source_revision,
+        "selectedSkinIds": selected_ids,
+        "importedCount": imported,
+        "reusedCount": reused,
+        "failedCount": len(failed),
+        "failed": failed,
+    })
     importer.atomic_json_write(report_path, report)
     return report
 
@@ -283,7 +240,7 @@ def run_batches(**kwargs) -> dict:
     apply = bool(kwargs.get("apply", False))
     lock_path = kwargs.get("lock_path", DEFAULT_LOCK)
     if apply:
-        with RunLock(lock_path):
+        with importer.ProcessLock(lock_path):
             return _run_batches_locked(**kwargs)
     return _run_batches_locked(**kwargs)
 
