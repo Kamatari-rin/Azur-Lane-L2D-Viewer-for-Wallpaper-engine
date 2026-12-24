@@ -5,6 +5,9 @@ import argparse
 import csv
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+import urllib.error
+import urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -75,13 +78,26 @@ def read_painting_manifest(path: Path) -> set[str]:
     return result
 
 
+def check_painting_http(painting: str, timeout: float = 15.0) -> dict:
+    """Confirm the remote PNG with a small ranged request, without downloading it."""
+    url = f"https://azlassets.nagami.moe/JP/painting/{painting}.png"
+    request = urllib.request.Request(url, headers={"Range": "bytes=0-32", "User-Agent": "ALR-076 audit"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            sample = response.read(33)
+            return {"checked": True, "available": response.status in {200, 206} and sample.startswith(b"\x89PNG\r\n\x1a\n"), "status": response.status}
+    except (OSError, urllib.error.URLError, ValueError) as error:
+        return {"checked": True, "available": False, "status": None, "error": str(error)}
+
+
 def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/static-skin-catalog.json",
           dock_path: Path = ROOT / "assets/dock-catalog.json",
           full_path: Path = ROOT / "assets/dock-catalog-full.json",
           metadata_path: Path = ROOT / "assets/dock-source/ships-JP.json",
           spine_path: Path = ROOT / "assets/spine-catalog.json",
           painting_manifest_path: Path = DEFAULT_PAINTING_MANIFEST,
-          output_path: Path = ROOT / "assets/alr076-default-skin-audit.json") -> dict:
+          output_path: Path = ROOT / "assets/alr076-default-skin-audit.json",
+          http_checker=check_painting_http) -> dict:
     rows = parse_jp_rows(lua_path.read_text(encoding="utf-8"))
     static = json.loads(static_path.read_text(encoding="utf-8"))
     dock = json.loads(dock_path.read_text(encoding="utf-8"))
@@ -94,6 +110,13 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
     dynamic_ids.update(str(skin.get("skinId")) for model in spine.get("models", [])
                        for skin in model.get("jpSkins", []) if skin.get("skinId") is not None)
     manifest = read_painting_manifest(painting_manifest_path)
+    full_ship_ids = {str(row["shipId"]) for row in full}
+    paintings = {row.get("painting") for row in rows
+                 if row.get("painting") and str(row.get("ship_group")) in full_ship_ids
+                 and row.get("group_index") == 0}
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        checked = executor.map(http_checker, sorted(paintings))
+        http_results = dict(zip(sorted(paintings), checked))
     records = []
     for dock_row in full:
         ship_id = str(dock_row["shipId"])
@@ -106,26 +129,36 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
         image_path = ROOT / "assets/static-skins/images" / f"{painting}.png" if painting else None
         local_painting = bool(image_path and image_path.is_file())
         source_available = bool(painting and (local_painting or painting.casefold() in manifest))
+        http_result = http_results.get(painting, {"checked": False, "available": False, "status": None}) if painting else {"checked": False, "available": False, "status": None}
         dynamic = bool(base_id and (base_id in dynamic_ids or (static_row and static_row.get("kind") not in {None, "static"})))
         category, category_reason = classify_ship(metadata.get(ship_id), [r for r in rows if str(r.get("ship_group")) == ship_id])
-        if not base or len(matches) != 1 or not static_row:
+        if not base or len(matches) != 1:
+            status = "unknown"
+            status_reason = "JP base row is absent" if not matches else "multiple JP rows have group_index=0"
+        elif not static_row:
             status = "missing_base_skin_record"
+            status_reason = "single confirmed JP base row is absent from static catalog"
         elif dynamic and static_row.get("kind") != "static":
             status = "dynamic_without_static"
+            status_reason = "confirmed base row is registered with Dynamic kind"
         elif not local_painting:
             status = "missing_painting"
+            status_reason = "confirmed base row and static row exist but local painting is absent"
         else:
             status = "fully_prepared"
+            status_reason = "single confirmed JP base row, static row and local painting are present"
         records.append({
             "shipId": ship_id, "dockSkinId": str(dock_row.get("skinId")),
             "dockTemplateId": str(metadata.get(ship_id, {}).get("templateId", dock_row.get("skinId"))),
             "jpBaseSkinId": base_id, "jpBaseMetadata": base, "jpBaseMatchCount": len(matches),
             "dockSkinMatchesBase": bool(base_id and str(dock_row.get("skinId")) == base_id),
             "staticCatalogRegistered": bool(static_row), "localPaintingPath": str(image_path.relative_to(ROOT)).replace("\\", "/") if image_path else None,
-            "localPaintingAvailable": local_painting, "jpPaintingSourceAvailable": source_available,
+            "localPaintingAvailable": local_painting, "jpPaintingManifestAvailable": bool(painting and painting.casefold() in manifest),
+            "jpPaintingHttpChecked": http_result["checked"], "jpPaintingHttpAvailable": http_result["available"],
+            "jpPaintingHttpStatus": http_result.get("status"), "jpPaintingSourceAvailable": bool(http_result["available"]),
             "jpPaintingSourceUrl": f"https://azlassets.nagami.moe/JP/painting/{painting}.png" if painting else None,
             "dynamicModelAvailable": dynamic, "category": category, "categoryEvidence": category_reason,
-            "status": status,
+            "status": status, "statusReason": status_reason,
         })
     statuses = Counter(row["status"] for row in records)
     categories = Counter(row["category"] for row in records)

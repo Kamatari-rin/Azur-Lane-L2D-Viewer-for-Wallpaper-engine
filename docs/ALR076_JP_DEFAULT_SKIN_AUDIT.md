@@ -20,7 +20,9 @@ python tools/audit_jp_default_skins.py
 - `assets/spine-catalog.json`
 - `assets/alr071-hashes-painting.csv`
 
-Базовый skinId выбирается только по единственному JP row с `group_index=0`. Неоднозначный или отсутствующий такой row не угадывается.
+Базовый skinId выбирается только по единственному JP row с `group_index=0`. Неоднозначный или отсутствующий такой row не угадывается и получает статус `unknown` с полем `statusReason`. Статус `missing_base_skin_record` используется только когда единственный подтверждённый JP base row отсутствует в static catalog.
+
+Painting evidence разделена на `localPaintingAvailable`, `jpPaintingManifestAvailable`, `jpPaintingHttpChecked` и `jpPaintingHttpAvailable`. HTTP-проверка выполняется ranged-запросом первых 33 байт PNG. Наличие локального файла или MuMu manifest само по себе не считается подтверждением HTTP source.
 
 ## Итоги
 
@@ -46,7 +48,7 @@ python tools/audit_jp_default_skins.py
 | Коллаборации | 93 | 93 | 0 | 0 |
 | Special | 0 | 0 | 0 | 0 |
 
-Категории взяты из текущего JP Dock metadata. PR/DR подтверждается одновременными `handbookType=2` и `sources` с `RESEARCH`. META подтверждается одновременными `handbookType=3` и `nationality=97`, имя может не содержать маркер META. Collaboration подтверждается `handbookType=1` и наличием nationality. Категория special не присваивается по диапазону ID. Если metadata конфликтует или не содержит подтверждения, генератор возвращает unknown с причиной. В текущих 913 строках таких случаев нет.
+Категории взяты из текущего JP Dock metadata. PR/DR подтверждается одновременными `handbookType=2` и `sources` с `RESEARCH`. META подтверждается одновременными `handbookType=3` и `nationality=97`, имя может не содержать маркер META. Collaboration подтверждается `handbookType=1` и наличием nationality. Категория special не присваивается по диапазону ID. Поэтому 93 collaboration означает результат этой metadata классификации и не доказывает отсутствие special или event characters. Если metadata конфликтует или не содержит подтверждения, генератор возвращает unknown с причиной. В текущих 913 строках таких случаев нет.
 
 ## Проблемные записи
 
