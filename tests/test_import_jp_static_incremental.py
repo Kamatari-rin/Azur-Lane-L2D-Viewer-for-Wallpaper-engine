@@ -35,9 +35,13 @@ class IncrementalStaticImportTests(unittest.TestCase):
                 {"id": 101, "ship_group": 10, "name": "New", "painting": "new_paint", "skin_type": 0, "spine_use_live2d": 0},
                 {"id": 102, "ship_group": 10, "name": "Other", "painting": "other_paint", "skin_type": 0, "spine_use_live2d": 0},
                 {"id": 103, "ship_group": 11, "name": "Dynamic", "painting": "dynamic", "skin_type": 2, "spine_use_live2d": 0},
+                {"id": 105, "ship_group": 12, "name": "Skin name must not become ship name", "painting": "new_group", "skin_type": 0, "spine_use_live2d": 0},
             ], "changedSkins": []},
         }), encoding="utf-8")
-        self.dock.write_text(json.dumps({"ships": [{"groupId": 10}]}), encoding="utf-8")
+        self.dock.write_text(json.dumps({"ships": [
+            {"groupId": 10, "name": "Dock ship"},
+            {"groupId": 12, "name": "Confirmed Dock ship"},
+        ]}), encoding="utf-8")
         self.catalog.write_text(json.dumps({"schemaVersion": 1, "ships": [{
             "shipId": "10", "name": "Ship", "skins": [{
                 "skinId": "100", "kind": "live2d", "voices": [{"cue": "restored.wav"}],
@@ -92,6 +96,80 @@ class IncrementalStaticImportTests(unittest.TestCase):
                 importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
                                          dock_metadata_path=self.dock, receipt_path=self.receipt)
         self.assertEqual(self.catalog.read_bytes(), before)
+
+    def test_invalid_painting_cannot_escape_image_directory(self):
+        for painting in ("../outside", "nested/name", "nested\\name", "bad space", "bad?.png"):
+            plan = {"status": "ready", "changes": {"newSkins": [{
+                "id": 106, "ship_group": 10, "painting": painting, "skin_type": 0,
+                "spine_use_live2d": 0}], "changedSkins": []}}
+            self.plan.write_text(json.dumps(plan), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "painting"):
+                importer.import_selected(("106",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                         dock_metadata_path=self.dock, receipt_path=self.receipt)
+            self.assertFalse((self.root / "outside.png").exists())
+
+    def test_write_catalog_and_receipt_failures_restore_previous_state(self):
+        image = png_bytes()
+        catalog_before = self.catalog.read_bytes()
+
+        def write_then_fail(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            raise OSError("png disk full")
+
+        with patch.object(importer, "request_bytes", return_value=image), patch.object(
+            importer, "write_bytes_atomic", side_effect=write_then_fail
+        ):
+            with self.assertRaisesRegex(OSError, "png disk full"):
+                importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                         dock_metadata_path=self.dock, receipt_path=self.receipt)
+        self.assertEqual(self.catalog.read_bytes(), catalog_before)
+        self.assertFalse((self.root / "assets/static-skins/images/new_paint.png").exists())
+        self.assertFalse(self.receipt.exists())
+
+        with patch.object(importer, "request_bytes", return_value=image), patch.object(
+            importer, "atomic_json_write", side_effect=OSError("catalog disk full")
+        ):
+            with self.assertRaisesRegex(OSError, "catalog disk full"):
+                importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                         dock_metadata_path=self.dock, receipt_path=self.receipt)
+        self.assertEqual(self.catalog.read_bytes(), catalog_before)
+        self.assertFalse((self.root / "assets/static-skins/images/new_paint.png").exists())
+
+        real_json_write = importer.atomic_json_write
+
+        def fail_receipt(path, payload):
+            if path == self.receipt:
+                raise OSError("receipt disk full")
+            return real_json_write(path, payload)
+
+        with patch.object(importer, "request_bytes", return_value=image), patch.object(
+            importer, "atomic_json_write", side_effect=fail_receipt
+        ):
+            with self.assertRaisesRegex(OSError, "receipt disk full"):
+                importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                         dock_metadata_path=self.dock, receipt_path=self.receipt)
+        self.assertEqual(self.catalog.read_bytes(), catalog_before)
+        self.assertFalse((self.root / "assets/static-skins/images/new_paint.png").exists())
+
+    def test_receipt_accumulates_multiple_successful_batches(self):
+        image = png_bytes()
+        with patch.object(importer, "request_bytes", return_value=image):
+            importer.import_selected(("101",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                     dock_metadata_path=self.dock, receipt_path=self.receipt)
+            result = importer.import_selected(("102",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                              dock_metadata_path=self.dock, receipt_path=self.receipt)
+        self.assertEqual({record["skinId"] for record in result["records"]}, {"101", "102"})
+        self.assertEqual(len(result["batches"]), 2)
+        self.assertEqual(result["downloadedCount"], 2)
+
+    def test_new_ship_group_uses_confirmed_dock_name(self):
+        with patch.object(importer, "request_bytes", return_value=png_bytes()):
+            importer.import_selected(("105",), apply=True, plan_path=self.plan, catalog_path=self.catalog,
+                                     dock_metadata_path=self.dock, receipt_path=self.receipt)
+        catalog = json.loads(self.catalog.read_text(encoding="utf-8"))
+        ship = next(row for row in catalog["ships"] if row["shipId"] == "12")
+        self.assertEqual(ship["name"], "Confirmed Dock ship")
 
     def test_rejects_dynamic_and_unconfirmed_dock_ship(self):
         with self.assertRaisesRegex(ValueError, "dynamic"):
