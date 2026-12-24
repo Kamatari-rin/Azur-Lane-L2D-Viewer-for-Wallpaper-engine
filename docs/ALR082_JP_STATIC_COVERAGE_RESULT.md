@@ -58,7 +58,7 @@ Dynamic without static skinId
 
 ## Integrity and checks
 
-После каждого apply проверялись receipt, catalog, локальные PNG и отсутствие pending journal. Все 100 receipt records валидированы через ALR-078, все 100 PNG проходят alid_image, все 100 catalog imagePath/imageSha256 совпадают с receipt. В конце lock и pending journal отсутствуют. Voices, WAV, Dock portraits, Cubism/Spine/DualForm и существующие ship metadata не изменялись. Новые Dock cards не добавлялись.
+После каждого apply проверялись receipt, catalog, локальные PNG и отсутствие pending journal. Все 100 receipt records валидированы через ALR-078, все 100 PNG проходят valid_image, все 100 catalog imagePath/imageSha256 совпадают с receipt. В конце lock и pending journal отсутствуют. Voices, WAV, Dock portraits, Cubism/Spine/DualForm и существующие ship metadata не изменялись. Новые Dock cards не добавлялись.
 
 - полный Python suite — 115 тестов
 - `git diff --check`
