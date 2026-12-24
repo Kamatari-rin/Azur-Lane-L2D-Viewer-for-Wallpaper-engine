@@ -2,7 +2,25 @@
 
 Аудит выполнен от `origin/main` после merge PR #35. Проверены 913 групп из `assets/dock-catalog-full.json` по JP `ship_skin_template` Lua ревизии `4092fb2e3c78721da27b52863d8fd257c828d726`. Для каждого shipId выбран ровно один ряд с `group_index=0`. Различие между Dock `templateId` и JP base `skinId` сохранено как отдельное поле и само по себе не классифицировалось как ошибка.
 
-Машинные данные находятся в [assets/alr076-default-skin-audit.json](../assets/alr076-default-skin-audit.json). Исходные Viewer каталоги и игровые ресурсы не изменялись.
+Машинные данные находятся в ignored [assets/alr076-default-skin-audit.json](../assets/alr076-default-skin-audit.json). Генератор находится в [tools/audit_jp_default_skins.py](../tools/audit_jp_default_skins.py). Исходные Viewer каталоги и игровые ресурсы не изменялись.
+
+## Воспроизводимый запуск
+
+```powershell
+python tools/audit_jp_default_skins.py
+```
+
+Команда читает локальные входные файлы и перезаписывает только ignored `assets/alr076-default-skin-audit.json`. Она не скачивает изображения и не изменяет входные каталоги. Необходимые входные файлы:
+
+- `assets/alr076-current-jp-ship-skin-template.lua`
+- `assets/static-skin-catalog.json`
+- `assets/dock-catalog.json`
+- `assets/dock-catalog-full.json`
+- `assets/dock-source/ships-JP.json`
+- `assets/spine-catalog.json`
+- `assets/alr071-hashes-painting.csv`
+
+Базовый skinId выбирается только по единственному JP row с `group_index=0`. Неоднозначный или отсутствующий такой row не угадывается.
 
 ## Итоги
 
@@ -25,10 +43,10 @@
 | Обычные корабли | 704 | 666 | 31 | 7 |
 | META | 69 | 59 | 10 | 0 |
 | PR/DR | 47 | 45 | 2 | 0 |
-| Коллаборации | 62 | 62 | 0 | 0 |
-| Special | 31 | 27 | 4 | 0 |
+| Коллаборации | 93 | 93 | 0 | 0 |
+| Special | 0 | 0 | 0 | 0 |
 
-Категории взяты из текущего JP Dock metadata. `handbookType=2` означает research PR/DR, `handbookType=3` означает META, `handbookType=1` означает collaboration. Special выделены по ID диапазонам event character. Неопределённых групп в проверенном наборе нет.
+Категории взяты из текущего JP Dock metadata. PR/DR подтверждается одновременными `handbookType=2` и `sources` с `RESEARCH`. META подтверждается одновременными `handbookType=3` и `nationality=97`, имя может не содержать маркер META. Collaboration подтверждается `handbookType=1` и наличием nationality. Категория special не присваивается по диапазону ID. Если metadata конфликтует или не содержит подтверждения, генератор возвращает unknown с причиной. В текущих 913 строках таких случаев нет.
 
 ## Проблемные записи
 
@@ -47,3 +65,7 @@ Dynamic без static
 ## Безопасный следующий этап
 
 Сначала подготовить адресные static rows только для 47 перечисленных skinId, используя проверенные JP Lua metadata и локальную схему merge с сохранением voices и Dynamic mappings. После этого повторить read-only аудит и отдельно рассмотреть семь Dynamic base rows. Массовая загрузка изображений и изменения Viewer каталогов для этого этапа не требуются.
+
+## Сравнение с предыдущим запуском
+
+Покрытие осталось `859 fully prepared`, `47 missing base skin records` и `7 dynamic without static`. Распределение категорий изменилось с 62 collaboration и 31 special на 93 collaboration и 0 special. Причина в том, что прежний отчёт использовал ID диапазон для special. Локальные JP Dock metadata для этих 31 групп содержат `handbookType=1`, поэтому новый генератор классифицирует их как collaboration.
