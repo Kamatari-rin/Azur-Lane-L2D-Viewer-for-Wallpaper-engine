@@ -32,9 +32,62 @@ DEFAULT_CATALOG = ROOT / "assets/static-skin-catalog.json"
 DEFAULT_DOCK_METADATA = ROOT / "assets/dock-source/ships-JP.json"
 DEFAULT_RECEIPT = ROOT / "assets/alr080-static-import-receipt.json"
 DEFAULT_RUN_SUMMARY = ROOT / "assets/alr080-static-run-summary.json"
+DEFAULT_LOCK = ROOT / "assets/alr-static-import.lock"
 MAX_PILOT_SKINS = 20
 IMAGE_DIRECTORY = Path("assets/static-skins/images")
 PAINTING_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+class ProcessLock:
+    def __init__(self, path: Path):
+        self.path = path
+        self.acquired = False
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(2):
+            try:
+                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    payload = json.loads(self.path.read_text(encoding="utf-8"))
+                    pid = int(payload.get("pid"))
+                except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+                    raise RuntimeError(f"static importer lock is invalid: {self.path}") from error
+                if _pid_alive(pid):
+                    raise RuntimeError(f"static importer is already running with pid {pid}")
+                self.path.unlink()
+                continue
+            try:
+                payload = {"pid": os.getpid(), "startedAt": datetime.now(timezone.utc).isoformat()}
+                os.write(descriptor, json.dumps(payload).encode("utf-8"))
+            finally:
+                os.close(descriptor)
+            self.acquired = True
+            return
+        raise RuntimeError(f"could not acquire static importer lock: {self.path}")
+
+    def release(self) -> None:
+        if self.acquired:
+            self.path.unlink(missing_ok=True)
+            self.acquired = False
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, _type, _value, _traceback):
+        self.release()
 
 
 def read_json(path: Path, label: str):
@@ -346,7 +399,23 @@ def import_selected(
     receipt_path: Path = DEFAULT_RECEIPT,
     source_validator=None,
     run_summary_path: Path = DEFAULT_RUN_SUMMARY,
+    lock_path: Path = DEFAULT_LOCK,
+    lock_acquired: bool = False,
 ) -> dict:
+    if apply and not lock_acquired:
+        with ProcessLock(lock_path):
+            return import_selected(
+                skin_ids,
+                apply=True,
+                plan_path=plan_path,
+                catalog_path=catalog_path,
+                dock_metadata_path=dock_metadata_path,
+                receipt_path=receipt_path,
+                source_validator=source_validator,
+                run_summary_path=run_summary_path,
+                lock_path=lock_path,
+                lock_acquired=True,
+            )
     if not skin_ids:
         raise ValueError("--skin-ids requires at least one skin ID")
     if len(skin_ids) > MAX_PILOT_SKINS:
@@ -550,16 +619,19 @@ def main() -> int:
     parser.add_argument("--dock-metadata", type=Path, default=DEFAULT_DOCK_METADATA)
     parser.add_argument("--receipt", type=Path, default=DEFAULT_RECEIPT)
     parser.add_argument("--run-summary", type=Path, default=DEFAULT_RUN_SUMMARY)
+    parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     args = parser.parse_args()
     if args.recover:
-        recover_pending_transaction(args.receipt, args.catalog)
+        with ProcessLock(args.lock):
+            recover_pending_transaction(args.receipt, args.catalog)
         print(json.dumps({"status": "recovered", "receipt": str(args.receipt)}, ensure_ascii=False, sort_keys=True))
         return 0
     if not args.skin_ids:
         parser.error("--skin-ids is required unless --recover is used")
     result = import_selected(tuple(args.skin_ids), apply=args.apply, plan_path=args.plan,
                              catalog_path=args.catalog, dock_metadata_path=args.dock_metadata,
-                             receipt_path=args.receipt, run_summary_path=args.run_summary)
+                             receipt_path=args.receipt, run_summary_path=args.run_summary,
+                             lock_path=args.lock)
     summary = {key: result.get(key, 0) for key in ("status", "downloadedCount", "reusedCount")}
     summary["failedCount"] = len(result.get("failed", []))
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
