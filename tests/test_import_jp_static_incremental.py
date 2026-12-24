@@ -83,6 +83,8 @@ class IncrementalStaticImportTests(unittest.TestCase):
         self.assertEqual(old["voices"], [{"cue": "restored.wav"}])
         self.assertEqual(old["animationPrefab"], "spine-model")
         self.assertEqual(old["metadataStatus"], "recovered")
+        ship = next(row for row in catalog["ships"] if row["shipId"] == "10")
+        self.assertEqual(ship["name"], "Ship")
 
     def test_network_error_and_corrupt_image_leave_catalog_untouched(self):
         before = self.catalog.read_bytes()
