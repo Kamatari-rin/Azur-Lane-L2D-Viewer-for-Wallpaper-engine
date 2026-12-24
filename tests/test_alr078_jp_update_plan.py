@@ -71,6 +71,43 @@ class Alr078PlanTests(unittest.TestCase):
         self.assertEqual(change["before"]["painting"], "old")
         self.assertEqual(change["after"]["painting"], "new-painting")
 
+    def test_baseline_lifecycle_a_to_b_accept_b_to_b_to_c(self):
+        baseline = self.root / "baseline.json"
+        output = self.root / "plan.json"
+        (self.root / "dock.json").write_text("[]", encoding="utf-8")
+        def source(path, records):
+            path.write_text(json.dumps(records), encoding="utf-8")
+            return path
+        source_a = source(self.root / "a.json", {"100": {"id": 100, "ship_group": 10}, "101": {"id": 101, "ship_group": 10}})
+        source_b = source(self.root / "b.json", {"100": {"id": 100, "ship_group": 10}, "101": {"id": 101, "ship_group": 10}, "200": {"id": 200, "ship_group": 20}})
+        source_c = source(self.root / "c.json", {"100": {"id": 100, "ship_group": 10}, "101": {"id": 101, "ship_group": 10}, "200": {"id": 200, "ship_group": 20}, "300": {"id": 300, "ship_group": 30}})
+        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_a, dock_path=self.root / "dock.json")
+        self.assertFalse(baseline.exists())
+        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, dock_path=self.root / "dock.json")
+        self.assertEqual(json.loads(output.read_text())["counts"]["newSkins"], 1)
+        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, dock_path=self.root / "dock.json")
+        self.assertTrue(baseline.exists())
+        accepted = json.loads(baseline.read_text())
+        self.assertEqual(set(accepted["records"]), {"100", "101", "200"})
+        same = planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, dock_path=self.root / "dock.json")
+        self.assertEqual(same["counts"]["newSkins"], 0)
+        future = planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_c, dock_path=self.root / "dock.json")
+        self.assertEqual(future["counts"]["newSkins"], 1)
+
+    def test_source_file_is_reproducible_and_old_missing_inventory_is_dock_scoped(self):
+        source = self.root / "source.json"
+        source.write_text(json.dumps({"records": {"100": {"id": 100, "ship_group": 10}, "999": {"id": 999, "ship_group": 999}}}), encoding="utf-8")
+        dock = self.root / "dock.json"
+        dock.write_text(json.dumps([{"shipId": "10"}]), encoding="utf-8")
+        plan = planner.build_plan(self.previous, self.root / "plan.json", source_file=source, dock_path=dock)
+        self.assertTrue(plan["oldJpSkinsMissingFromLocalLibrary"])
+        self.assertTrue(all(item["shipId"] == "10" for item in plan["oldJpSkinsMissingFromLocalLibrary"]))
+        self.assertNotIn("999", [item["shipId"] for item in plan["oldJpSkinsMissingFromLocalLibrary"]])
+
+    def test_mixed_numeric_and_text_ids_have_deterministic_sorting(self):
+        result = planner.compare_snapshots({}, {"10": {"id": 10, "ship_group": 1}, "A": {"id": "A", "ship_group": 2}})
+        self.assertEqual([row["id"] for row in result["newSkins"]], [10, "A"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,11 @@
 python tools/plan_jp_library_update.py
 ```
 
-Параметры `--previous` и `--output` позволяют указать другой snapshot или файл плана. Повторный запуск с теми же входами детерминированен и не изменяет Viewer catalogs, `assets/jp-library` или игровые ресурсы.
+Параметры `--previous`, `--baseline` и `--output` позволяют указать snapshot, принятый baseline и файл плана. Новая ревизия никогда не принимается автоматически. После подтверждённого импорта её можно явно продвинуть командой с `--accept`.
+
+Lifecycle проверяется последовательностью A → B → `--accept` B → B → C. До `--accept` B baseline остаётся A, после него повторный B не показывает изменений, а C показывает только новые записи относительно B.
+
+Для полностью офлайн сравнения используйте `--source-file path.json`. Файл может быть обычным JP metadata object или объектом `{ "source": {...}, "records": {...} }`. Смешанные numeric/text ID сортируются детерминированно числовые ID перед текстовыми.
 
 Текущие входы:
 
@@ -16,10 +20,11 @@ python tools/plan_jp_library_update.py
 - AzurLaneData JP `ShareCfg/ship_skin_template.json` на revision из GitHub API
 - `assets/static-skin-catalog.json`
 - `assets/jp-library/manifest.json`, если он существует
+- `assets/alr078-jp-library-baseline.json`, если baseline уже был явно принят
 
 План фиксирует revision, URL, число записей и SHA-256 полученного metadata JSON. Он содержит новые ship groups, новые skinId, изменения существующих записей с парами `before`/`after` и исчезнувшие skinId. Для новых и изменённых записей указывается, зарегистрирована ли пара shipId/skinId в локальной библиотеке.
 
-При недоступном или некорректном источнике генератор создаёт план со статусом `source_unavailable`, причиной ошибки и пустым списком изменений. Он не выдаёт такой результат за успешное сравнение. Неоднозначные записи metadata сохраняются как изменения исходных JSON без угадывания соответствия.
+При недоступном или некорректном источнике последний успешный JSON-план не перезаписывается. Ошибка сохраняется отдельно в `assets/alr078-jp-library-update-plan.error.json`. Неоднозначные записи metadata останавливают сравнение с диагностикой. План содержит inventory старых JP skin records, отсутствующих в локальной библиотеке, ограниченный ship groups из `assets/dock-catalog-full.json`.
 
 ## Проверка текущих данных
 
