@@ -173,7 +173,7 @@ def _validate_pending_transaction(receipt_path: Path, catalog_path: Path) -> tup
     return journal, entries
 
 
-def pending_transaction_diagnostic(receipt_path: Path, catalog_path: Path) -> dict:
+def pending_transaction_diagnostic(receipt_path: Path, catalog_path: Path = DEFAULT_CATALOG) -> dict:
     journal_path = transaction_path(receipt_path)
     if not journal_path.is_file():
         return {"present": False, "path": str(journal_path)}
@@ -185,7 +185,7 @@ def pending_transaction_diagnostic(receipt_path: Path, catalog_path: Path) -> di
         return {"present": True, "path": str(journal_path), "valid": False, "error": str(error)}
 
 
-def recover_pending_transaction(receipt_path: Path, catalog_path: Path) -> None:
+def recover_pending_transaction(receipt_path: Path, catalog_path: Path = DEFAULT_CATALOG) -> None:
     journal_path = transaction_path(receipt_path)
     if not journal_path.is_file():
         return
@@ -354,6 +354,8 @@ def import_selected(
     normalized = tuple(str(value) for value in skin_ids)
     if len(set(normalized)) != len(normalized):
         raise ValueError("--skin-ids must be unique")
+    if _resolved(run_summary_path) == _resolved(receipt_path):
+        raise ValueError("run-summary must be separate from receipt")
 
     pending_diagnostic = pending_transaction_diagnostic(receipt_path, catalog_path)
     if apply:
