@@ -19,6 +19,7 @@ class Alr078PlanTests(unittest.TestCase):
         self.static.write_text(json.dumps({"ships": [{"shipId": "10", "skins": [{"skinId": "101"}]}]}), encoding="utf-8")
         self.manifest = self.root / "manifest.json"
         self.manifest.write_text(json.dumps({"skins": [{"shipId": "10", "skinId": "100"}]}), encoding="utf-8")
+        (self.root / "dock.json").write_text("[]", encoding="utf-8")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -85,7 +86,9 @@ class Alr078PlanTests(unittest.TestCase):
         self.assertFalse(baseline.exists())
         planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, dock_path=self.root / "dock.json")
         self.assertEqual(json.loads(output.read_text())["counts"]["newSkins"], 1)
-        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, dock_path=self.root / "dock.json")
+        imported = self.root / "imported.json"
+        imported.write_text(json.dumps({"skinIds": [200]}), encoding="utf-8")
+        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, imported_ids_path=imported, dock_path=self.root / "dock.json")
         self.assertTrue(baseline.exists())
         accepted = json.loads(baseline.read_text())
         self.assertEqual(set(accepted["records"]), {"100", "101", "200"})
@@ -93,6 +96,14 @@ class Alr078PlanTests(unittest.TestCase):
         self.assertEqual(same["counts"]["newSkins"], 0)
         future = planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_c, dock_path=self.root / "dock.json")
         self.assertEqual(future["counts"]["newSkins"], 1)
+
+    def test_accept_without_import_confirmation_does_not_promote(self):
+        baseline = self.root / "baseline.json"
+        source = self.root / "source.json"
+        source.write_text(json.dumps({"100": {"id": 100, "ship_group": 10}, "300": {"id": 300, "ship_group": 30}}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "imported-ids"):
+            planner.build_plan(self.previous, self.root / "plan.json", baseline_path=baseline, source_file=source, accept=True, dock_path=self.root / "dock.json")
+        self.assertFalse(baseline.exists())
 
     def test_source_file_is_reproducible_and_old_missing_inventory_is_dock_scoped(self):
         source = self.root / "source.json"
@@ -107,6 +118,14 @@ class Alr078PlanTests(unittest.TestCase):
     def test_mixed_numeric_and_text_ids_have_deterministic_sorting(self):
         result = planner.compare_snapshots({}, {"10": {"id": 10, "ship_group": 1}, "A": {"id": "A", "ship_group": 2}})
         self.assertEqual([row["id"] for row in result["newSkins"]], [10, "A"])
+
+    def test_new_skin_only_in_current_lua_is_detected(self):
+        lua = self.root / "current.lua"
+        lua.write_text('_G.pg.base.ship_skin_template[300] = {\n id = 300,\n ship_group = 30,\n group_index = 0,\n name = "New",\n painting = "new",\n prefab = "new",\n skin_type = -1,\n}\n', encoding="utf-8")
+        current, source = planner.load_source_file(lua)
+        result = planner.compare_snapshots(planner.load_snapshot(self.previous), current)
+        self.assertEqual([row["id"] for row in result["newSkins"]], [300])
+        self.assertEqual(source["mode"], "lua-source-file")
 
 
 if __name__ == "__main__":
