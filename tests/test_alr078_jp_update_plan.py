@@ -87,8 +87,11 @@ class Alr078PlanTests(unittest.TestCase):
         planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, dock_path=self.root / "dock.json")
         self.assertEqual(json.loads(output.read_text())["counts"]["newSkins"], 1)
         imported = self.root / "imported.json"
-        imported.write_text(json.dumps({"skinIds": [200]}), encoding="utf-8")
-        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, imported_ids_path=imported, dock_path=self.root / "dock.json")
+        prepared = self.root / "prepared" / "200.png"
+        prepared.parent.mkdir(); prepared.write_bytes(b"prepared")
+        self.static.write_text(json.dumps({"ships": [{"shipId": "10", "skins": [{"skinId": "101"}]}, {"shipId": "20", "skins": [{"skinId": "200", "imagePath": str(prepared)}]}]}), encoding="utf-8")
+        imported.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": str(prepared)}]}), encoding="utf-8")
+        planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source_b, accept=True, import_receipt_path=imported, static_path=self.static, dock_path=self.root / "dock.json")
         self.assertTrue(baseline.exists())
         accepted = json.loads(baseline.read_text())
         self.assertEqual(set(accepted["records"]), {"100", "101", "200"})
@@ -101,9 +104,32 @@ class Alr078PlanTests(unittest.TestCase):
         baseline = self.root / "baseline.json"
         source = self.root / "source.json"
         source.write_text(json.dumps({"100": {"id": 100, "ship_group": 10}, "300": {"id": 300, "ship_group": 30}}), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "imported-ids"):
+        with self.assertRaisesRegex(RuntimeError, "import-receipt"):
             planner.build_plan(self.previous, self.root / "plan.json", baseline_path=baseline, source_file=source, accept=True, dock_path=self.root / "dock.json")
         self.assertFalse(baseline.exists())
+
+    def test_fabricated_and_partial_receipts_fail_atomically(self):
+        baseline = self.root / "baseline.json"; output = self.root / "plan.json"
+        output.write_text(json.dumps({"status": "ready", "marker": "previous"}), encoding="utf-8")
+        source = self.root / "source.json"
+        source.write_text(json.dumps({"100": {"id": 100, "ship_group": 10}, "200": {"id": 200, "ship_group": 20}, "300": {"id": 300, "ship_group": 30}}), encoding="utf-8")
+        receipt = self.root / "receipt.json"
+        receipt.write_text(json.dumps({"records": [{"shipId": "20", "skinId": "200", "preparedResourcePath": "missing.png"}]}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "invalid import receipt"):
+            planner.build_plan(self.previous, output, baseline_path=baseline, source_file=source, accept=True, import_receipt_path=receipt, dock_path=self.root / "dock.json")
+        self.assertEqual(json.loads(output.read_text())["marker"], "previous")
+        self.assertFalse(baseline.exists())
+
+    def test_fabricated_skin_id_and_corrupt_local_input_are_diagnostic(self):
+        receipt = self.root / "receipt.json"
+        receipt.write_text(json.dumps({"records": [{"shipId": "99", "skinId": "999", "preparedResourcePath": "x"}]}), encoding="utf-8")
+        source = self.root / "source.json"
+        source.write_text(json.dumps({"100": {"id": 100, "ship_group": 10}}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "not an exact current JP record"):
+            planner.build_plan(self.previous, self.root / "plan.json", source_file=source, accept=True, import_receipt_path=receipt, static_path=self.static, dock_path=self.root / "dock.json")
+        self.static.write_text("{broken", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "corrupt local static catalog"):
+            planner.build_plan(self.previous, self.root / "plan.json", source_file=source, static_path=self.static, dock_path=self.root / "dock.json")
 
     def test_source_file_is_reproducible_and_old_missing_inventory_is_dock_scoped(self):
         source = self.root / "source.json"

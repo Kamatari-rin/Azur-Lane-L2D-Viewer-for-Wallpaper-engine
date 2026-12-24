@@ -14,7 +14,7 @@ Lifecycle проверяется последовательностью A → B 
 
 Для полностью офлайн сравнения используйте `--source-file path.json` или `.lua`. Lua разбирается тем же JP `ship_skin_template` форматом, который использовался в ALR-076. Файл JSON может быть обычным JP metadata object или объектом `{ "source": {...}, "records": {...} }`. Смешанные numeric/text ID сортируются детерминированно, числовые ID перед текстовыми.
 
-`--accept` требует `--imported-ids imported.json`, где перечислены skinId, фактически подтверждённые импортёром. Без этого подтверждения baseline не изменяется. При частичном подтверждении остальные pending skins остаются pending при следующем запуске.
+`--accept` требует `--import-receipt imported.json`. Receipt должен содержать `records` с точными `shipId`, `skinId` и `preparedResourcePath`. Генератор проверяет exact JP row, static catalog row и существующий подготовленный файл, поэтому одного списка ID недостаточно. При частичном подтверждении остальные pending skins остаются pending при следующем запуске. Невалидный receipt не изменяет baseline и успешный plan.
 
 Текущие входы:
 
@@ -30,6 +30,6 @@ Lifecycle проверяется последовательностью A → B 
 
 ## Проверка текущих данных
 
-На актуальном JP Lua источнике AzurLaneLuaScripts ревизии `52da82435af1235b8b6be0e5debec5dfc75896be` получено 2 924 skin records. Нормализованное сравнение с ALR-071 snapshot обнаружило 95 новых ship groups, 208 новых skinId, 9 изменений существующих scalar metadata и 0 удалённых skinId. Ранее использованный AzurLaneData JSON revision `4cca5c2437007b62d30a6235fcfc0c0203231378` содержит исторический срез и не используется как единственная проверка обновлений. Полные значения, SHA-256 и точные ID находятся в ignored JSON плане.
+На актуальном JP Lua источнике AzurLaneLuaScripts ревизии `52da82435af1235b8b6be0e5debec5dfc75896be` получено 2 924 skin records. Нормализованное сравнение с историческим ALR-071 snapshot обнаружило 95 новых ship groups, 208 новых skinId, 9 изменений существующих scalar metadata и 0 удалённых skinId. Эти 208 и 95 описывают разницу относительно исторического snapshot, а не обязательно обновления, появившиеся сегодня. Ранее использованный AzurLaneData JSON revision `4cca5c2437007b62d30a6235fcfc0c0203231378` содержит исторический срез и не используется как единственная проверка обновлений. Новые группы получают `dockVerification=verified` только при наличии актуальной локальной Dock metadata, иначе `unverified`.
 
 Inventory ALR-078 показывает старые JP skin records, отсутствующие в локальной библиотеке, в пределах подтверждённого Dock scope. Это inventory обновления каталога. Он не равен проблемам покрытия ALR-076, где отдельно проверялись 47 отсутствующих static base rows и 7 Dynamic-only base rows для Dock group_index=0. ALR-078 сравнивает весь normalized JP skin snapshot, а ALR-076 проверял локальное представление стандартных Dock base skins.
