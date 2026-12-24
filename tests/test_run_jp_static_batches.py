@@ -193,6 +193,29 @@ class StaticBatchRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(len(report_writes), 3)
         self.assertEqual(report_writes[0]["completedBatches"], 1)
         self.assertEqual(report_writes[1]["completedBatches"], 2)
+        self.assertEqual(report_writes[-1]["runs"][-1]["importedCount"], 25)
+
+    def test_report_keeps_aggregated_runs_after_retry_invocation(self):
+        previous = {"schemaVersion": 1, "status": "partial", "runs": [{
+            "sourceRevision": "a" * 40, "selectedSkinIds": ["101"],
+            "importedCount": 0, "reusedCount": 0, "failedCount": 1,
+            "failed": [{"skinId": "101", "error": "offline"}],
+        }]}
+        self.report.write_text(json.dumps(previous), encoding="utf-8")
+
+        def fake(ids, **kwargs):
+            return {"status": "imported", "sourceRevision": "a" * 40,
+                    "records": [{"skinId": ids[0], "status": "downloaded"}], "failed": []}
+
+        with patch.object(runner.importer, "import_selected", side_effect=fake):
+            result = runner.run_batches(apply=True, max_skins=1, skin_ids=("101",),
+                                        plan_path=self.plan, catalog_path=self.catalog,
+                                        dock_metadata_path=self.dock, receipt_path=self.receipt,
+                                        report_path=self.report, lock_path=self.lock,
+                                        source_validator=lambda _plan, _rows: "a" * 40)
+        self.assertEqual(len(result["runs"]), 2)
+        self.assertEqual(result["runs"][0]["failedCount"], 1)
+        self.assertEqual(result["runs"][1]["importedCount"], 1)
 
 
 if __name__ == "__main__":
