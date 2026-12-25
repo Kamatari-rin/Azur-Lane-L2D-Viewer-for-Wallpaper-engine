@@ -21,7 +21,7 @@ function makeViewer(storage = new Map()) {
     };
     const context = { window: { DockCatalog, addEventListener() {} }, document, localStorage, PIXI: { utils: {} } };
     const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + '\nObject.create(Viewer.prototype)', context);
+    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(Viewer.prototype), Viewer })', context);
     Object.assign(viewer, {
         dockCatalog: [],
         viewerGeneration: 0,
@@ -44,7 +44,7 @@ function makeViewer(storage = new Map()) {
         stopSpinePainting() {},
         setSpineAnimationEnabled(enabled) { this.startedWith = enabled; },
     });
-    return { viewer, nodes, storage };
+    return { viewer, Viewer, nodes, storage };
 }
 
 function makeDualViewer(storage = new Map([['spineAnimationEnabled_9600032', 'false']])) {
@@ -107,6 +107,61 @@ test('only Laffey 131172 is classified as a Spine skin', () => {
     assert.equal(skins.find(skin => skin.skinId === '131172').mode, 'spine');
     assert.equal(skins.find(skin => skin.skinId === '131171').mode, 'static');
     assert.equal(viewer.unifiedSkinsForShip('10118').length, 0);
+});
+
+test('the seven Dynamic base skin IDs remain one catalog row with a Static fallback', () => {
+    const { viewer } = makeViewer();
+    const cases = [
+        ['10117', '101170'], ['20121', '201210'], ['30105', '301050'],
+        ['30116', '301160'], ['31201', '312010'], ['31702', '317020'],
+        ['40123', '401230'],
+    ];
+    viewer.staticSkinCatalog = cases.map(([shipId, skinId]) => ({
+        shipId,
+        skins: [{ skinId, name: 'Base', isDefault: true, imageAvailable: true,
+            imagePath: `assets/static-skins/images/${skinId}.png`,
+            staticFallback: true, voices: [{ key: 'main_1', text: 'JP line' }] }],
+    }));
+    viewer.dockCatalog = cases.map(([shipId, skinId]) => ({
+        shipId, skinId, displayName: 'Dynamic base', folder: `dynamic_${skinId}`,
+    }));
+
+    for (const [shipId, skinId] of cases) {
+        const rows = viewer.unifiedSkinsForShip(shipId);
+        assert.equal(rows.length, 1, `duplicate row for ${skinId}`);
+        assert.equal(rows[0].skinId, skinId);
+        assert.equal(rows[0].mode, 'dual');
+        assert.equal(rows[0].staticFallback, true);
+        assert.deepEqual(Array.from(rows[0].voices, voice => voice.key), ['main_1']);
+    }
+});
+
+test('a Dynamic base skin can switch to Static and back without changing its skinId', async () => {
+    const { viewer, Viewer, nodes, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '10117', skins: [{
+        skinId: '101170', name: 'Base', isDefault: true, imageAvailable: true,
+        imagePath: 'assets/static-skins/images/lafei.png', staticFallback: true, voices: [],
+    }] }];
+    viewer.dockCatalog = [{ shipId: '10117', skinId: '101170', displayName: 'Laffey', folder: 'laffey_default' }];
+    viewer.currentViewerShipId = '10117';
+    viewer.currentUnifiedSkinId = '101170';
+    viewer.stopStaticViewerPlayback = () => {};
+    viewer.clearModelForStaticView = () => {};
+    viewer.setSpineAnimationEnabled = Viewer.prototype.setSpineAnimationEnabled;
+    const transitions = [];
+    viewer.loadStaticShipSkin = (shipId, skin) => transitions.push(['static', shipId, skin.skinId]);
+    viewer.loadCharacter = folder => { transitions.push(['dynamic', folder]); return Promise.resolve(); };
+
+    viewer.setSpineAnimationEnabled(false);
+    assert.deepEqual(transitions, [['static', '10117', '101170']]);
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
+    assert.equal(storage.get('spineAnimationEnabled_101170'), 'false');
+
+    viewer.setSpineAnimationEnabled(true);
+    await Promise.resolve();
+    assert.deepEqual(transitions, [['static', '10117', '101170'], ['dynamic', 'laffey_default']]);
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, true);
+    assert.equal(storage.get('spineAnimationEnabled_101170'), 'true');
 });
 
 test('imports a Spine skin from Dock through the package catalog and keeps its quote data', () => {

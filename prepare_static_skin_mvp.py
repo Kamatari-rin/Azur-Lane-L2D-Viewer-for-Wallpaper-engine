@@ -18,6 +18,9 @@ from prepare_full_dock import png_dimensions
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 OUTPUT = ASSETS / "static-skin-catalog.json"
+STATIC_FALLBACK_SKIN_IDS = {
+    "101170", "201210", "301050", "301160", "312010", "317020", "401230",
+}
 DATA_BASE = "https://data.nagami.moe"
 ASSET_BASE = "https://azlassets.nagami.moe"
 GITHUB_API = "https://api.github.com/repos/AzurLaneTools/AzurLaneData/commits/main"
@@ -195,6 +198,7 @@ def skin_record(row: dict) -> dict:
         "dockPortraitSource": portrait_url,
         "dockPortraitAvailable": False,
         "kind": "live2d" if bool(row.get("l2d_animations")) else "static",
+        "staticFallback": skin_id in STATIC_FALLBACK_SKIN_IDS,
         "isDefault": row.get("group_index") == 0,
         "voices": [],
     }
