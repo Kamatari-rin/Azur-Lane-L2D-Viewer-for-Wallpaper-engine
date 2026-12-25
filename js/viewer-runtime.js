@@ -2517,21 +2517,37 @@
         if (!base || /^(idle\d*|effect)$/.test(base)) return;
         const oath = name.endsWith("_ex") || document.getElementById("oathModeCheckbox")?.checked;
         const cue = oath && this.voiceIndex[base + "_ex"] || this.voiceIndex[base];
-        if (this.voiceVolume <= 0 || typeof cue !== "string" || !/^[a-z0-9_-]+$/i.test(cue)) {
+        const staticVoice = typeof cue === "string" && /^[a-z0-9_-]+$/i.test(cue) ? null : this.staticVoiceForAction?.(oath ? base + "_ex" : base) || this.staticVoiceForAction?.(base);
+        if (this.voiceVolume <= 0 || !staticVoice && (typeof cue !== "string" || !/^[a-z0-9_-]+$/i.test(cue))) {
           this.stopCurrentAudio();
           this.clearQuotePlayback();
           return;
         }
         const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
         const folder = String(this.currentCharFolder || "");
-        const source = `./assets/${folder}/sounds/${cue}.ogg`;
+        const source = staticVoice ? "./" + staticVoice.audioPath : `./assets/${folder}/sounds/${cue}.ogg`;
         this.playAudioSource(source, card, () => {
           const status = document.getElementById("viewerQuoteStatus");
           if (status) {
             status.hidden = false;
             status.textContent = "This local Japanese voice file could not be played.";
           }
-        });
+        }, staticVoice?.text || "", staticVoice ? {
+          shipId: String(this.currentViewerShipId || ""),
+          skinId: String(staticVoice.sourceSkinId || this.currentUnifiedSkinId || ""),
+          mode: "static-voice"
+        } : null);
+      },
+      staticVoiceForAction(action) {
+        const shipId2 = String(this.currentViewerShipId || "");
+        const skinId2 = String(this.currentUnifiedSkinId || "");
+        const ship = this.staticSkinCatalog?.find((item) => String(item.shipId) === shipId2);
+        const skin = ship?.skins?.find((item) => String(item.skinId) === skinId2);
+        if (!ship || !skin) return null;
+        const base = ship.skins?.find((item) => item.isDefault === true);
+        const ownVoices = (skin.voices || []).filter((voice) => voice.key === action).map((voice) => ({ ...voice, sourceSkinId: skin.skinId }));
+        const inheritedVoices = base && base !== skin ? (base.voices || []).filter((voice) => voice.key === action).map((voice) => ({ ...voice, sourceSkinId: base.skinId })) : [];
+        return [...ownVoices, ...inheritedVoices].find((voice) => voice.available === true && typeof voice.audioPath === "string" && /^assets\/static-skins\/audio\/(?:[\w-]+\/)*[\w-]+\.(?:ogg|wav)$/i.test(voice.audioPath)) || null;
       }
     });
   }
@@ -2787,12 +2803,13 @@
           } catch (_) {
           }
         } else {
-          try {
-            const response = await fetch(`./assets/${value}/voice-index.json`, { cache: "no-store" });
-            const index = response.ok ? await response.json() : {};
-            if (voiceSession === this.voiceSession) this.voiceIndex = index;
-          } catch (_) {
-          }
+          const context = {
+            shipId: String(catalogEntry?.shipId || this.currentViewerShipId || ""),
+            skinId: String(catalogEntry?.skinId || this.currentUnifiedSkinId || ""),
+            mode: "dynamic"
+          };
+          const index = await this.loadActionVoiceIndex(value, context);
+          if (voiceSession === this.voiceSession) this.voiceIndex = index;
         }
         if (voiceSession !== this.voiceSession) return;
         this.buildLocalVoiceGrid();
@@ -2983,6 +3000,25 @@
           }
         } catch (err) {
           console.error("Fehler beim Laden des Live2D-Modells:", err);
+        }
+      },
+      async loadActionVoiceIndex(folder, context) {
+        const resourcePath = `assets/${folder}/voice-index.json`;
+        try {
+          const response = await fetch("./" + resourcePath, { cache: "no-store" });
+          if (!response.ok) {
+            this.recordResourceRuntimeError?.({ action: "voice-index", resourcePath, stage: "metadata-load", errorCode: `http-${response.status}` }, context);
+            return {};
+          }
+          const index = await response.json();
+          if (!index || typeof index !== "object" || Array.isArray(index)) {
+            this.recordResourceRuntimeError?.({ action: "voice-index", resourcePath, stage: "metadata-parse", errorCode: "invalid-index" }, context);
+            return {};
+          }
+          return index;
+        } catch (error) {
+          this.recordResourceRuntimeError?.({ action: "voice-index", resourcePath, stage: "metadata-load", errorCode: error?.name || "request-failed" }, context);
+          return {};
         }
       },
       populateAnimationsList(model) {
