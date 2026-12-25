@@ -125,3 +125,17 @@ test('missing package voice-index preserves inherited shared static voice routin
     assert.equal(route[0], './assets/static-skins/audio/cv-100/main_1.ogg');
     assert.deepEqual(JSON.parse(JSON.stringify(route[4])), { shipId: '100', skinId: '1000', mode: 'static-voice' });
 });
+
+test('Static fallback accepts a locally recovered WAV cue', () => {
+    const { viewer } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: 'ship', skins: [{ skinId: 'skin', voices: [
+        { key: 'detail', cue: 'cv-test/detail', audioPath: 'assets/static-skins/audio/cv-test/detail.wav', available: true },
+    ] }] }];
+    viewer.currentViewerShipId = 'ship';
+    viewer.currentUnifiedSkinId = 'skin';
+    viewer.voiceIndex = {};
+    let route;
+    viewer.playAudioSource = (...args) => { route = args; };
+    viewer.playActionVoice('detail');
+    assert.equal(route[0], './assets/static-skins/audio/cv-test/detail.wav');
+});

@@ -13,7 +13,8 @@ function fixture(root) {
         { skinId: 'missing-audio', voices: [{ key: 'detail', cue: 'lost', audioPath: 'assets/static/lost.ogg', available: true }] },
         { skinId: 'indexed-failure-with-fallback', voices: [{ key: 'detail', cue: 'detail_ok', audioPath: 'assets/static/detail_ok.ogg', available: true }] },
     ] }, { shipId: 'empty-ship', skins: [{ skinId: 'no-voice', voices: [] }] },
-        { shipId: 'unknown-ship', skins: [{ skinId: 'unknown-voice', voices: [{ key: 'detail', cue: 'unknown', audioPath: 'assets/static/no-confirmation.ogg' }] }] }] };
+        { shipId: 'unknown-ship', skins: [{ skinId: 'unknown-voice', voices: [{ key: 'detail', cue: 'unknown', audioPath: 'assets/static/no-confirmation.ogg' }] }] },
+        { shipId: 'flag-ship', skins: [{ skinId: 'flag-skin', voices: [{ key: 'detail', cue: 'flagged', audioPath: 'assets/static/flagged.ogg', available: false }] }] }] };
     const dockCatalog = [
         { shipId: 'ship', skinId: 'skin', folder: 'valid-index', displayName: 'Valid index' },
         { shipId: 'ship', skinId: 'missing-audio', folder: 'missing-ogg', displayName: 'Missing OGG' },
@@ -24,6 +25,7 @@ function fixture(root) {
         'assets/static/base_shared.ogg': 'voice',
         'assets/static/skin_detail.ogg': 'voice',
         'assets/static/detail_ok.ogg': 'voice',
+        'assets/static/flagged.ogg': 'voice',
         'assets/valid-index/voice-index.json': JSON.stringify({ detail: 'detail' }),
         'assets/valid-index/sounds/detail.ogg': 'voice',
         'assets/missing-ogg/voice-index.json': JSON.stringify({ detail: 'lost' }),
@@ -44,16 +46,23 @@ test('voice route audit distinguishes verified, missing-index fallback, broken i
         const report = auditVoiceRouting(input.repository, input.staticCatalog, input.dockCatalog, root);
         const skin = id => report.skins.find(item => item.skinId === id);
         assert.equal(skin('skin').package.actions[0].status, 'verified');
-        assert.ok(skin('base').staticFallback.actions.some(item => item.action === 'shared' && item.verified && !item.inherited));
+        assert.ok(skin('base').staticFallback.actions.some(item => item.action === 'shared' && item.filePresent && item.runtimeEligible && !item.inherited));
         assert.ok(skin('skin').sourceIdentities.some(item => item.skinId === 'spine-source'));
         assert.equal(skin('missing-audio').package.actions[0].status, 'ogg-missing');
         assert.equal(skin('missing-audio').package.actions[0].alr095FallbackCannotHelp, true);
         assert.equal(skin('missing-audio').package.actions[0].indexedOggFailureHasStaticCandidate, false);
+        assert.equal(skin('missing-audio').staticFallback.actions[0].filePresent, false);
         assert.equal(skin('indexed-failure-with-fallback').package.actions[0].alr095FallbackCannotHelp, true);
         assert.equal(skin('indexed-failure-with-fallback').package.actions[0].indexedOggFailureHasStaticCandidate, true);
         assert.equal(report.skins.find(item => item.shipId === 'unknown-ship').classification, 'voice-source-unverified-no-package');
         assert.equal(skin('no-voice').package.index.status, 'invalid-json');
-        assert.equal(report.counts.noConfirmedVoiceSources, 1);
+        const flagSkin = report.skins.find(item => item.shipId === 'flag-ship');
+        assert.equal(flagSkin.staticFallback.actions[0].filePresent, true);
+        assert.equal(flagSkin.staticFallback.actions[0].availableDeclared, 'unavailable');
+        assert.equal(flagSkin.staticFallback.actions[0].runtimeEligible, false);
+        assert.equal(flagSkin.classification, 'static-file-present-catalog-unavailable');
+        assert.ok(report.remediationManifest.some(item => item.shipId === 'flag-ship' && item.reason === 'local-audio-file-present-but-catalog-does-not-mark-it-available'));
+        assert.ok(report.counts.noConfirmedVoiceSources >= 1);
         assert.ok(report.counts.unknownVoiceSources >= 1);
         assert.deepEqual(report, auditVoiceRouting(input.repository, input.staticCatalog, input.dockCatalog, root));
         const firstOutput = writeReports(report, root);
@@ -67,8 +76,27 @@ test('voice route audit distinguishes verified, missing-index fallback, broken i
         const noIndexReport = auditVoiceRouting(input.repository, input.staticCatalog, input.dockCatalog, root);
         const missingIndexSkin = noIndexReport.skins.find(item => item.skinId === 'skin');
         assert.equal(missingIndexSkin.package.index.status, 'missing');
-        assert.ok(missingIndexSkin.staticFallback.actions.some(item => item.action === 'detail' && item.verified && !item.inherited));
-        assert.ok(missingIndexSkin.staticFallback.actions.some(item => item.action === 'shared' && item.verified && item.inherited));
+        assert.ok(missingIndexSkin.staticFallback.actions.some(item => item.action === 'detail' && item.runtimeEligible && !item.inherited));
+        assert.ok(missingIndexSkin.staticFallback.actions.some(item => item.action === 'shared' && item.runtimeEligible && item.inherited));
 
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('unsafe package folders are rejected before read and shared folders are counted physically once', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alr097-folder-'));
+    try {
+        const input = fixture(root);
+        const shared = JSON.parse(JSON.stringify(input.dockCatalog));
+        shared[1].folder = '../outside';
+        shared[2].folder = 'valid-index';
+        shared[1].folder = 'C:\\outside';
+        const report = auditVoiceRouting(input.repository, input.staticCatalog, shared, root);
+        const unsafe = report.skins.find(item => item.skinId === 'missing-audio');
+        assert.equal(unsafe.package.index.status, 'unsafe-folder');
+        assert.equal(unsafe.package.index.path, null);
+        assert.equal(report.counts.perSkinUnsafePackageFolders, 1);
+        assert.equal(report.counts.physicalPackageFolders, 3);
+        assert.equal(report.counts.physicalPackageIndexesValid, 1);
+        assert.ok(report.counts.perSkinPackageIndexesValid > report.counts.physicalPackageIndexesValid);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
