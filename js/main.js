@@ -1,11 +1,5 @@
 window.PIXI = PIXI;
 
-// These JP base entries keep their existing skinId and Dynamic package while
-// exposing the already prepared painting as a safe Static fallback.
-const STATIC_FALLBACK_SKIN_IDS = new Set([
-    '101170', '201210', '301050', '301160', '312010', '317020', '401230',
-]);
-
 if (!PIXI.utils.url) PIXI.utils.url = {};
 if (!PIXI.utils.url.resolve) {
     PIXI.utils.url.resolve = function (from, to) {
@@ -1323,7 +1317,7 @@ class Viewer {
                 const badge = document.createElement('span');
                 badge.className = 'viewer-skin-badge';
                 badge.textContent = skin.mode === 'dual'
-                    ? (skin.staticFallback ? ' Static / Dynamic' : ' Live2D / Dynamic')
+                    ? (skin.staticAvailable ? ' Static / Dynamic' : ' Live2D / Dynamic')
                     : ' Live2D';
                 choice.appendChild(badge);
             }
@@ -1360,8 +1354,8 @@ class Viewer {
         for (const skin of prepared?.skins || []) {
             const key = String(skin.skinId);
             const live = installedById.get(key);
-            const staticFallback = (skin.staticFallback === true || STATIC_FALLBACK_SKIN_IDS.has(key)) &&
-                skin.imageAvailable === true && Boolean(skin.imagePath);
+            const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);
+            const dynamicAvailable = Boolean(live && live.mode !== 'spine' && live.folder);
             const spinePrefab = live?.prefab || (live?.mode === 'spine' ? live.folder?.split('/').pop() : null);
             skins.push({
                 shipId: id,
@@ -1370,7 +1364,7 @@ class Viewer {
                     skin.name : (this.fullDockNames?.[id] || skin.name || id),
                 mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
                     (key === '9600032' && id === '960003' && live ? 'dual' :
-                        (live && staticFallback ? 'dual' : (live ? 'live2d' : 'static'))),
+                    (dynamicAvailable && staticAvailable ? 'dual' : (dynamicAvailable ? 'live2d' : 'static'))),
                 folder: live?.folder || null,
                 prefab: spinePrefab || skin.animationPrefab || null,
                 painting: skin.painting || null,
@@ -1378,9 +1372,10 @@ class Viewer {
                 imageAvailable: skin.imageAvailable === true,
                 dockPortraitPath: skin.dockPortraitPath || null,
                 dockPortraitAvailable: skin.dockPortraitAvailable === true,
-                staticFallback,
+                staticAvailable,
+                dynamicAvailable,
                 isDefault: skin.isDefault === true,
-                voices: live && live.mode !== 'spine' && !staticFallback ? [] : this.staticQuotes(prepared, skin)
+                voices: dynamicAvailable && !staticAvailable ? [] : this.staticQuotes(prepared, skin)
             });
             seen.add(key);
         }
@@ -1440,7 +1435,9 @@ class Viewer {
             this.updateQaControls();
             return true;
         }
-        if (skin.mode === 'dual' && skin.folder && skin.staticFallback) {
+        if (skin.mode === 'dual' && skin.folder && skin.staticAvailable && !(
+            id === '960003' && skin.skinId === '9600032'
+        )) {
             this.currentStaticSkin = null;
             this.selectedDualSkinFolder = skin.folder;
             document.body.classList.remove('static-viewer-mode');
@@ -1546,20 +1543,22 @@ class Viewer {
         const isLaffeySpine = this.currentViewerShipId === '10117' && skinId === '131172';
         const isGoldenHindDual = this.currentViewerShipId === '960003' && skinId === '9600032';
         const selectedSkin = this.unifiedSkinsForShip(this.currentViewerShipId || '').find(item => item.skinId === skinId);
-        const isStaticFallback = selectedSkin?.staticFallback === true && selectedSkin.mode === 'dual' && Boolean(selectedSkin.folder);
+        const isStaticDynamic = selectedSkin?.staticAvailable === true &&
+            selectedSkin.dynamicAvailable === true && selectedSkin.mode === 'dual' &&
+            Boolean(selectedSkin.folder) && !isGoldenHindDual;
         const isImportedSpine = selectedSkin?.mode === 'spine' && selectedSkin.prefab;
         const checkbox = document.getElementById('spineAnimationCheckbox');
-        if (!isLaffeySpine && !isGoldenHindDual && !isImportedSpine && !isStaticFallback) {
+        if (!isLaffeySpine && !isGoldenHindDual && !isImportedSpine && !isStaticDynamic) {
             if (checkbox) checkbox.checked = false;
             return;
         }
         const on = Boolean(enabled);
         if (checkbox) checkbox.checked = on;
         if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
-        const controlLabel = isStaticFallback ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation');
-        this.showSpineAnimationControl(on ? (isStaticFallback ? 'Loading local Dynamic model…' : 'Loading local Spine animation…') : '', controlLabel);
+        const controlLabel = isStaticDynamic ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation');
+        this.showSpineAnimationControl(on ? (isStaticDynamic ? 'Loading local Dynamic model…' : 'Loading local Spine animation…') : '', controlLabel);
         this.spinePaintingEnabled = on;
-        if (isStaticFallback) {
+        if (isStaticDynamic) {
             const fallbackShipId = String(this.currentViewerShipId);
             if (!on) {
                 this.stopSpinePainting();

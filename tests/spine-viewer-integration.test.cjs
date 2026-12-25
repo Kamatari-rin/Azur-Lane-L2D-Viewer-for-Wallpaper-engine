@@ -109,7 +109,7 @@ test('only Laffey 131172 is classified as a Spine skin', () => {
     assert.equal(viewer.unifiedSkinsForShip('10118').length, 0);
 });
 
-test('the seven Dynamic base skin IDs remain one catalog row with a Static fallback', () => {
+test('Cubism rows with catalog painting and Dynamic mapping receive one universal toggle row', () => {
     const { viewer } = makeViewer();
     const cases = [
         ['10117', '101170'], ['20121', '201210'], ['30105', '301050'],
@@ -120,7 +120,7 @@ test('the seven Dynamic base skin IDs remain one catalog row with a Static fallb
         shipId,
         skins: [{ skinId, name: 'Base', isDefault: true, imageAvailable: true,
             imagePath: `assets/static-skins/images/${skinId}.png`,
-            staticFallback: true, voices: [{ key: 'main_1', text: 'JP line' }] }],
+            voices: [{ key: 'main_1', text: 'JP line' }] }],
     }));
     viewer.dockCatalog = cases.map(([shipId, skinId]) => ({
         shipId, skinId, displayName: 'Dynamic base', folder: `dynamic_${skinId}`,
@@ -131,7 +131,8 @@ test('the seven Dynamic base skin IDs remain one catalog row with a Static fallb
         assert.equal(rows.length, 1, `duplicate row for ${skinId}`);
         assert.equal(rows[0].skinId, skinId);
         assert.equal(rows[0].mode, 'dual');
-        assert.equal(rows[0].staticFallback, true);
+        assert.equal(rows[0].staticAvailable, true);
+        assert.equal(rows[0].dynamicAvailable, true);
         assert.deepEqual(Array.from(rows[0].voices, voice => voice.key), ['main_1']);
     }
 });
@@ -140,7 +141,7 @@ test('a Dynamic base skin can switch to Static and back without changing its ski
     const { viewer, Viewer, nodes, storage } = makeViewer();
     viewer.staticSkinCatalog = [{ shipId: '10117', skins: [{
         skinId: '101170', name: 'Base', isDefault: true, imageAvailable: true,
-        imagePath: 'assets/static-skins/images/lafei.png', staticFallback: true, voices: [],
+        imagePath: 'assets/static-skins/images/lafei.png', voices: [],
     }] }];
     viewer.dockCatalog = [{ shipId: '10117', skinId: '101170', displayName: 'Laffey', folder: 'laffey_default' }];
     viewer.currentViewerShipId = '10117';
@@ -162,6 +163,57 @@ test('a Dynamic base skin can switch to Static and back without changing its ski
     assert.deepEqual(transitions, [['static', '10117', '101170'], ['dynamic', 'laffey_default']]);
     assert.equal(nodes.get('spineAnimationCheckbox').checked, true);
     assert.equal(storage.get('spineAnimationEnabled_101170'), 'true');
+});
+
+test('the pilot Cubism skins use the same catalog driven Static / Dynamic rule', () => {
+    const { viewer } = makeViewer();
+    const cases = [
+        ['50301', '503011'], ['49902', '499023'], ['10117', '101170'], ['30105', '301050'],
+    ];
+    viewer.staticSkinCatalog = cases.map(([shipId, skinId]) => ({ shipId, skins: [{
+        skinId, name: 'JP skin', imageAvailable: true, imagePath: `assets/${skinId}.png`, voices: [],
+    }] }));
+    viewer.dockCatalog = cases.map(([shipId, skinId]) => ({
+        shipId, skinId, displayName: 'Dynamic skin', folder: `dynamic_${skinId}`,
+    }));
+    for (const [shipId, skinId] of cases) {
+        const [row] = viewer.unifiedSkinsForShip(shipId);
+        assert.equal(row.skinId, skinId);
+        assert.equal(row.mode, 'dual');
+        assert.equal(row.staticAvailable, true);
+        assert.equal(row.dynamicAvailable, true);
+    }
+});
+
+test('a rapid Dynamic to Static switch invalidates the stale Dynamic completion', async () => {
+    const { viewer, Viewer, nodes, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [{
+        skinId: '503011', name: 'Chien Wu', isDefault: true, imageAvailable: true,
+        imagePath: 'assets/static-skins/images/jianwu_2.png', voices: [],
+    }] }];
+    viewer.dockCatalog = [{ shipId: '50301', skinId: '503011', displayName: 'Chien Wu', folder: 'chien_wu' }];
+    viewer.currentViewerShipId = '50301';
+    viewer.currentUnifiedSkinId = '503011';
+    viewer.stopStaticViewerPlayback = () => {};
+    viewer.clearModelForStaticView = () => {};
+    viewer.setSpineAnimationEnabled = Viewer.prototype.setSpineAnimationEnabled;
+    const transitions = [];
+    let resolveDynamic;
+    viewer.loadCharacter = folder => {
+        transitions.push(['dynamic-start', folder]);
+        return new Promise(resolve => { resolveDynamic = resolve; });
+    };
+    viewer.loadStaticShipSkin = (shipId, skin) => transitions.push(['static', shipId, skin.skinId]);
+
+    viewer.setSpineAnimationEnabled(true);
+    viewer.setSpineAnimationEnabled(false);
+    assert.deepEqual(transitions, [['dynamic-start', 'chien_wu'], ['static', '50301', '503011']]);
+    resolveDynamic();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(transitions, [['dynamic-start', 'chien_wu'], ['static', '50301', '503011']]);
+    assert.equal(storage.get('spineAnimationEnabled_503011'), 'false');
+    assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
 });
 
 test('imports a Spine skin from Dock through the package catalog and keeps its quote data', () => {
