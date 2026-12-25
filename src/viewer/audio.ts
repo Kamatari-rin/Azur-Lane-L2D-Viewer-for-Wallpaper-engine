@@ -1,1 +1,117 @@
-export function installAudioMethods(ViewerClass) {\n    Object.assign(ViewerClass.prototype, {\n        clearQuotePlayback() {\n                document.querySelectorAll('.quote-card').forEach(card => {\n                    card.classList.remove('playing');\n                    const bar = card.querySelector('.quote-progress');\n                    if (bar) bar.style.width = '0%';\n                });\n            },\n\n        stopCurrentAudio() {\n                this.renderSubtitle('');\n                const audio = this.currentAudio;\n                if (!audio) return;\n                this.currentAudio = null;\n                audio.pause();\n                audio.currentTime = 0;\n                this.clearQuotePlayback();\n            },\n\n        playAudioSource(source, activeCard, onRejected = null, transcript = '') {\n                this.stopCurrentAudio();\n                this.clearQuotePlayback();\n                if (activeCard) activeCard.classList.add('playing');\n\n                const audio = new Audio(source);\n                audio.volume = this.voiceVolume;\n                this.currentAudio = audio;\n                let settled = false;\n                const finish = (rejected = false) => {\n                    if (settled || this.currentAudio !== audio) return;\n                    settled = true;\n                    if (activeCard) {\n                        activeCard.classList.remove('playing');\n                        const bar = activeCard.querySelector('.quote-progress');\n                        if (bar) bar.style.width = '0%';\n                    }\n                    this.currentAudio = null;\n                    this.renderSubtitle('');\n                    if (rejected && onRejected) onRejected();\n                };\n\n                audio.addEventListener('playing', () => {\n                    if (transcript && this.currentAudio === audio) this.renderSubtitle(transcript);\n                });\n                audio.addEventListener('timeupdate', () => {\n                    if (this.currentAudio !== audio) return;\n                    if (activeCard && audio.duration > 0) {\n                        const bar = activeCard.querySelector('.quote-progress');\n                        if (bar) bar.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;\n                    }\n                });\n                audio.addEventListener('ended', () => finish());\n                audio.addEventListener('error', () => finish(true));\n\n                try {\n                    const playResult = audio.play();\n                    if (playResult && typeof playResult.catch === 'function') {\n                        playResult.catch(() => finish(true));\n                    }\n                } catch (_) {\n                    finish(true);\n                }\n                return audio;\n            },\n\n        playLocalVoice(cue, button) {\n                const relative = cue && cue.file;\n                if (!this.localVoiceMetadata || typeof relative !== 'string' ||\n                    !/^sounds\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/i.test(relative) ||\n                    relative !== `sounds/${cue.bank}/${cue.cue}.wav`) {\n                    return;\n                }\n                const source = `./assets/${this.currentCharFolder}/${relative}`;\n                const status = document.getElementById('localVoiceStatus');\n                if (status) {\n                    const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };\n                    status.textContent = `${this.localVoiceMetadata.cues.length} WAV clips · ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;\n                }\n                this.playAudioSource(source, button, () => {\n                    if (status) status.textContent = 'Playback failed. Check Edge audio permissions and try again.';\n                });\n            },\n\n        playNapoliActionVoice(action, activeCard = null) {\n                const name = typeof action === 'string' ? action.toLowerCase() : '';\n                if (!this.localVoiceMode || !name || /^idle\d*$/.test(name) || name === 'effect') return;\n\n                const mapping = window.NapoliVoiceMap?.resolve(name, this.localVoiceMetadata);\n                if (!mapping || this.voiceVolume <= 0) {\n                    this.stopCurrentAudio();\n                    this.clearQuotePlayback();\n                    return;\n                }\n\n                const card = activeCard || Array.from(document.querySelectorAll('.quote-card[data-motion]'))\n                    .find(item => item.dataset.motion === name) || null;\n                this.playLocalVoice(mapping.cue, card);\n            },\n\n        playActionVoice(name, activeCard = null) {\n                if (this.localVoiceMode) return this.playNapoliActionVoice(name, activeCard);\n                const base = name.replace(/_ex$/, '');\n                if (!base || /^(idle\d*|effect)$/.test(base)) return;\n\n                const oath = name.endsWith('_ex') || document.getElementById('oathModeCheckbox')?.checked;\n                const cue = (oath && this.voiceIndex[base + '_ex']) || this.voiceIndex[base];\n                if (this.voiceVolume <= 0 || typeof cue !== 'string' || !/^[a-z0-9_-]+$/i.test(cue)) {\n                    this.stopCurrentAudio();\n                    this.clearQuotePlayback();\n                    return;\n                }\n                const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);\n                this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);\n            }\n    });\n}\n
+export function installAudioMethods(ViewerClass) {
+    Object.assign(ViewerClass.prototype, {
+        clearQuotePlayback() {
+                document.querySelectorAll('.quote-card').forEach(card => {
+                    card.classList.remove('playing');
+                    const bar = card.querySelector('.quote-progress');
+                    if (bar) bar.style.width = '0%';
+                });
+            },
+
+        stopCurrentAudio() {
+                this.renderSubtitle('');
+                const audio = this.currentAudio;
+                if (!audio) return;
+                this.currentAudio = null;
+                audio.pause();
+                audio.currentTime = 0;
+                this.clearQuotePlayback();
+            },
+
+        playAudioSource(source, activeCard, onRejected = null, transcript = '') {
+                this.stopCurrentAudio();
+                this.clearQuotePlayback();
+                if (activeCard) activeCard.classList.add('playing');
+
+                const audio = new Audio(source);
+                audio.volume = this.voiceVolume;
+                this.currentAudio = audio;
+                let settled = false;
+                const finish = (rejected = false) => {
+                    if (settled || this.currentAudio !== audio) return;
+                    settled = true;
+                    if (activeCard) {
+                        activeCard.classList.remove('playing');
+                        const bar = activeCard.querySelector('.quote-progress');
+                        if (bar) bar.style.width = '0%';
+                    }
+                    this.currentAudio = null;
+                    this.renderSubtitle('');
+                    if (rejected && onRejected) onRejected();
+                };
+
+                audio.addEventListener('playing', () => {
+                    if (transcript && this.currentAudio === audio) this.renderSubtitle(transcript);
+                });
+                audio.addEventListener('timeupdate', () => {
+                    if (this.currentAudio !== audio) return;
+                    if (activeCard && audio.duration > 0) {
+                        const bar = activeCard.querySelector('.quote-progress');
+                        if (bar) bar.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;
+                    }
+                });
+                audio.addEventListener('ended', () => finish());
+                audio.addEventListener('error', () => finish(true));
+
+                try {
+                    const playResult = audio.play();
+                    if (playResult && typeof playResult.catch === 'function') {
+                        playResult.catch(() => finish(true));
+                    }
+                } catch (_) {
+                    finish(true);
+                }
+                return audio;
+            },
+
+        playLocalVoice(cue, button) {
+                const relative = cue && cue.file;
+                if (!this.localVoiceMetadata || typeof relative !== 'string' ||
+                    !/^sounds\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/i.test(relative) ||
+                    relative !== `sounds/${cue.bank}/${cue.cue}.wav`) {
+                    return;
+                }
+                const source = `./assets/${this.currentCharFolder}/${relative}`;
+                const status = document.getElementById('localVoiceStatus');
+                if (status) {
+                    const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
+                    status.textContent = `${this.localVoiceMetadata.cues.length} WAV clips · ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;
+                }
+                this.playAudioSource(source, button, () => {
+                    if (status) status.textContent = 'Playback failed. Check Edge audio permissions and try again.';
+                });
+            },
+
+        playNapoliActionVoice(action, activeCard = null) {
+                const name = typeof action === 'string' ? action.toLowerCase() : '';
+                if (!this.localVoiceMode || !name || /^idle\d*$/.test(name) || name === 'effect') return;
+
+                const mapping = window.NapoliVoiceMap?.resolve(name, this.localVoiceMetadata);
+                if (!mapping || this.voiceVolume <= 0) {
+                    this.stopCurrentAudio();
+                    this.clearQuotePlayback();
+                    return;
+                }
+
+                const card = activeCard || Array.from(document.querySelectorAll('.quote-card[data-motion]'))
+                    .find(item => item.dataset.motion === name) || null;
+                this.playLocalVoice(mapping.cue, card);
+            },
+
+        playActionVoice(name, activeCard = null) {
+                if (this.localVoiceMode) return this.playNapoliActionVoice(name, activeCard);
+                const base = name.replace(/_ex$/, '');
+                if (!base || /^(idle\d*|effect)$/.test(base)) return;
+
+                const oath = name.endsWith('_ex') || document.getElementById('oathModeCheckbox')?.checked;
+                const cue = (oath && this.voiceIndex[base + '_ex']) || this.voiceIndex[base];
+                if (this.voiceVolume <= 0 || typeof cue !== 'string' || !/^[a-z0-9_-]+$/i.test(cue)) {
+                    this.stopCurrentAudio();
+                    this.clearQuotePlayback();
+                    return;
+                }
+                const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
+                this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);
+            }
+    });
+}

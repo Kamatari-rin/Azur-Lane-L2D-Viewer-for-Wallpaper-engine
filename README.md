@@ -19,7 +19,9 @@ For the separate local Windows setup for Napoli `nabulesi_3`, see [NAPOLI.md](NA
 All frontend paths are relative to the project root so the wallpaper loads directly in Wallpaper Engine without a local web server:
 
 - `index.html`: Base layout (background `<img>`, PIXI canvas, `#charModal` modal with alphabet bar and 4-column `.selectCharacter` grid, and settings such as `#lookAtPointerCheckbox`) plus skin card CSS.
-- `js/main.js`: Manages the `Viewer` class (`window.viewerInstance`), PIXI setup, skin loading/switching, background assignment (`selectBG`), favorites, filtering, and mouse follow.
+- `js/viewer-runtime.js`: Locally bundled TypeScript Viewer entrypoint. Its source modules live in `src/viewer/`, with Ship/Skin identity and resource projection through `src/domain/`.
+- `src/viewer/`: Modular TypeScript application, catalog, renderer orchestration, audio, preferences, interaction, and QA sources.
+- `npm run build`: Builds the domain test modules and offline browser Viewer bundle from TypeScript.
 - `js/charData.js`: Locally generated mapping from `displayName` (`"Ship - Skin"`) to `folder`.
 - `js/backgroundData.js`: Locally generated list of image files inside `assets/bg/`.
 - `update.bat`: Windows launcher that explicitly starts the JP-only full-library import.
@@ -71,7 +73,7 @@ py get_skin.py --first 10 --jp --dry-run
 - **Chunk download & path rewriting (`process_file`):** Rewrites relative `../chunks/` imports to `./` for local resolution and recursively downloads imported sub-chunks.
 - **SHA-256 manifest & bundles:** Tracks file hashes in `lib/nagami-engine/engine_manifest.json`, removes obsolete chunks, writes `engine-entry.js` (`window.NagamiEngine`), and builds the classic IIFE bundle `nagami-bundle.js` (`window.NagamiCore`) for `file://` loading.
 
-## 4. Rendering Pipeline, Selector UI, and Mouse Follow (`js/main.js`)
+## 4. Rendering Pipeline, Selector UI, and Mouse Follow (`src/viewer/`)
 
 - **Transparent PIXI canvas:** Runs `new PIXI.Application(...)` with `backgroundAlpha: 0`, `resizeTo: window`, `antialias: true`, `stencil: true`, and `premultipliedAlpha: false`.
 - **Background control (`selectBG(id)`):** Updates `#backgroundImage` with `./assets/bg/<id>` (`display: block`) or hides it when no background file exists.

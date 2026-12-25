@@ -4,7 +4,7 @@
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
   // src/viewer/foundation.ts
-  if (typeof window !== "undefined" && typeof PIXI !== "undefined") window.PIXI = PIXI;
+  window.PIXI = PIXI;
   var CONFIRMED_DUALFORM_PAIRS = {
     "30409": { cubismSkinId: "304091", spineSkinId: "304092" },
     "50301": { cubismSkinId: "503011", spineSkinId: "503012" },
@@ -14,13 +14,13 @@
     "49902": { cubismSkinId: "499023", spineSkinId: "499024" }
   };
   var DUALFORM_MODES = /* @__PURE__ */ new Set(["static", "live2d", "spine"]);
-  if (typeof PIXI !== "undefined" && !PIXI.utils.url) PIXI.utils.url = {};
-  if (typeof PIXI !== "undefined" && !PIXI.utils.url.resolve) {
+  if (!PIXI.utils.url) PIXI.utils.url = {};
+  if (!PIXI.utils.url.resolve) {
     PIXI.utils.url.resolve = function(from, to) {
       return new URL(to, new URL(from, window.location.href)).href;
     };
   }
-  if (typeof window !== "undefined" && window.Live2DCubismCore && !window.Live2DCubismCore.Drawables.prototype.isInvertedMask) {
+  if (window.Live2DCubismCore && !Live2DCubismCore.Drawables.prototype.isInvertedMask) {
     Live2DCubismCore.Drawables.prototype.isInvertedMask = function(index) {
       return (this.constantFlags[index] & 8) !== 0;
     };
@@ -79,8 +79,8 @@
     { label: "Low HP", motion: "hp_warning" },
     { label: "Present", motion: "gift" }
   ];
-  var charData = globalThis.window?.viewerRuntimeData?.charData || {};
-  var backgroundData = globalThis.window?.viewerRuntimeData?.backgroundData || [];
+  var charData = window.viewerRuntimeData?.charData || {};
+  var backgroundData = window.viewerRuntimeData?.backgroundData || [];
   function selectBG(id) {
     const img = document.getElementById("backgroundImage") || document.querySelector(".backgroundimage") || document.querySelector("#backgroundImagePosition img");
     if (!img) return;
@@ -651,23 +651,46 @@
   }
 
   // src/viewer/domain-repository.ts
+  function usableStaticCatalog(input) {
+    if (!input || typeof input !== "object" || !Array.isArray(input.ships)) return input;
+    const source = input;
+    const ships = source.ships.filter((ship) => ship && typeof ship.shipId === "string" && Array.isArray(ship.skins)).map((ship) => ({
+      ...ship,
+      skins: ship.skins.filter((skin) => skin && typeof skin.skinId === "string")
+    }));
+    return { ...source, ships };
+  }
+  function usableDockCatalog(input) {
+    if (!Array.isArray(input)) return input;
+    return input.filter((row) => row && typeof row.shipId === "string" && row.shipId && typeof row.skinId === "string" && row.skinId && typeof row.displayName === "string" && typeof row.folder === "string" && row.folder);
+  }
+  function usableSpineCatalog(input) {
+    if (!input || typeof input !== "object" || !Array.isArray(input.models)) return input;
+    const source = input;
+    const models = source.models.filter((model) => model && typeof model.prefab === "string" && typeof model.folder === "string" && Array.isArray(model.layers) && Array.isArray(model.jpSkins)).map((model) => ({
+      ...model,
+      layers: model.layers.filter((layer) => layer && typeof layer.skeleton === "string" && Array.isArray(layer.atlases) && layer.atlases.every((atlas) => typeof atlas === "string")),
+      jpSkins: model.jpSkins.filter((skin) => skin && typeof skin.shipId === "string" && typeof skin.skinId === "string")
+    }));
+    return { ...source, models };
+  }
   function createRuntimeRepository(staticCatalog, dockCatalog, spineCatalog) {
     const inputDiagnostics = [];
     let staticShips = [];
     let dockSkins = [];
     let spineMappings = [];
     try {
-      staticShips = adaptStaticSkinCatalog(staticCatalog);
+      staticShips = adaptStaticSkinCatalog(usableStaticCatalog(staticCatalog));
     } catch (error) {
       inputDiagnostics.push(`Static catalog: ${String(error)}`);
     }
     try {
-      dockSkins = adaptDockCatalog(dockCatalog);
+      dockSkins = adaptDockCatalog(usableDockCatalog(dockCatalog));
     } catch (error) {
       inputDiagnostics.push(`Dock catalog: ${String(error)}`);
     }
     try {
-      spineMappings = adaptSpineCatalog(spineCatalog);
+      spineMappings = adaptSpineCatalog(usableSpineCatalog(spineCatalog));
     } catch (error) {
       inputDiagnostics.push(`Spine catalog: ${String(error)}`);
     }
@@ -694,7 +717,7 @@
       inputDiagnostics
     };
   }
-  function projectSkinResources(skin) {
+  function projectSkinResources(skin, legacySkin) {
     const resources = skin.resources;
     const painting = resources.find((resource) => resource.role === "painting");
     const portrait = resources.find((resource) => resource.role === "dock-portrait");
@@ -703,6 +726,7 @@
     const spine = resources.find((resource) => resource.type === "spine");
     const voiceResources = resources.filter((resource) => resource.role === "voice-line");
     const packageResource = spine || installed;
+    const legacyVoices = new Map((legacySkin?.voices || []).map((voice) => [String(voice.key), voice]));
     return {
       name: skin.name,
       painting: painting?.sourceIds.painting || spine?.sourceIds.painting || null,
@@ -715,6 +739,7 @@
       prefab: packageResource?.sourceIds.prefab || null,
       mode: packageResource?.sourceIds.mode || (spine ? "spine" : null),
       voices: voiceResources.map((resource) => ({
+        ...legacyVoices.get(String(resource.sourceIds.voiceKey)) || {},
         key: resource.sourceIds.voiceKey,
         cue: resource.sourceIds.cue,
         audioPath: resource.location,
@@ -1038,6 +1063,223 @@
         }
         return selected;
       },
+      initSkinRail() {
+        if (this.skinRailInitialized) return;
+        this.skinRailInitialized = true;
+        const rail = document.getElementById("skinRail");
+        const toggle = document.getElementById("skinRailToggle");
+        const content = document.getElementById("skinRailContent");
+        const narrow = window.matchMedia("(max-width: 1366px)");
+        const setCollapsed = (collapsed) => {
+          rail.classList.toggle("collapsed", collapsed);
+          content.hidden = collapsed;
+          toggle.setAttribute("aria-expanded", String(!collapsed));
+          toggle.textContent = collapsed ? "\u2039 Skins" : "\u203A Skins";
+          toggle.title = collapsed ? "Show JP skins" : "Hide JP skins";
+          if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+        };
+        const restore = () => {
+          const saved = localStorage.getItem("viewerSkinRailCollapsed");
+          setCollapsed(saved === null ? narrow.matches : saved === "true");
+        };
+        restore();
+        narrow.addEventListener("change", restore);
+        toggle.addEventListener("click", () => {
+          setCollapsed(!content.hidden);
+          localStorage.setItem("viewerSkinRailCollapsed", String(content.hidden));
+        });
+        rail.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" && !content.hidden) {
+            toggle.click();
+            toggle.focus();
+          }
+        });
+      },
+      staticQuotes(ship, skin) {
+        const base = ship.skins.find((item) => item.isDefault === true);
+        const lines = /* @__PURE__ */ new Map();
+        for (const voice of base?.voices || []) {
+          lines.set(voice.key, { ...voice, specific: false, sourceSkinId: base.skinId });
+        }
+        for (const voice of skin.voices || []) {
+          const original = lines.get(voice.key);
+          const comparable = Boolean(original?.cue && voice.cue);
+          const specific = skin !== base && (voice.own === true || voice.own !== false && comparable && voice.cue !== original.cue);
+          lines.set(voice.key, { ...voice, specific, sourceSkinId: skin.skinId });
+        }
+        return Array.from(lines.values());
+      },
+      populateShipSkinSelect(shipId2) {
+        this.currentViewerShipId = String(shipId2);
+        const skins = this.unifiedSkinsForShip(shipId2);
+        const list = document.getElementById("viewerSkinList");
+        const rail = document.getElementById("skinRail");
+        if (rail) rail.hidden = !skins.length;
+        if (!list) return;
+        list.replaceChildren();
+        const activeId = String(this.currentUnifiedSkinId || "");
+        for (const skin of skins) {
+          const row = document.createElement("div");
+          row.className = "viewer-skin-row";
+          const choice = document.createElement("button");
+          choice.type = "button";
+          choice.className = "viewer-skin-choice";
+          choice.dataset.skinId = skin.skinId;
+          choice.setAttribute("aria-current", String(skin.skinId === activeId));
+          choice.textContent = skin.displayName;
+          if (skin.mode === "live2d" || skin.mode === "dual" || skin.mode === "dualform") {
+            const badge = document.createElement("span");
+            badge.className = "viewer-skin-badge";
+            badge.textContent = skin.mode === "dualform" ? " Static / Live2D / Spine" : skin.mode === "dual" ? skin.staticAvailable ? " Static / Dynamic" : " Live2D / Dynamic" : " Live2D";
+            choice.appendChild(badge);
+          }
+          choice.addEventListener("click", () => {
+            this.selectUnifiedSkin(shipId2, skin.skinId);
+            list.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+          });
+          const setDefault = document.createElement("button");
+          setDefault.type = "button";
+          setDefault.className = "viewer-skin-default";
+          const savedDefault = localStorage.getItem("viewerDefaultSkin_" + shipId2);
+          const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
+          setDefault.setAttribute("aria-pressed", String(isDefault));
+          setDefault.textContent = isDefault ? "\u2605" : "\u2606";
+          setDefault.title = "Use as default for this ship \xB7 " + skin.displayName;
+          setDefault.setAttribute("aria-label", setDefault.title);
+          setDefault.addEventListener("click", () => {
+            localStorage.setItem("viewerDefaultSkin_" + shipId2, skin.skinId);
+            this.populateShipSkinSelect(shipId2);
+            list.querySelector?.('[aria-pressed="true"]')?.focus();
+          });
+          row.append(choice, setDefault);
+          list.appendChild(row);
+        }
+        list.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+      },
+      unifiedSkinsForShip(shipId2) {
+        const id = String(shipId2);
+        if (!this.domainRepository) {
+          const runtimeDomain = createRuntimeRepository({ ships: this.staticSkinCatalog || [] }, this.dockCatalog || [], { models: [] });
+          this.domainRepository = runtimeDomain.repository;
+          this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+        }
+        const domainSkins = this.domainRepository?.listSkins(id) || [];
+        if (!domainSkins.length) return [];
+        const domainById = new Map(domainSkins.map((skin) => [String(skin.skinId), skin]));
+        const staticSource = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === id);
+        const prepared = staticSource ? {
+          ...staticSource,
+          skins: (staticSource.skins || []).filter((skin) => domainById.has(String(skin.skinId))).map((skin) => ({
+            ...skin,
+            ...projectSkinResources(domainById.get(String(skin.skinId)), skin)
+          }))
+        } : null;
+        const installed = (this.dockCatalog || []).filter((skin) => String(skin.shipId) === id && domainById.has(String(skin.skinId))).map((skin) => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));
+        const installedById = new Map(installed.map((skin) => [String(skin.skinId), skin]));
+        const skins = [];
+        const seen = /* @__PURE__ */ new Set();
+        const dualPair = CONFIRMED_DUALFORM_PAIRS[id];
+        const preparedById = new Map((prepared?.skins || []).map((skin) => [String(skin.skinId), skin]));
+        const cubismSkin = dualPair && preparedById.get(dualPair.cubismSkinId);
+        const spineSkin = dualPair && preparedById.get(dualPair.spineSkinId);
+        const cubismLive = dualPair && installedById.get(dualPair.cubismSkinId);
+        const spineLive = dualPair && installedById.get(dualPair.spineSkinId);
+        const dualFormResolution = dualPair && this.domainRepository.resolvePresentation({ shipId: id, skinId: dualPair.cubismSkinId });
+        const aliasContainsSpine = dualFormResolution?.sourceRefs.some((ref) => String(ref.shipId) === id && String(ref.skinId) === dualPair?.spineSkinId);
+        if (dualPair && aliasContainsSpine && cubismSkin && spineSkin && cubismLive?.mode !== "spine" && cubismLive?.folder && spineLive?.mode === "spine" && spineLive?.folder) {
+          const cubismVoices = this.staticQuotes(prepared, cubismSkin);
+          const voiceKeys = new Set(cubismVoices.map((voice) => voice.key));
+          const voices = cubismVoices.concat(this.staticQuotes(prepared, spineSkin).filter((voice) => !voiceKeys.has(voice.key)));
+          seen.add(dualPair.cubismSkinId);
+          seen.add(dualPair.spineSkinId);
+          skins.push({
+            shipId: id,
+            skinId: dualPair.cubismSkinId,
+            sourceSkinIds: [dualPair.cubismSkinId, dualPair.spineSkinId],
+            cubismSkinId: dualPair.cubismSkinId,
+            spineSkinId: dualPair.spineSkinId,
+            displayName: typeof cubismSkin.name === "string" && !cubismSkin.name.includes("?") ? cubismSkin.name : this.fullDockNames?.[id] || id,
+            mode: "dualform",
+            dualForm: true,
+            dualFormMode: this.dualFormModeForSkin(id, dualPair.cubismSkinId),
+            modes: ["static", "live2d", "spine"],
+            folder: cubismLive.folder,
+            prefab: cubismLive.prefab || cubismSkin.animationPrefab || null,
+            spineFolder: spineLive.folder,
+            spinePrefab: spineLive.prefab || spineLive.folder.split("/").pop(),
+            painting: cubismSkin.painting || null,
+            imagePath: cubismSkin.imagePath || null,
+            imageAvailable: cubismSkin.imageAvailable === true,
+            dockPortraitPath: cubismSkin.dockPortraitPath || null,
+            dockPortraitAvailable: cubismSkin.dockPortraitAvailable === true,
+            staticAvailable: cubismSkin.imageAvailable === true && Boolean(cubismSkin.imagePath),
+            dynamicAvailable: true,
+            isDefault: cubismSkin.isDefault === true,
+            voices
+          });
+        }
+        for (const skin of prepared?.skins || []) {
+          const key = String(skin.skinId);
+          if (seen.has(key)) continue;
+          const live = installedById.get(key);
+          const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);
+          const dynamicAvailable = Boolean(live && live.mode !== "spine" && live.folder);
+          const spinePrefab = live?.prefab || (live?.mode === "spine" ? live.folder?.split("/").pop() : null);
+          skins.push({
+            shipId: id,
+            skinId: key,
+            sourceSkinIds: [key],
+            displayName: typeof skin.name === "string" && !skin.name.includes("?") ? skin.name : this.fullDockNames?.[id] || skin.name || id,
+            mode: live?.mode === "spine" || key === "131172" && id === "10117" ? "spine" : key === "9600032" && id === "960003" && live ? "dual" : dynamicAvailable && staticAvailable ? "dual" : dynamicAvailable ? "live2d" : "static",
+            folder: live?.folder || null,
+            prefab: spinePrefab || skin.animationPrefab || null,
+            painting: skin.painting || null,
+            imagePath: skin.imagePath || null,
+            imageAvailable: skin.imageAvailable === true,
+            dockPortraitPath: skin.dockPortraitPath || null,
+            dockPortraitAvailable: skin.dockPortraitAvailable === true,
+            staticAvailable,
+            dynamicAvailable,
+            isDefault: skin.isDefault === true,
+            voices: dynamicAvailable && !staticAvailable ? [] : this.staticQuotes(prepared, skin)
+          });
+          seen.add(key);
+        }
+        for (const skin of installed) {
+          const key = String(skin.skinId);
+          if (seen.has(key)) continue;
+          skins.push({
+            shipId: id,
+            skinId: key,
+            sourceSkinIds: [key],
+            displayName: typeof skin.displayName === "string" && !skin.displayName.includes("?") ? skin.displayName : this.fullDockNames?.[id] || skin.displayName || id,
+            mode: skin.mode === "spine" ? "spine" : key === "9600032" && id === "960003" ? "dual" : "live2d",
+            folder: skin.folder,
+            prefab: skin.prefab,
+            painting: skin.painting || null,
+            imagePath: null,
+            imageAvailable: false,
+            isDefault: false,
+            voices: []
+          });
+        }
+        return skins;
+      },
+      dualFormModeForSkin(shipId2, skinId2) {
+        const key = `dualFormMode_${String(shipId2)}_${String(skinId2)}`;
+        const saved = localStorage.getItem(key);
+        if (DUALFORM_MODES.has(saved)) return saved;
+        if (localStorage.getItem("spineAnimationEnabled_" + String(CONFIRMED_DUALFORM_PAIRS[String(shipId2)]?.spineSkinId || "")) === "true") {
+          return "spine";
+        }
+        return localStorage.getItem("spineAnimationEnabled_" + String(skinId2)) === "false" ? "static" : "live2d";
+      }
+    });
+  }
+
+  // src/viewer/qa.ts
+  function installQaMethods(ViewerClass) {
+    Object.assign(ViewerClass.prototype, {
       handleQaKeydown(event) {
         if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return false;
         if (!this.isQaShipOpen()) return false;
@@ -1281,212 +1523,6 @@
         link.download = `azurlane-viewer-qa-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
         link.click();
         URL.revokeObjectURL(url);
-      },
-      initSkinRail() {
-        if (this.skinRailInitialized) return;
-        this.skinRailInitialized = true;
-        const rail = document.getElementById("skinRail");
-        const toggle = document.getElementById("skinRailToggle");
-        const content = document.getElementById("skinRailContent");
-        const narrow = window.matchMedia("(max-width: 1366px)");
-        const setCollapsed = (collapsed) => {
-          rail.classList.toggle("collapsed", collapsed);
-          content.hidden = collapsed;
-          toggle.setAttribute("aria-expanded", String(!collapsed));
-          toggle.textContent = collapsed ? "\u2039 Skins" : "\u203A Skins";
-          toggle.title = collapsed ? "Show JP skins" : "Hide JP skins";
-          if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-        };
-        const restore = () => {
-          const saved = localStorage.getItem("viewerSkinRailCollapsed");
-          setCollapsed(saved === null ? narrow.matches : saved === "true");
-        };
-        restore();
-        narrow.addEventListener("change", restore);
-        toggle.addEventListener("click", () => {
-          setCollapsed(!content.hidden);
-          localStorage.setItem("viewerSkinRailCollapsed", String(content.hidden));
-        });
-        rail.addEventListener("keydown", (event) => {
-          if (event.key === "Escape" && !content.hidden) {
-            toggle.click();
-            toggle.focus();
-          }
-        });
-      },
-      staticQuotes(ship, skin) {
-        const base = ship.skins.find((item) => item.isDefault === true);
-        const lines = /* @__PURE__ */ new Map();
-        for (const voice of base?.voices || []) {
-          lines.set(voice.key, { ...voice, specific: false, sourceSkinId: base.skinId });
-        }
-        for (const voice of skin.voices || []) {
-          const original = lines.get(voice.key);
-          const comparable = Boolean(original?.cue && voice.cue);
-          const specific = skin !== base && (voice.own === true || voice.own !== false && comparable && voice.cue !== original.cue);
-          lines.set(voice.key, { ...voice, specific, sourceSkinId: skin.skinId });
-        }
-        return Array.from(lines.values());
-      },
-      populateShipSkinSelect(shipId2) {
-        this.currentViewerShipId = String(shipId2);
-        const skins = this.unifiedSkinsForShip(shipId2);
-        const list = document.getElementById("viewerSkinList");
-        const rail = document.getElementById("skinRail");
-        if (rail) rail.hidden = !skins.length;
-        if (!list) return;
-        list.replaceChildren();
-        const activeId = String(this.currentUnifiedSkinId || "");
-        for (const skin of skins) {
-          const row = document.createElement("div");
-          row.className = "viewer-skin-row";
-          const choice = document.createElement("button");
-          choice.type = "button";
-          choice.className = "viewer-skin-choice";
-          choice.dataset.skinId = skin.skinId;
-          choice.setAttribute("aria-current", String(skin.skinId === activeId));
-          choice.textContent = skin.displayName;
-          if (skin.mode === "live2d" || skin.mode === "dual" || skin.mode === "dualform") {
-            const badge = document.createElement("span");
-            badge.className = "viewer-skin-badge";
-            badge.textContent = skin.mode === "dualform" ? " Static / Live2D / Spine" : skin.mode === "dual" ? skin.staticAvailable ? " Static / Dynamic" : " Live2D / Dynamic" : " Live2D";
-            choice.appendChild(badge);
-          }
-          choice.addEventListener("click", () => {
-            this.selectUnifiedSkin(shipId2, skin.skinId);
-            list.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
-          });
-          const setDefault = document.createElement("button");
-          setDefault.type = "button";
-          setDefault.className = "viewer-skin-default";
-          const savedDefault = localStorage.getItem("viewerDefaultSkin_" + shipId2);
-          const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
-          setDefault.setAttribute("aria-pressed", String(isDefault));
-          setDefault.textContent = isDefault ? "\u2605" : "\u2606";
-          setDefault.title = "Use as default for this ship \xB7 " + skin.displayName;
-          setDefault.setAttribute("aria-label", setDefault.title);
-          setDefault.addEventListener("click", () => {
-            localStorage.setItem("viewerDefaultSkin_" + shipId2, skin.skinId);
-            this.populateShipSkinSelect(shipId2);
-            list.querySelector?.('[aria-pressed="true"]')?.focus();
-          });
-          row.append(choice, setDefault);
-          list.appendChild(row);
-        }
-        list.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-      },
-      unifiedSkinsForShip(shipId2) {
-        const id = String(shipId2);
-        const domainSkins = this.domainRepository?.listSkins(id) || [];
-        if (!domainSkins.length) return [];
-        const domainById = new Map(domainSkins.map((skin) => [String(skin.skinId), skin]));
-        const staticSource = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === id);
-        const prepared = staticSource ? {
-          ...staticSource,
-          skins: (staticSource.skins || []).filter((skin) => domainById.has(String(skin.skinId))).map((skin) => ({
-            ...skin,
-            ...projectSkinResources(domainById.get(String(skin.skinId)))
-          }))
-        } : null;
-        const installed = (this.dockCatalog || []).filter((skin) => String(skin.shipId) === id && domainById.has(String(skin.skinId))).map((skin) => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));
-        const installedById = new Map(installed.map((skin) => [String(skin.skinId), skin]));
-        const skins = [];
-        const seen = /* @__PURE__ */ new Set();
-        const dualPair = CONFIRMED_DUALFORM_PAIRS[id];
-        const preparedById = new Map((prepared?.skins || []).map((skin) => [String(skin.skinId), skin]));
-        const cubismSkin = dualPair && preparedById.get(dualPair.cubismSkinId);
-        const spineSkin = dualPair && preparedById.get(dualPair.spineSkinId);
-        const cubismLive = dualPair && installedById.get(dualPair.cubismSkinId);
-        const spineLive = dualPair && installedById.get(dualPair.spineSkinId);
-        const dualFormResolution = dualPair && this.domainRepository.resolvePresentation({ shipId: id, skinId: dualPair.cubismSkinId });
-        const aliasContainsSpine = dualFormResolution?.sourceRefs.some((ref) => String(ref.shipId) === id && String(ref.skinId) === dualPair?.spineSkinId);
-        if (dualPair && aliasContainsSpine && cubismSkin && spineSkin && cubismLive?.mode !== "spine" && cubismLive?.folder && spineLive?.mode === "spine" && spineLive?.folder) {
-          const cubismVoices = this.staticQuotes(prepared, cubismSkin);
-          const voiceKeys = new Set(cubismVoices.map((voice) => voice.key));
-          const voices = cubismVoices.concat(this.staticQuotes(prepared, spineSkin).filter((voice) => !voiceKeys.has(voice.key)));
-          seen.add(dualPair.cubismSkinId);
-          seen.add(dualPair.spineSkinId);
-          skins.push({
-            shipId: id,
-            skinId: dualPair.cubismSkinId,
-            sourceSkinIds: [dualPair.cubismSkinId, dualPair.spineSkinId],
-            cubismSkinId: dualPair.cubismSkinId,
-            spineSkinId: dualPair.spineSkinId,
-            displayName: typeof cubismSkin.name === "string" && !cubismSkin.name.includes("?") ? cubismSkin.name : this.fullDockNames?.[id] || id,
-            mode: "dualform",
-            dualForm: true,
-            dualFormMode: this.dualFormModeForSkin(id, dualPair.cubismSkinId),
-            modes: ["static", "live2d", "spine"],
-            folder: cubismLive.folder,
-            prefab: cubismLive.prefab || cubismSkin.animationPrefab || null,
-            spineFolder: spineLive.folder,
-            spinePrefab: spineLive.prefab || spineLive.folder.split("/").pop(),
-            painting: cubismSkin.painting || null,
-            imagePath: cubismSkin.imagePath || null,
-            imageAvailable: cubismSkin.imageAvailable === true,
-            dockPortraitPath: cubismSkin.dockPortraitPath || null,
-            dockPortraitAvailable: cubismSkin.dockPortraitAvailable === true,
-            staticAvailable: cubismSkin.imageAvailable === true && Boolean(cubismSkin.imagePath),
-            dynamicAvailable: true,
-            isDefault: cubismSkin.isDefault === true,
-            voices
-          });
-        }
-        for (const skin of prepared?.skins || []) {
-          const key = String(skin.skinId);
-          if (seen.has(key)) continue;
-          const live = installedById.get(key);
-          const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);
-          const dynamicAvailable = Boolean(live && live.mode !== "spine" && live.folder);
-          const spinePrefab = live?.prefab || (live?.mode === "spine" ? live.folder?.split("/").pop() : null);
-          skins.push({
-            shipId: id,
-            skinId: key,
-            sourceSkinIds: [key],
-            displayName: typeof skin.name === "string" && !skin.name.includes("?") ? skin.name : this.fullDockNames?.[id] || skin.name || id,
-            mode: live?.mode === "spine" || key === "131172" && id === "10117" ? "spine" : key === "9600032" && id === "960003" && live ? "dual" : dynamicAvailable && staticAvailable ? "dual" : dynamicAvailable ? "live2d" : "static",
-            folder: live?.folder || null,
-            prefab: spinePrefab || skin.animationPrefab || null,
-            painting: skin.painting || null,
-            imagePath: skin.imagePath || null,
-            imageAvailable: skin.imageAvailable === true,
-            dockPortraitPath: skin.dockPortraitPath || null,
-            dockPortraitAvailable: skin.dockPortraitAvailable === true,
-            staticAvailable,
-            dynamicAvailable,
-            isDefault: skin.isDefault === true,
-            voices: dynamicAvailable && !staticAvailable ? [] : this.staticQuotes(prepared, skin)
-          });
-          seen.add(key);
-        }
-        for (const skin of installed) {
-          const key = String(skin.skinId);
-          if (seen.has(key)) continue;
-          skins.push({
-            shipId: id,
-            skinId: key,
-            sourceSkinIds: [key],
-            displayName: typeof skin.displayName === "string" && !skin.displayName.includes("?") ? skin.displayName : this.fullDockNames?.[id] || skin.displayName || id,
-            mode: skin.mode === "spine" ? "spine" : key === "9600032" && id === "960003" ? "dual" : "live2d",
-            folder: skin.folder,
-            prefab: skin.prefab,
-            painting: skin.painting || null,
-            imagePath: null,
-            imageAvailable: false,
-            isDefault: false,
-            voices: []
-          });
-        }
-        return skins;
-      },
-      dualFormModeForSkin(shipId2, skinId2) {
-        const key = `dualFormMode_${String(shipId2)}_${String(skinId2)}`;
-        const saved = localStorage.getItem(key);
-        if (DUALFORM_MODES.has(saved)) return saved;
-        if (localStorage.getItem("spineAnimationEnabled_" + String(CONFIRMED_DUALFORM_PAIRS[String(shipId2)]?.spineSkinId || "")) === "true") {
-          return "spine";
-        }
-        return localStorage.getItem("spineAnimationEnabled_" + String(skinId2)) === "false" ? "static" : "live2d";
       }
     });
   }
@@ -2350,6 +2386,209 @@
   // src/viewer/interaction.ts
   function installInteractionMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
+      updateHitboxOverlay() {
+        const cb = document.getElementById("showHitboxesCheckbox");
+        let overlay = document.getElementById("l2d-hitbox-overlay");
+        if (!cb || !cb.checked || !this.model) {
+          if (overlay) overlay.innerHTML = "";
+          return;
+        }
+        if (!overlay) {
+          overlay = document.createElement("div");
+          overlay.id = "l2d-hitbox-overlay";
+          Object.assign(overlay.style, {
+            position: "fixed",
+            inset: "0",
+            pointerEvents: "none",
+            zIndex: "900",
+            overflow: "hidden"
+          });
+          document.body.appendChild(overlay);
+        }
+        const internal = this.model.internalModel;
+        const core = internal && internal.coreModel;
+        if (!core || !core._model) return;
+        const ids = core._model.drawables.ids;
+        const local = internal.localTransform;
+        const world = this.model.transform.worldTransform;
+        const dragsList = this.currentStates && Array.isArray(this.currentStates.drags) ? this.currentStates.drags : [];
+        const curIdle = (internal.motionManager.groups.idle || "idle").toLowerCase();
+        const curIdleNum = curIdle === "idle" ? 0 : parseInt(curIdle.replace("idle", ""), 10) || 0;
+        let html = "";
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          if (!id.toLowerCase().startsWith("touch")) continue;
+          const b = internal.getDrawableBounds(i);
+          if (!b || !Number.isFinite(b.x) || b.width < 4 || b.height < 4) continue;
+          const matchingRules = dragsList.filter((d) => d.part && d.part.toLowerCase() === id.toLowerCase());
+          if (matchingRules.length > 0) {
+            const isAllowedHere = matchingRules.some(
+              (r) => !r.reactCondition || !Array.isArray(r.reactCondition.idleOn) || r.reactCondition.idleOn.includes(curIdleNum)
+            );
+            if (!isAllowedHere) continue;
+          }
+          const toScreen = (px, py) => {
+            const lx = local.a * px + local.c * py + local.tx;
+            const ly = local.b * px + local.d * py + local.ty;
+            return {
+              x: world.a * lx + world.c * ly + world.tx,
+              y: world.b * lx + world.d * ly + world.ty
+            };
+          };
+          const p1 = toScreen(b.x, b.y);
+          const p2 = toScreen(b.x + b.width, b.y + b.height);
+          const left = Math.min(p1.x, p2.x);
+          const top = Math.min(p1.y, p2.y);
+          const w = Math.abs(p2.x - p1.x);
+          const h = Math.abs(p2.y - p1.y);
+          if (left + w < 0 || top + h < 0 || left > window.innerWidth || top > window.innerHeight) continue;
+          const isDrag = id.toLowerCase().startsWith("touchdrag");
+          const color = isDrag ? "#38bdf8" : "#fbbf24";
+          const bg = isDrag ? "rgba(56, 189, 248, 0.14)" : "rgba(251, 191, 36, 0.14)";
+          html += `<div style="position:absolute;left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px;border:2px solid ${color};background:${bg};border-radius:4px;box-sizing:border-box;">
+                        <span style="position:absolute;top:2px;left:2px;background:${color};color:#0b131e;font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;white-space:nowrap;">${id}</span>
+                    </div>`;
+        }
+        overlay.innerHTML = html;
+      },
+      getHitAreasAt(clientX, clientY) {
+        if (!this.model) return [];
+        const nativeHits = this.model.hitTest(clientX, clientY) || [];
+        if (nativeHits.length > 0) return nativeHits;
+        const core = this.model.internalModel && this.model.internalModel.coreModel;
+        if (!core || !core._model) return [];
+        const localPt = this.model.toLocal(new PIXI.Point(clientX, clientY));
+        const ids = core._model.drawables.ids;
+        const found = [];
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          if (!id.toLowerCase().startsWith("touch")) continue;
+          const bounds = this.model.internalModel.getDrawableBounds(i);
+          if (bounds && bounds.width > 0.01 && bounds.height > 0.01) {
+            if (localPt.x >= bounds.x && localPt.x <= bounds.x + bounds.width && localPt.y >= bounds.y && localPt.y <= bounds.y + bounds.height) {
+              found.push(id);
+            }
+          }
+        }
+        return found;
+      },
+      findMatchingRule(areaName) {
+        const dragsList = this.currentStates && Array.isArray(this.currentStates.drags) ? this.currentStates.drags : [];
+        const curIdleStr = (this.model.internalModel.motionManager.groups.idle || "idle").toLowerCase();
+        const curIdleNum = curIdleStr === "idle" ? 0 : parseInt(curIdleStr.replace("idle", ""), 10) || 0;
+        const candidates = dragsList.filter((d) => d.part && d.part.toLowerCase() === areaName.toLowerCase());
+        const exact = candidates.find((d) => d.reactCondition && Array.isArray(d.reactCondition.idleOn) && d.reactCondition.idleOn.includes(curIdleNum));
+        if (exact) return exact;
+        return candidates.find((d) => !d.reactCondition || !d.reactCondition.idleOn) || candidates[0] || null;
+      },
+      bindCanvasInteractions() {
+        let dragStart = null;
+        let hasMoved = false;
+        let activeDragPart = null;
+        const getCanvasCoords = (clientX, clientY) => {
+          if (!this.app || !this.app.view) return { x: clientX, y: clientY };
+          const rect = this.app.view.getBoundingClientRect();
+          return {
+            x: (clientX - rect.left) * (this.app.screen.width / Math.max(rect.width, 1)),
+            y: (clientY - rect.top) * (this.app.screen.height / Math.max(rect.height, 1))
+          };
+        };
+        document.addEventListener("mousedown", (e) => {
+          if (e.button !== 0) return;
+          if (e.target.closest("#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn")) return;
+          dragStart = { x: e.clientX, y: e.clientY };
+          hasMoved = false;
+          activeDragPart = null;
+          const disableCb = document.getElementById("disableInteractions");
+          const modelCb = document.getElementById("modelPositionCheckbox");
+          const bgCb = document.getElementById("backgroundPositionCheckbox");
+          const canInteract = this.model && (!disableCb || !disableCb.checked) && (!modelCb || !modelCb.checked) && (!bgCb || !bgCb.checked);
+          if (canInteract && this.nagamiController) {
+            const pt = getCanvasCoords(e.clientX, e.clientY);
+            this.nagamiController.setPointerDown(true);
+            activeDragPart = this.nagamiController.pressDragPart(pt.x, pt.y);
+          }
+          const mousemove = (ev) => {
+            if (dragStart && Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) > 6) {
+              hasMoved = true;
+            }
+            if (canInteract && this.nagamiController) {
+              const pt = getCanvasCoords(ev.clientX, ev.clientY);
+              this.nagamiController.setPointer(pt.x, pt.y);
+              if (activeDragPart) {
+                this.nagamiController.moveDragPointer(pt.x, pt.y);
+                return;
+              }
+            }
+            if (this.model && modelCb && modelCb.checked) {
+              const charKey = this.currentCharFolder || "default";
+              const curX = parseFloat(localStorage.getItem("modelOffsetX_" + charKey) || 0) + ev.movementX;
+              const curY = parseFloat(localStorage.getItem("modelOffsetY_" + charKey) || 0) + ev.movementY;
+              localStorage.setItem("modelOffsetX_" + charKey, curX);
+              localStorage.setItem("modelOffsetY_" + charKey, curY);
+              this.applyModelTransform();
+            }
+            if (bgCb && bgCb.checked) {
+              const style = document.getElementById("backgroundImagePosition").style;
+              const x = parseInt(style.left || 0) + ev.movementX;
+              const y = parseInt(style.top || 0) + ev.movementY;
+              style.left = x + "px";
+              style.top = y + "px";
+              localStorage.setItem("backgroundX", x);
+              localStorage.setItem("backgroundY", y);
+            }
+          };
+          const mouseup = (ev) => {
+            window.removeEventListener("mousemove", mousemove);
+            window.removeEventListener("mouseup", mouseup);
+            if (canInteract && this.nagamiController) {
+              const pt = getCanvasCoords(ev.clientX, ev.clientY);
+              this.nagamiController.setPointerDown(false);
+              if (activeDragPart) {
+                this.nagamiController.releaseDragPointer(pt.x, pt.y);
+                activeDragPart = null;
+                dragStart = null;
+                return;
+              }
+              if (!hasMoved && !this.nagamiController.ignoreReact) {
+                const hitTouch = this.nagamiController.hitTouchPart(pt.x, pt.y);
+                if (hitTouch) {
+                  const low = hitTouch.toLowerCase();
+                  if (low === "touchhead") {
+                    this.startAnimation("touch_head");
+                  } else if (low === "touchspecial") {
+                    this.startAnimation("touch_special");
+                  } else if (low === "touchbody") {
+                    const bodyMotions = ["touch_body", "main_1", "main_2", "main_3"];
+                    this.startAnimation(bodyMotions[Math.floor(Math.random() * bodyMotions.length)]);
+                  } else {
+                    this.startAnimation(hitTouch);
+                  }
+                }
+              }
+            }
+            activeDragPart = null;
+            dragStart = null;
+          };
+          window.addEventListener("mousemove", mousemove);
+          window.addEventListener("mouseup", mouseup);
+        });
+        window.addEventListener("mousemove", (event) => {
+          this.lastPointerPos = { x: event.clientX, y: event.clientY };
+          this.focusTarget.x = Math.max(-1, Math.min(1, event.clientX / Math.max(window.innerWidth, 1) * 2 - 1));
+          this.focusTarget.y = Math.max(-1, Math.min(1, -(event.clientY / Math.max(window.innerHeight, 1) * 2 - 1)));
+          if (this.nagamiController) {
+            const pt = getCanvasCoords(event.clientX, event.clientY);
+            this.nagamiController.setPointer(pt.x, pt.y);
+          }
+        });
+      }
+    });
+  }
+
+  // src/viewer/animation.ts
+  function installAnimationMethods(ViewerClass) {
+    Object.assign(ViewerClass.prototype, {
       async loadCharacter(value) {
         const generation = ++this.viewerGeneration;
         this.stopSpinePainting();
@@ -2706,203 +2945,6 @@
         renderGridSection("Touch", touchList);
         renderGridSection("Events", eventList);
         renderGridSection("Drag Poses", dragList);
-      },
-      updateHitboxOverlay() {
-        const cb = document.getElementById("showHitboxesCheckbox");
-        let overlay = document.getElementById("l2d-hitbox-overlay");
-        if (!cb || !cb.checked || !this.model) {
-          if (overlay) overlay.innerHTML = "";
-          return;
-        }
-        if (!overlay) {
-          overlay = document.createElement("div");
-          overlay.id = "l2d-hitbox-overlay";
-          Object.assign(overlay.style, {
-            position: "fixed",
-            inset: "0",
-            pointerEvents: "none",
-            zIndex: "900",
-            overflow: "hidden"
-          });
-          document.body.appendChild(overlay);
-        }
-        const internal = this.model.internalModel;
-        const core = internal && internal.coreModel;
-        if (!core || !core._model) return;
-        const ids = core._model.drawables.ids;
-        const local = internal.localTransform;
-        const world = this.model.transform.worldTransform;
-        const dragsList = this.currentStates && Array.isArray(this.currentStates.drags) ? this.currentStates.drags : [];
-        const curIdle = (internal.motionManager.groups.idle || "idle").toLowerCase();
-        const curIdleNum = curIdle === "idle" ? 0 : parseInt(curIdle.replace("idle", ""), 10) || 0;
-        let html = "";
-        for (let i = 0; i < ids.length; i++) {
-          const id = ids[i];
-          if (!id.toLowerCase().startsWith("touch")) continue;
-          const b = internal.getDrawableBounds(i);
-          if (!b || !Number.isFinite(b.x) || b.width < 4 || b.height < 4) continue;
-          const matchingRules = dragsList.filter((d) => d.part && d.part.toLowerCase() === id.toLowerCase());
-          if (matchingRules.length > 0) {
-            const isAllowedHere = matchingRules.some(
-              (r) => !r.reactCondition || !Array.isArray(r.reactCondition.idleOn) || r.reactCondition.idleOn.includes(curIdleNum)
-            );
-            if (!isAllowedHere) continue;
-          }
-          const toScreen = (px, py) => {
-            const lx = local.a * px + local.c * py + local.tx;
-            const ly = local.b * px + local.d * py + local.ty;
-            return {
-              x: world.a * lx + world.c * ly + world.tx,
-              y: world.b * lx + world.d * ly + world.ty
-            };
-          };
-          const p1 = toScreen(b.x, b.y);
-          const p2 = toScreen(b.x + b.width, b.y + b.height);
-          const left = Math.min(p1.x, p2.x);
-          const top = Math.min(p1.y, p2.y);
-          const w = Math.abs(p2.x - p1.x);
-          const h = Math.abs(p2.y - p1.y);
-          if (left + w < 0 || top + h < 0 || left > window.innerWidth || top > window.innerHeight) continue;
-          const isDrag = id.toLowerCase().startsWith("touchdrag");
-          const color = isDrag ? "#38bdf8" : "#fbbf24";
-          const bg = isDrag ? "rgba(56, 189, 248, 0.14)" : "rgba(251, 191, 36, 0.14)";
-          html += `<div style="position:absolute;left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px;border:2px solid ${color};background:${bg};border-radius:4px;box-sizing:border-box;">
-                        <span style="position:absolute;top:2px;left:2px;background:${color};color:#0b131e;font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;white-space:nowrap;">${id}</span>
-                    </div>`;
-        }
-        overlay.innerHTML = html;
-      },
-      getHitAreasAt(clientX, clientY) {
-        if (!this.model) return [];
-        const nativeHits = this.model.hitTest(clientX, clientY) || [];
-        if (nativeHits.length > 0) return nativeHits;
-        const core = this.model.internalModel && this.model.internalModel.coreModel;
-        if (!core || !core._model) return [];
-        const localPt = this.model.toLocal(new PIXI.Point(clientX, clientY));
-        const ids = core._model.drawables.ids;
-        const found = [];
-        for (let i = 0; i < ids.length; i++) {
-          const id = ids[i];
-          if (!id.toLowerCase().startsWith("touch")) continue;
-          const bounds = this.model.internalModel.getDrawableBounds(i);
-          if (bounds && bounds.width > 0.01 && bounds.height > 0.01) {
-            if (localPt.x >= bounds.x && localPt.x <= bounds.x + bounds.width && localPt.y >= bounds.y && localPt.y <= bounds.y + bounds.height) {
-              found.push(id);
-            }
-          }
-        }
-        return found;
-      },
-      findMatchingRule(areaName) {
-        const dragsList = this.currentStates && Array.isArray(this.currentStates.drags) ? this.currentStates.drags : [];
-        const curIdleStr = (this.model.internalModel.motionManager.groups.idle || "idle").toLowerCase();
-        const curIdleNum = curIdleStr === "idle" ? 0 : parseInt(curIdleStr.replace("idle", ""), 10) || 0;
-        const candidates = dragsList.filter((d) => d.part && d.part.toLowerCase() === areaName.toLowerCase());
-        const exact = candidates.find((d) => d.reactCondition && Array.isArray(d.reactCondition.idleOn) && d.reactCondition.idleOn.includes(curIdleNum));
-        if (exact) return exact;
-        return candidates.find((d) => !d.reactCondition || !d.reactCondition.idleOn) || candidates[0] || null;
-      },
-      bindCanvasInteractions() {
-        let dragStart = null;
-        let hasMoved = false;
-        let activeDragPart = null;
-        const getCanvasCoords = (clientX, clientY) => {
-          if (!this.app || !this.app.view) return { x: clientX, y: clientY };
-          const rect = this.app.view.getBoundingClientRect();
-          return {
-            x: (clientX - rect.left) * (this.app.screen.width / Math.max(rect.width, 1)),
-            y: (clientY - rect.top) * (this.app.screen.height / Math.max(rect.height, 1))
-          };
-        };
-        document.addEventListener("mousedown", (e) => {
-          if (e.button !== 0) return;
-          if (e.target.closest("#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn")) return;
-          dragStart = { x: e.clientX, y: e.clientY };
-          hasMoved = false;
-          activeDragPart = null;
-          const disableCb = document.getElementById("disableInteractions");
-          const modelCb = document.getElementById("modelPositionCheckbox");
-          const bgCb = document.getElementById("backgroundPositionCheckbox");
-          const canInteract = this.model && (!disableCb || !disableCb.checked) && (!modelCb || !modelCb.checked) && (!bgCb || !bgCb.checked);
-          if (canInteract && this.nagamiController) {
-            const pt = getCanvasCoords(e.clientX, e.clientY);
-            this.nagamiController.setPointerDown(true);
-            activeDragPart = this.nagamiController.pressDragPart(pt.x, pt.y);
-          }
-          const mousemove = (ev) => {
-            if (dragStart && Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) > 6) {
-              hasMoved = true;
-            }
-            if (canInteract && this.nagamiController) {
-              const pt = getCanvasCoords(ev.clientX, ev.clientY);
-              this.nagamiController.setPointer(pt.x, pt.y);
-              if (activeDragPart) {
-                this.nagamiController.moveDragPointer(pt.x, pt.y);
-                return;
-              }
-            }
-            if (this.model && modelCb && modelCb.checked) {
-              const charKey = this.currentCharFolder || "default";
-              const curX = parseFloat(localStorage.getItem("modelOffsetX_" + charKey) || 0) + ev.movementX;
-              const curY = parseFloat(localStorage.getItem("modelOffsetY_" + charKey) || 0) + ev.movementY;
-              localStorage.setItem("modelOffsetX_" + charKey, curX);
-              localStorage.setItem("modelOffsetY_" + charKey, curY);
-              this.applyModelTransform();
-            }
-            if (bgCb && bgCb.checked) {
-              const style = document.getElementById("backgroundImagePosition").style;
-              const x = parseInt(style.left || 0) + ev.movementX;
-              const y = parseInt(style.top || 0) + ev.movementY;
-              style.left = x + "px";
-              style.top = y + "px";
-              localStorage.setItem("backgroundX", x);
-              localStorage.setItem("backgroundY", y);
-            }
-          };
-          const mouseup = (ev) => {
-            window.removeEventListener("mousemove", mousemove);
-            window.removeEventListener("mouseup", mouseup);
-            if (canInteract && this.nagamiController) {
-              const pt = getCanvasCoords(ev.clientX, ev.clientY);
-              this.nagamiController.setPointerDown(false);
-              if (activeDragPart) {
-                this.nagamiController.releaseDragPointer(pt.x, pt.y);
-                activeDragPart = null;
-                dragStart = null;
-                return;
-              }
-              if (!hasMoved && !this.nagamiController.ignoreReact) {
-                const hitTouch = this.nagamiController.hitTouchPart(pt.x, pt.y);
-                if (hitTouch) {
-                  const low = hitTouch.toLowerCase();
-                  if (low === "touchhead") {
-                    this.startAnimation("touch_head");
-                  } else if (low === "touchspecial") {
-                    this.startAnimation("touch_special");
-                  } else if (low === "touchbody") {
-                    const bodyMotions = ["touch_body", "main_1", "main_2", "main_3"];
-                    this.startAnimation(bodyMotions[Math.floor(Math.random() * bodyMotions.length)]);
-                  } else {
-                    this.startAnimation(hitTouch);
-                  }
-                }
-              }
-            }
-            activeDragPart = null;
-            dragStart = null;
-          };
-          window.addEventListener("mousemove", mousemove);
-          window.addEventListener("mouseup", mouseup);
-        });
-        window.addEventListener("mousemove", (event) => {
-          this.lastPointerPos = { x: event.clientX, y: event.clientY };
-          this.focusTarget.x = Math.max(-1, Math.min(1, event.clientX / Math.max(window.innerWidth, 1) * 2 - 1));
-          this.focusTarget.y = Math.max(-1, Math.min(1, -(event.clientY / Math.max(window.innerHeight, 1) * 2 - 1)));
-          if (this.nagamiController) {
-            const pt = getCanvasCoords(event.clientX, event.clientY);
-            this.nagamiController.setPointer(pt.x, pt.y);
-          }
-        });
       },
       applyStateRule(rule) {
         if (!this.model || !rule) return;
@@ -3382,16 +3424,17 @@
     }
   };
   installCatalogMethods(Viewer);
+  installQaMethods(Viewer);
   installModesMethods(Viewer);
   installSelectorMethods(Viewer);
   installAudioMethods(Viewer);
   installInteractionMethods(Viewer);
+  installAnimationMethods(Viewer);
 
   // src/viewer/bootstrap.ts
   function startViewer() {
     window.selectBG = selectBG;
     window.reloadAnimation = reloadAnimation;
-    window.Viewer = Viewer;
     const viewer = new Viewer();
     window.viewerInstance = viewer;
     if (Array.isArray(window.viewerRuntimeData?.backgroundData) && window.viewerRuntimeData.backgroundData.length > 0) {
@@ -3399,9 +3442,14 @@
     }
     return viewer;
   }
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", startViewer, { once: true });
-  } else {
-    startViewer();
+  window.selectBG = selectBG;
+  window.reloadAnimation = reloadAnimation;
+  window.Viewer = Viewer;
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startViewer, { once: true });
+    } else if (document.readyState === "interactive" || document.readyState === "complete") {
+      startViewer();
+    }
   }
 })();

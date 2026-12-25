@@ -10,8 +10,8 @@ function fixture() {
         querySelector: () => null,
     };
     const context = { window: { addEventListener() {} }, PIXI: { utils: {} }, document, clearTimeout };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + '\nObject.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + '\nObject.create(window.Viewer.prototype)', context);
     const calls = [];
     Object.assign(viewer, {
         currentCharFolder: 'jp', voiceVolume: 0.7, controllerActionChangeVersion: 0,

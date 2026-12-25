@@ -1,1 +1,131 @@
-import {\n    adaptDockCatalog,\n    adaptSpineCatalog,\n    adaptStaticSkinCatalog,\n    createShipSkinRepository,\n    shipId,\n    skinId,\n    type PresentationAlias,\n    type ShipSkinRepository,\n    type SkinRef,\n} from '../domain/index.js';\nimport { CONFIRMED_DUALFORM_PAIRS } from './foundation.js';\n\nexport interface RuntimeRepositoryResult {\n    repository: ShipSkinRepository;\n    inputDiagnostics: readonly string[];\n}\n\nexport function createRuntimeRepository(staticCatalog: unknown, dockCatalog: unknown, spineCatalog: unknown): RuntimeRepositoryResult {\n    const inputDiagnostics: string[] = [];\n    let staticShips = [];\n    let dockSkins = [];\n    let spineMappings = [];\n\n    try {\n        staticShips = adaptStaticSkinCatalog(staticCatalog);\n    } catch (error) {\n        inputDiagnostics.push(`Static catalog: ${String(error)}`);\n    }\n    try {\n        dockSkins = adaptDockCatalog(dockCatalog);\n    } catch (error) {\n        inputDiagnostics.push(`Dock catalog: ${String(error)}`);\n    }\n    try {\n        spineMappings = adaptSpineCatalog(spineCatalog);\n    } catch (error) {\n        inputDiagnostics.push(`Spine catalog: ${String(error)}`);\n    }\n\n    const identities = new Set<string>();\n    for (const ship of staticShips) {\n        for (const skin of ship.skins) identities.add(JSON.stringify([skin.shipId, skin.skinId]));\n    }\n    for (const skin of [...dockSkins, ...spineMappings]) {\n        identities.add(JSON.stringify([skin.shipId, skin.skinId]));\n    }\n\n    const aliases: PresentationAlias[] = [];\n    for (const [rawShipId, pair] of Object.entries(CONFIRMED_DUALFORM_PAIRS)) {\n        const canonical: SkinRef = { shipId: shipId(rawShipId), skinId: skinId(pair.cubismSkinId) };\n        const source: SkinRef = { shipId: shipId(rawShipId), skinId: skinId(pair.spineSkinId) };\n        if (!identities.has(JSON.stringify([canonical.shipId, canonical.skinId])) ||\n            !identities.has(JSON.stringify([source.shipId, source.skinId]))) continue;\n        aliases.push({\n            id: `dualform:${rawShipId}:${pair.cubismSkinId}:${pair.spineSkinId}`,\n            canonical,\n            sourceRefs: [canonical, source],\n        });\n    }\n\n    return {\n        repository: createShipSkinRepository({ staticShips, dockSkins, spineMappings, aliases }),\n        inputDiagnostics,\n    };\n}\n\nexport function projectSkinResources(skin): Record<string, unknown> {\n    const resources = skin.resources;\n    const painting = resources.find(resource => resource.role === 'painting');\n    const portrait = resources.find(resource => resource.role === 'dock-portrait');\n    const cubism = resources.find(resource => resource.type === 'cubism' || resource.role === 'model');\n    const installed = resources.find(resource => resource.role === 'installed-skin');\n    const spine = resources.find(resource => resource.type === 'spine');\n    const voiceResources = resources.filter(resource => resource.role === 'voice-line');\n    const packageResource = spine || installed;\n\n    return {\n        name: skin.name,\n        painting: painting?.sourceIds.painting || spine?.sourceIds.painting || null,\n        imagePath: painting?.location || null,\n        imageAvailable: painting?.availability === 'available',\n        dockPortraitPath: portrait?.location || null,\n        dockPortraitAvailable: portrait?.availability === 'available',\n        animationPrefab: cubism?.sourceIds.animationPrefab || null,\n        folder: packageResource?.location || null,\n        prefab: packageResource?.sourceIds.prefab || null,\n        mode: packageResource?.sourceIds.mode || (spine ? 'spine' : null),\n        voices: voiceResources.map(resource => ({\n            key: resource.sourceIds.voiceKey,\n            cue: resource.sourceIds.cue,\n            audioPath: resource.location,\n            available: resource.availability === 'available',\n        })),\n    };\n}\n
+import {
+    adaptDockCatalog,
+    adaptSpineCatalog,
+    adaptStaticSkinCatalog,
+    createShipSkinRepository,
+    shipId,
+    skinId,
+    type PresentationAlias,
+    type ShipSkinRepository,
+    type SkinRef,
+} from '../domain/index.js';
+import { CONFIRMED_DUALFORM_PAIRS } from './foundation.js';
+
+export interface RuntimeRepositoryResult {
+    repository: ShipSkinRepository;
+    inputDiagnostics: readonly string[];
+}
+
+function usableStaticCatalog(input: unknown): unknown {
+    if (!input || typeof input !== 'object' || !Array.isArray((input as any).ships)) return input;
+    const source = input as any;
+    const ships = source.ships.filter(ship => ship && typeof ship.shipId === 'string' && Array.isArray(ship.skins))
+        .map(ship => ({
+            ...ship,
+            skins: ship.skins.filter(skin => skin && typeof skin.skinId === 'string'),
+        }));
+    return { ...source, ships };
+}
+
+function usableDockCatalog(input: unknown): unknown {
+    if (!Array.isArray(input)) return input;
+    return input.filter(row => row && typeof row.shipId === 'string' && row.shipId &&
+        typeof row.skinId === 'string' && row.skinId && typeof row.displayName === 'string' &&
+        typeof row.folder === 'string' && row.folder);
+}
+
+function usableSpineCatalog(input: unknown): unknown {
+    if (!input || typeof input !== 'object' || !Array.isArray((input as any).models)) return input;
+    const source = input as any;
+    const models = source.models.filter(model => model && typeof model.prefab === 'string' &&
+        typeof model.folder === 'string' && Array.isArray(model.layers) && Array.isArray(model.jpSkins))
+        .map(model => ({
+            ...model,
+            layers: model.layers.filter(layer => layer && typeof layer.skeleton === 'string' &&
+                Array.isArray(layer.atlases) && layer.atlases.every(atlas => typeof atlas === 'string')),
+            jpSkins: model.jpSkins.filter(skin => skin && typeof skin.shipId === 'string' && typeof skin.skinId === 'string'),
+        }));
+    return { ...source, models };
+}
+
+export function createRuntimeRepository(staticCatalog: unknown, dockCatalog: unknown, spineCatalog: unknown): RuntimeRepositoryResult {
+    const inputDiagnostics: string[] = [];
+    let staticShips = [];
+    let dockSkins = [];
+    let spineMappings = [];
+
+    try {
+        staticShips = adaptStaticSkinCatalog(usableStaticCatalog(staticCatalog));
+    } catch (error) {
+        inputDiagnostics.push(`Static catalog: ${String(error)}`);
+    }
+    try {
+        dockSkins = adaptDockCatalog(usableDockCatalog(dockCatalog));
+    } catch (error) {
+        inputDiagnostics.push(`Dock catalog: ${String(error)}`);
+    }
+    try {
+        spineMappings = adaptSpineCatalog(usableSpineCatalog(spineCatalog));
+    } catch (error) {
+        inputDiagnostics.push(`Spine catalog: ${String(error)}`);
+    }
+
+    const identities = new Set<string>();
+    for (const ship of staticShips) {
+        for (const skin of ship.skins) identities.add(JSON.stringify([skin.shipId, skin.skinId]));
+    }
+    for (const skin of [...dockSkins, ...spineMappings]) {
+        identities.add(JSON.stringify([skin.shipId, skin.skinId]));
+    }
+
+    const aliases: PresentationAlias[] = [];
+    for (const [rawShipId, pair] of Object.entries(CONFIRMED_DUALFORM_PAIRS)) {
+        const canonical: SkinRef = { shipId: shipId(rawShipId), skinId: skinId(pair.cubismSkinId) };
+        const source: SkinRef = { shipId: shipId(rawShipId), skinId: skinId(pair.spineSkinId) };
+        if (!identities.has(JSON.stringify([canonical.shipId, canonical.skinId])) ||
+            !identities.has(JSON.stringify([source.shipId, source.skinId]))) continue;
+        aliases.push({
+            id: `dualform:${rawShipId}:${pair.cubismSkinId}:${pair.spineSkinId}`,
+            canonical,
+            sourceRefs: [canonical, source],
+        });
+    }
+
+    return {
+        repository: createShipSkinRepository({ staticShips, dockSkins, spineMappings, aliases }),
+        inputDiagnostics,
+    };
+}
+
+export function projectSkinResources(skin, legacySkin?): Record<string, unknown> {
+    const resources = skin.resources;
+    const painting = resources.find(resource => resource.role === 'painting');
+    const portrait = resources.find(resource => resource.role === 'dock-portrait');
+    const cubism = resources.find(resource => resource.type === 'cubism' || resource.role === 'model');
+    const installed = resources.find(resource => resource.role === 'installed-skin');
+    const spine = resources.find(resource => resource.type === 'spine');
+    const voiceResources = resources.filter(resource => resource.role === 'voice-line');
+    const packageResource = spine || installed;
+
+    const legacyVoices = new Map((legacySkin?.voices || []).map(voice => [String(voice.key), voice]));
+
+    return {
+        name: skin.name,
+        painting: painting?.sourceIds.painting || spine?.sourceIds.painting || null,
+        imagePath: painting?.location || null,
+        imageAvailable: painting?.availability === 'available',
+        dockPortraitPath: portrait?.location || null,
+        dockPortraitAvailable: portrait?.availability === 'available',
+        animationPrefab: cubism?.sourceIds.animationPrefab || null,
+        folder: packageResource?.location || null,
+        prefab: packageResource?.sourceIds.prefab || null,
+        mode: packageResource?.sourceIds.mode || (spine ? 'spine' : null),
+        voices: voiceResources.map(resource => ({
+            ...(legacyVoices.get(String(resource.sourceIds.voiceKey)) || {}),
+            key: resource.sourceIds.voiceKey,
+            cue: resource.sourceIds.cue,
+            audioPath: resource.location,
+            available: resource.availability === 'available',
+        })),
+    };
+}

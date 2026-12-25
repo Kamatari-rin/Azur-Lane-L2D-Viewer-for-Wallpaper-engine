@@ -1,1 +1,566 @@
-import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';\nimport { createRuntimeRepository, projectSkinResources } from './domain-repository.js';\n\nexport function installCatalogMethods(ViewerClass) {\n    Object.assign(ViewerClass.prototype, {\n        async buildDockCatalog() {\n                const grid = document.getElementById('dockGrid');\n                const summary = document.getElementById('dockSummary');\n                if (!grid) return;\n                const densityControls = document.getElementById('dockDensityControls');\n                const densityPreference = localStorage.getItem('dockDensity');\n                this.setDockDensity(densityPreference || 'compact');\n                if (densityControls) {\n                    for (const button of densityControls.querySelectorAll('[data-dock-density]')) {\n                        button.onclick = () => this.setDockDensity(button.dataset.dockDensity);\n                    }\n                }\n                try {\n                    const response = await fetch('./assets/dock-catalog.json', { cache: 'no-store' });\n                    this.dockCatalog = response.ok ? await response.json() : [];\n                } catch (_) {\n                    this.dockCatalog = [];\n                }\n                try {\n                    const response = await fetch('./assets/spine-catalog.json', { cache: 'no-store' });\n                    const data = response.ok ? await response.json() : null;\n                    this.spineCatalogSource = data;\n                    this.spineCatalog = new Map((data?.models || []).map(model => [String(model.prefab), model]));\n                } catch (_) {\n                    this.spineCatalogSource = null;\n                    this.spineCatalog = new Map();\n                }\n                try {\n                    const namesResponse = await fetch('./assets/dock-names-ja.json', { cache: 'no-store' });\n                    const names = namesResponse.ok ? await namesResponse.json() : {};\n                    this.dockNames = names && typeof names === 'object' && !Array.isArray(names) ? names : {};\n                } catch (_) {\n                    this.dockNames = {};\n                }\n                try {\n                    const decorationResponse = await fetch('./assets/dock-decorations.json', { cache: 'no-store' });\n                    const decorations = decorationResponse.ok ? await decorationResponse.json() : null;\n                    this.dockDecorations = decorations && typeof decorations === 'object' && !Array.isArray(decorations) ? decorations : null;\n                } catch (_) {\n                    this.dockDecorations = null;\n                }\n                try {\n                    const metaResponse = await fetch('./assets/dock-ship-meta.json', { cache: 'no-store' });\n                    const metadata = metaResponse.ok ? await metaResponse.json() : {};\n                    this.dockShipMeta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};\n                } catch (_) {\n                    this.dockShipMeta = {};\n                }\n                let fullCatalog = [];\n                let fullNames = {};\n                let fullDecorations = {};\n                try {\n                    const fullResponse = await fetch('./assets/dock-catalog-full.json', { cache: 'no-store' });\n                    fullCatalog = fullResponse.ok ? await fullResponse.json() : [];\n                    if (!Array.isArray(fullCatalog)) fullCatalog = [];\n                } catch (_) {\n                    fullCatalog = [];\n                }\n                try {\n                    const fullNamesResponse = await fetch('./assets/dock-full-names-ja.json', { cache: 'no-store' });\n                    const value = fullNamesResponse.ok ? await fullNamesResponse.json() : {};\n                    fullNames = value && typeof value === 'object' && !Array.isArray(value) ? value : {};\n                } catch (_) {\n                    fullNames = {};\n                }\n                try {\n                    const fullDecorationsResponse = await fetch('./assets/dock-full-decorations.json', { cache: 'no-store' });\n                    const value = fullDecorationsResponse.ok ? await fullDecorationsResponse.json() : {};\n                    fullDecorations = value && typeof value === 'object' && !Array.isArray(value) ? value : {};\n                } catch (_) {\n                    fullDecorations = {};\n                }\n                this.fullDockDecorations = fullDecorations;\n                try {\n                    const skinResponse = await fetch('./assets/static-skin-catalog.json', { cache: 'no-store' });\n                    const skinData = skinResponse.ok ? await skinResponse.json() : null;\n                    this.staticSkinCatalogSource = skinData;\n                    this.staticSkinCatalog = skinData && Array.isArray(skinData.ships) ? skinData.ships : [];\n                } catch (_) {\n                    this.staticSkinCatalogSource = null;\n                    this.staticSkinCatalog = [];\n                }\n                const runtimeDomain = createRuntimeRepository(this.staticSkinCatalogSource, this.dockCatalog, this.spineCatalogSource);\n                this.domainRepository = runtimeDomain.repository;\n                this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;\n                this.fullDockCatalog = fullCatalog;\n                this.fullDockNames = fullNames;\n                if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];\n                const grouped = window.DockCatalog.groupByShip(this.dockCatalog);\n                if (!grouped.size && !fullCatalog.length) {\n                    grid.replaceChildren();\n                    if (summary) summary.textContent = 'No generated local Dock catalog. Prepare the local JP Dock assets first.';\n                    return;\n                }\n                grid.replaceChildren();\n                for (const [shipId, skins] of grouped) {\n                    const card = document.createElement('article');\n                    card.className = 'dock-card';\n                    card.dataset.shipId = shipId;\n                    card.setAttribute('role', 'button');\n                    const fullDecoration = this.dockDecorationForShip(shipId, skins);\n                    const specificDecoration = this.dockDecorations?.[shipId] || {};\n                    const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };\n                    const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);\n                    card.classList?.add(decoration ? 'dock-card-decorated' : 'dock-card-neutral');\n                    card.tabIndex = 0;\n                    const full = fullCatalog.find(item => String(item.shipId) === String(shipId));\n                    const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);\n                    const visual = document.createElement('div');\n                    visual.className = 'dock-card-visual';\n                    const appendDecorationImage = (path, className) => {\n                        if (!path) return;\n                        const layer = document.createElement('img');\n                        layer.className = className;\n                        layer.alt = '';\n                        layer.loading = 'lazy';\n                        layer.decoding = 'async';\n                        layer.setAttribute('aria-hidden', 'true');\n                        layer.src = './' + path;\n                        layer.onerror = () => layer.remove();\n                        visual.appendChild(layer);\n                    };\n                    appendDecorationImage(decoration?.background, 'dock-layer-background');\n                    const image = document.createElement('img');\n                    image.className = 'dock-card-portrait';\n                    image.alt = portrait.displayName;\n                    image.loading = 'lazy';\n                    image.decoding = 'async';\n                    this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);\n                    visual.appendChild(image);\n                    appendDecorationImage(decoration?.frame, 'dock-layer-frame');\n                    appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');\n                    appendDecorationImage(decoration?.classIcon, 'dock-layer-class');\n                    appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');\n                    const name = document.createElement('div');\n                    name.className = 'dock-card-name';\n                    name.textContent = this.dockNames[shipId] || portrait.displayName.split(' - ')[0] || portrait.displayName;\n                    visual.appendChild(name);\n                    const open = () => {\n                        this.openDockShip(shipId);\n                        this.hideDock();\n                    };\n                    card.addEventListener('click', open);\n                    card.addEventListener('keydown', event => {\n                        if (event.key === 'Enter' || event.key === ' ') {\n                            event.preventDefault();\n                            open();\n                        }\n                    });\n                    card.append(visual);\n                    grid.appendChild(card);\n                }\n                const installedIds = new Set(grouped.keys());\n                for (const item of fullCatalog) {\n                    const shipId = String(item.shipId);\n                    if (installedIds.has(shipId)) continue;\n                    const card = document.createElement('article');\n                    card.className = 'dock-card dock-card-static';\n                    card.dataset.shipId = shipId;\n                    card.setAttribute('role', 'button');\n                    const decoration = fullDecorations[shipId] || {};\n                    card.classList?.add((decoration.background || decoration.frame) ? 'dock-card-decorated' : 'dock-card-neutral');\n                    card.tabIndex = 0;\n                    const visual = document.createElement('div');\n                    visual.className = 'dock-card-visual';\n                    const appendStaticLayer = (path, className) => {\n                        if (!path) return;\n                        const layer = document.createElement('img');\n                        layer.className = className;\n                        layer.alt = '';\n                        layer.loading = 'lazy';\n                        layer.decoding = 'async';\n                        layer.setAttribute('aria-hidden', 'true');\n                        layer.src = './' + path;\n                        layer.onerror = () => layer.remove();\n                        visual.appendChild(layer);\n                    };\n                    appendStaticLayer(decoration.background, 'dock-layer-background');\n                    const image = document.createElement('img');\n                    image.className = 'dock-card-portrait';\n                    image.alt = fullNames[shipId] || item.displayName;\n                    image.loading = 'lazy';\n                    image.decoding = 'async';\n                    const portrait = this.dockPortraitResolution(shipId, [], item.portraitPath);\n                    this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);\n                    visual.appendChild(image);\n                    appendStaticLayer(decoration.frame, 'dock-layer-frame');\n                    appendStaticLayer(decoration.classIcon, 'dock-layer-class');\n                    appendStaticLayer(decoration.factionIcon, 'dock-layer-faction');\n                    const name = document.createElement('div');\n                    name.className = 'dock-card-name';\n                    name.textContent = fullNames[shipId] || item.displayName;\n                    visual.appendChild(name);\n                    card.addEventListener('click', () => {\n                        this.openDockShip(shipId);\n                        this.hideDock();\n                    });\n                    card.addEventListener('keydown', event => {\n                        if (event.key === 'Enter' || event.key === ' ') {\n                            event.preventDefault();\n                            this.openDockShip(shipId);\n                            this.hideDock();\n                        }\n                    });\n                    card.append(visual);\n                    grid.appendChild(card);\n                }\n                const totalShips = fullCatalog.length || grouped.size;\n                if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';\n                this.updateQaControls();\n            },\n\n        dockDecorationForShip(shipId, skins = []) {\n                const id = String(shipId);\n                const direct = this.fullDockDecorations?.[id] || {};\n                if (Object.keys(direct).length) return direct;\n                // Alternate/event skin IDs can share an exact prefab with a normal JP\n                // ship. Reuse only that ship's verified decoration set. Unknown\n                // special IDs stay neutral below.\n                const model = skins.map(skin => skin.prefab && this.spineCatalog?.get(String(skin.prefab)))\n                    .find(candidate => candidate?.jpSkins?.some(row => String(row.shipId) === id));\n                const alias = model?.jpSkins?.filter(row =>\n                    Array.isArray(row.matchedFields) && row.matchedFields.includes('painting')\n                ).map(row => String(row.shipId)).find(candidate => this.fullDockDecorations?.[candidate]);\n                return alias ? (this.fullDockDecorations[alias] || {}) : {};\n            },\n\n        dockPortraitResolution(shipId, installedSkins, fallbackPath) {\n                const id = String(shipId);\n                const skins = this.unifiedSkinsForShip(id);\n                const defaultId = localStorage.getItem('viewerDefaultSkin_' + id);\n                const selected = skins.find(skin => skin.skinId === defaultId);\n                let preferredPaths = [];\n                if (selected?.dockPortraitAvailable === true &&\n                    /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || '')) {\n                    preferredPaths = [selected.dockPortraitPath];\n                    if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);\n                } else if (selected?.mode === 'live2d' && selected.folder) {\n                    preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);\n                    if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);\n                }\n\n                const fallbackPaths = [];\n                const addExactSkinMedia = skin => {\n                    if (!skin) return;\n                    if (skin.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);\n                    if (skin.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);\n                    // Imported Spine packages carry the JP painting key in spine-catalog.json.\n                    // Use that exact key for a cached static icon or painting. Atlas pages are\n                    // deliberately excluded because they are not Dock portraits.\n                    const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;\n                    const mapping = model?.jpSkins?.find(row =>\n                        String(row.shipId) === id && String(row.skinId) === String(skin.skinId)\n                    );\n                    const painting = mapping?.painting;\n                    if (painting && /^[\w-]+$/.test(painting)) {\n                        fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);\n                        fallbackPaths.push(`assets/static-skins/images/${painting}.png`);\n                    }\n                };\n                addExactSkinMedia(selected);\n                if (installedSkins.length) {\n                    const folders = installedSkins.map(skin => skin.folder);\n                    const legacyFolder = window.DockCatalog.getPreference(\n                        localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders\n                    );\n                    fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));\n                    installedSkins.forEach(addExactSkinMedia);\n                }\n                if (fallbackPath) fallbackPaths.push(fallbackPath);\n                const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);\n                const staticSkins = staticShip?.skins || [];\n                const chosenStatic = staticSkins.find(skin => String(skin.skinId) === String(selected?.skinId)) ||\n                    staticSkins.find(skin => skin.isDefault) || staticSkins[0];\n                for (const skin of [chosenStatic, ...staticSkins]) {\n                    if (skin?.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);\n                    if (skin?.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);\n                }\n\n                const displayName = selected?.displayName ||\n                    installedSkins[0]?.displayName || this.fullDockNames?.[id] || id;\n                return {\n                    skinId: selected?.skinId || null,\n                    displayName,\n                    paths: [...new Set([...preferredPaths, ...fallbackPaths])],\n                };\n            },\n\n        setDockPortraitImage(image, visual, paths, displayName) {\n                const candidates = Array.isArray(paths) ? paths.filter(path => typeof path === 'string' && path) : [];\n                let index = 0;\n                image.alt = displayName;\n                image.onerror = () => {\n                    index += 1;\n                    if (index < candidates.length) {\n                        image.src = './' + candidates[index];\n                        return;\n                    }\n                    image.onerror = null;\n                    image.removeAttribute('src');\n                    image.alt = 'Portrait unavailable';\n                    visual.dataset.portraitUnavailable = 'true';\n                };\n                if (candidates.length) image.src = './' + candidates[0];\n                else {\n                    image.removeAttribute('src');\n                    image.alt = 'Portrait unavailable';\n                    visual.dataset.portraitUnavailable = 'true';\n                }\n            },\n\n        setDockDensity(density) {\n                const allowed = ['large', 'medium', 'compact'];\n                const selected = allowed.includes(density) ? density : 'compact';\n                const dock = document.getElementById('dockView');\n                if (dock) dock.dataset.density = selected;\n                localStorage.setItem('dockDensity', selected);\n                const controls = document.getElementById('dockDensityControls');\n                if (controls) {\n                    for (const button of controls.querySelectorAll('[data-dock-density]')) {\n                        button.setAttribute('aria-pressed', String(button.dataset.dockDensity === selected));\n                    }\n                }\n                return selected;\n            },\n\n        handleQaKeydown(event) {\n                if (!this.qaModeEnabled || event.altKey || event.ctrlKey || event.metaKey) return false;\n                if (!this.isQaShipOpen()) return false;\n                const target = event.target;\n                if (!document.getElementById('qaReportForm')?.hidden) return false;\n                if (document.getElementById('charModal')?.classList.contains('open') ||\n                    document.querySelector('dialog[open], [role="dialog"].open, .modal.open')) return false;\n                if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||\n                    target.tagName === 'SELECT' || target.tagName === 'BUTTON' || target.tagName === 'A' || target.isContentEditable ||\n                    target.closest?.('button, a, [role="button"], [contenteditable="true"]') ||\n                    document.getElementById('qaReportForm')?.contains(target))) return false;\n                const key = String(event.key).toLowerCase();\n                if (!['arrowleft', 'a', 'arrowright', 'd', 'arrowup', 'w', 'arrowdown', 's'].includes(key)) return false;\n                const moved = key === 'arrowleft' || key === 'a' ? this.qaNavigate(-1) :\n                    key === 'arrowright' || key === 'd' ? this.qaNavigate(1) :\n                    this.qaNavigateSkin(key === 'arrowup' || key === 'w' ? -1 : 1);\n                if (moved) event.preventDefault();\n                return moved;\n            },\n\n        qaShipIds() {\n                const ids = [];\n                const seen = new Set();\n                const add = row => {\n                    if (!row || row.shipId === undefined || row.shipId === null) return;\n                    const id = String(row.shipId);\n                    if (!id || seen.has(id)) return;\n                    seen.add(id);\n                    ids.push(id);\n                };\n                // Match buildDockCatalog card order: installed groups first in\n                // dock-catalog order, followed by remaining full Dock rows.\n                for (const row of this.dockCatalog || []) add(row);\n                for (const row of this.fullDockCatalog || []) add(row);\n                for (const row of this.staticSkinCatalog || []) add(row);\n                return ids;\n            },\n\n        qaReports() {\n                try {\n                    const records = JSON.parse(localStorage.getItem('manualQaReports') || '[]');\n                    return Array.isArray(records) ? records.filter(item => item && typeof item === 'object') : [];\n                } catch (_) { return []; }\n            },\n\n        setQaMode(enabled) {\n                this.qaModeEnabled = Boolean(enabled);\n                localStorage.setItem('qaModeEnabled', String(this.qaModeEnabled));\n                const ids = this.qaShipIds();\n                if (this.qaModeEnabled && this.currentViewerShipId) {\n                    this.qaShipIndex = Math.max(0, ids.indexOf(String(this.currentViewerShipId)));\n                }\n                this.updateQaControls();\n            },\n\n        updateQaControls() {\n                const enabled = Boolean(this.qaModeEnabled);\n                const shipOpen = this.isQaShipOpen();\n                const ids = this.qaShipIds();\n                const index = ids.indexOf(String(this.currentViewerShipId || ''));\n                const status = document.getElementById('qaModeStatus');\n                const navigation = document.getElementById('qaModeNavigation');\n                const reportButton = document.getElementById('qaReportButton');\n                const exportButton = document.getElementById('qaExportReportsButton');\n                const reports = this.qaReports();\n                if (status) {\n                    status.hidden = !enabled || !shipOpen;\n                    status.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship — / ${ids.length}`;\n                }\n                if (navigation) navigation.hidden = !enabled || !shipOpen;\n                const previous = document.getElementById('qaPreviousButton');\n                const next = document.getElementById('qaNextButton');\n                if (previous) previous.disabled = index <= 0;\n                if (next) next.disabled = index < 0 || index >= ids.length - 1;\n                if (reportButton) reportButton.hidden = !enabled || !shipOpen || index < 0;\n                const reference = document.getElementById('qaCurrentReference');\n                const skin = this.unifiedSkinsForShip(this.currentViewerShipId || '')\n                    .find(item => String(item.skinId) === String(this.currentUnifiedSkinId || ''));\n                if (reference) reference.hidden = !enabled || !shipOpen || index < 0;\n                const assign = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '—'; };\n                assign('qaCurrentShipId', index >= 0 ? String(this.currentViewerShipId) : '—');\n                assign('qaCurrentSkinId', skin?.skinId || '—');\n                assign('qaCurrentSourceSkinIds', skin?.sourceSkinIds?.join(', ') || skin?.skinId || '—');\n                assign('qaCurrentPrefab', skin?.prefab || '—');\n                assign('qaCurrentMode', skin?.mode || (index >= 0 ? 'unprepared' : '—'));\n                if (exportButton) exportButton.hidden = !enabled || reports.length === 0;\n                this.renderQaReports();\n            },\n\n        qaNavigate(direction) {\n                if (!this.isQaShipOpen()) return false;\n                const ids = this.qaShipIds();\n                if (!ids.length) return false;\n                const current = ids.indexOf(String(this.currentViewerShipId || ''));\n                const start = current >= 0 ? current : Math.min(this.qaShipIndex, ids.length - 1);\n                const next = start + Math.sign(Number(direction));\n                if (next < 0 || next >= ids.length) return false;\n                this.qaOpenShip(ids[next]);\n                return true;\n            },\n\n        qaNavigateSkin(direction) {\n                if (!this.isQaShipOpen()) return false;\n                const skins = this.unifiedSkinsForShip(String(this.currentViewerShipId));\n                if (skins.length < 2) return false;\n                const current = skins.findIndex(skin => String(skin.skinId) === String(this.currentUnifiedSkinId));\n                const start = current >= 0 ? current : 0;\n                const next = (start + Math.sign(Number(direction)) + skins.length) % skins.length;\n                this.selectUnifiedSkin(String(this.currentViewerShipId), skins[next].skinId);\n                this.updateQaControls();\n                return true;\n            },\n\n        isQaShipOpen() {\n                return Boolean(this.qaModeEnabled && this.currentViewerShipId &&\n                    document.getElementById('dockView')?.hidden === true);\n            },\n\n        qaOpenShip(shipId) {\n                const id = String(shipId);\n                const ids = this.qaShipIds();\n                this.qaShipIndex = Math.max(0, ids.indexOf(id));\n                const skins = this.unifiedSkinsForShip(id);\n                const saved = localStorage.getItem('viewerDefaultSkin_' + id);\n                const skin = skins.find(item => item.skinId === saved) || skins.find(item => item.isDefault) || skins[0];\n                if (skin) this.selectUnifiedSkin(id, skin.skinId);\n                else this.loadDockPortraitFallback(id);\n                this.updateQaControls();\n                return Boolean(skin);\n            },\n\n        qaAutoEnableSpine(skin) {\n                if (!this.qaModeEnabled || !skin || !['spine', 'dual'].includes(skin.mode)) return;\n                const revision = this.modeIntentRevision;\n                const checkbox = document.getElementById('spineAnimationCheckbox');\n                if (checkbox) checkbox.checked = true;\n                // QA activation is transient. It intentionally bypasses the persisted\n                // preference so existing Dynamic settings remain untouched.\n                this.setSpineAnimationEnabled(true, { persist: false, qa: true, revision });\n            },\n\n        toggleQaReportForm(show) {\n                const form = document.getElementById('qaReportForm');\n                if (form) form.hidden = !show;\n                if (show) document.getElementById('qaReportDescription')?.focus();\n            },\n\n        saveQaReport() {\n                const description = document.getElementById('qaReportDescription')?.value.trim();\n                const category = document.getElementById('qaReportCategory')?.value || '';\n                const validation = document.getElementById('qaReportValidation');\n                const fail = message => {\n                    if (validation) { validation.textContent = message; validation.hidden = false; }\n                    document.getElementById('qaReportDescription')?.focus();\n                    return false;\n                };\n                if (!category && !description) return fail('Choose a category or describe the problem.');\n                if (category === 'other' && !description) return fail('Add a description for “Другая проблема”.');\n                if (validation) { validation.textContent = ''; validation.hidden = true; }\n                const id = String(this.currentViewerShipId || '');\n                const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || '')) || null;\n                const reference = this.qaReferenceValues();\n                const record = {\n                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,\n                    createdAt: new Date().toISOString(),\n                    shipId: reference.shipId,\n                    shipName: this.fullDockNames?.[id] || this.dockNames?.[id] || skin?.displayName || id || null,\n                    skinId: reference.skinId,\n                    ...(skin?.dualForm ? { sourceSkinIds: reference.sourceSkinIds } : {}),\n                    ...(skin?.dualForm ? { cubismSkinId: reference.cubismSkinId, spineSkinId: reference.spineSkinId } : {}),\n                    skinName: skin?.displayName || null,\n                    prefab: reference.prefab,\n                    mode: reference.mode,\n                    category: category || null,\n                    description,\n                };\n                const records = this.qaReports();\n                records.push(record);\n                localStorage.setItem('manualQaReports', JSON.stringify(records));\n                document.getElementById('qaReportDescription').value = '';\n                document.getElementById('qaReportCategory').value = '';\n                this.toggleQaReportForm(false);\n                this.updateQaControls();\n                return true;\n            },\n\n        qaReferenceValues() {\n                const shipId = String(this.currentViewerShipId || '');\n                const skin = this.unifiedSkinsForShip(shipId).find(item =>\n                    String(item.skinId) === String(this.currentUnifiedSkinId || '')\n                ) || null;\n                const skinId = skin?.skinId || null;\n                const sourceSkinIds = skin?.sourceSkinIds || (skinId ? [skinId] : []);\n                const sourceDetail = skin?.dualForm ? ` sourceSkinIds=${sourceSkinIds.join(',')}` : '';\n                return {\n                    shipId: shipId || null,\n                    skinId,\n                    sourceSkinIds,\n                    cubismSkinId: skin?.cubismSkinId || null,\n                    spineSkinId: skin?.spineSkinId || null,\n                    prefab: skin?.prefab || null,\n                    mode: skin?.mode || (shipId ? 'unprepared' : null),\n                    reference: `shipId=${shipId || '?'} skinId=${skinId || '?'}${sourceDetail} prefab=${skin?.prefab || '?'} type=${skin?.mode || (shipId ? 'unprepared' : '?')}`,\n                };\n            },\n\n        async copyQaValue(kind) {\n                const values = this.qaReferenceValues();\n                const value = kind === 'shipId' ? values.shipId : kind === 'skinId' ? values.skinId : values.reference;\n                if (!value) return false;\n                try {\n                    await navigator.clipboard.writeText(String(value));\n                    return true;\n                } catch (_) {\n                    const field = document.createElement('textarea');\n                    field.value = String(value);\n                    field.style.position = 'fixed';\n                    field.style.opacity = '0';\n                    document.body.appendChild(field);\n                    field.select();\n                    const copied = document.execCommand('copy');\n                    field.remove();\n                    return copied;\n                }\n            },\n\n        renderQaReports() {\n                const container = document.getElementById('qaReportList');\n                if (!container) return;\n                const records = this.qaReports();\n                container.hidden = records.length === 0;\n                if (container.replaceChildren) container.replaceChildren();\n                else container.innerHTML = '';\n                for (const record of records) {\n                    const item = document.createElement('div');\n                    item.className = 'qa-report-item';\n                    const summary = document.createElement('span');\n                    summary.textContent = `${record.shipName || record.shipId || 'Unknown ship'} · ${record.skinName || record.skinId || 'No skin'} — ${record.description}`;\n                    const remove = document.createElement('button');\n                    remove.type = 'button';\n                    remove.textContent = 'Delete';\n                    remove.addEventListener('click', () => {\n                        localStorage.setItem('manualQaReports', JSON.stringify(this.qaReports().filter(value => value.id !== record.id)));\n                        this.updateQaControls();\n                    });\n                    item.append(summary, remove);\n                    container.appendChild(item);\n                }\n            },\n\n        exportQaReports() {\n                const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), reports: this.qaReports() };\n                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });\n                const url = URL.createObjectURL(blob);\n                const link = document.createElement('a');\n                link.href = url;\n                link.download = `azurlane-viewer-qa-${new Date().toISOString().slice(0, 10)}.json`;\n                link.click();\n                URL.revokeObjectURL(url);\n            },\n\n        initSkinRail() {\n                if (this.skinRailInitialized) return;\n                this.skinRailInitialized = true;\n                const rail = document.getElementById('skinRail');\n                const toggle = document.getElementById('skinRailToggle');\n                const content = document.getElementById('skinRailContent');\n                const narrow = window.matchMedia('(max-width: 1366px)');\n                const setCollapsed = collapsed => {\n                    rail.classList.toggle('collapsed', collapsed);\n                    content.hidden = collapsed;\n                    toggle.setAttribute('aria-expanded', String(!collapsed));\n                    toggle.textContent = collapsed ? '‹ Skins' : '› Skins';\n                    toggle.title = collapsed ? 'Show JP skins' : 'Hide JP skins';\n                    if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });\n                };\n                const restore = () => {\n                    const saved = localStorage.getItem('viewerSkinRailCollapsed');\n                    setCollapsed(saved === null ? narrow.matches : saved === 'true');\n                };\n                restore();\n                narrow.addEventListener('change', restore);\n                toggle.addEventListener('click', () => {\n                    setCollapsed(!content.hidden);\n                    localStorage.setItem('viewerSkinRailCollapsed', String(content.hidden));\n                });\n                rail.addEventListener('keydown', event => {\n                    if (event.key === 'Escape' && !content.hidden) {\n                        toggle.click();\n                        toggle.focus();\n                    }\n                });\n            },\n\n        staticQuotes(ship, skin) {\n                const base = ship.skins.find(item => item.isDefault === true);\n                const lines = new Map();\n                for (const voice of base?.voices || []) {\n                    lines.set(voice.key, { ...voice, specific: false, sourceSkinId: base.skinId });\n                }\n                for (const voice of skin.voices || []) {\n                    const original = lines.get(voice.key);\n                    const comparable = Boolean(original?.cue && voice.cue);\n                    const specific = skin !== base && (voice.own === true || (\n                        voice.own !== false && comparable && voice.cue !== original.cue\n                    ));\n                    lines.set(voice.key, { ...voice, specific, sourceSkinId: skin.skinId });\n                }\n                return Array.from(lines.values());\n            },\n\n        populateShipSkinSelect(shipId) {\n                this.currentViewerShipId = String(shipId);\n                const skins = this.unifiedSkinsForShip(shipId);\n                const list = document.getElementById('viewerSkinList');\n                const rail = document.getElementById('skinRail');\n                if (rail) rail.hidden = !skins.length;\n                if (!list) return;\n                list.replaceChildren();\n                const activeId = String(this.currentUnifiedSkinId || '');\n                for (const skin of skins) {\n                    const row = document.createElement('div');\n                    row.className = 'viewer-skin-row';\n                    const choice = document.createElement('button');\n                    choice.type = 'button';\n                    choice.className = 'viewer-skin-choice';\n                    choice.dataset.skinId = skin.skinId;\n                    choice.setAttribute('aria-current', String(skin.skinId === activeId));\n                    choice.textContent = skin.displayName;\n                    if (skin.mode === 'live2d' || skin.mode === 'dual' || skin.mode === 'dualform') {\n                        const badge = document.createElement('span');\n                        badge.className = 'viewer-skin-badge';\n                        badge.textContent = skin.mode === 'dualform'\n                            ? ' Static / Live2D / Spine'\n                            : (skin.mode === 'dual'\n                            ? (skin.staticAvailable ? ' Static / Dynamic' : ' Live2D / Dynamic')\n                            : ' Live2D');\n                        choice.appendChild(badge);\n                    }\n                    choice.addEventListener('click', () => {\n                        this.selectUnifiedSkin(shipId, skin.skinId);\n                        list.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });\n                    });\n                    const setDefault = document.createElement('button');\n                    setDefault.type = 'button';\n                    setDefault.className = 'viewer-skin-default';\n                    const savedDefault = localStorage.getItem('viewerDefaultSkin_' + shipId);\n                    const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);\n                    setDefault.setAttribute('aria-pressed', String(isDefault));\n                    setDefault.textContent = isDefault ? '★' : '☆';\n                    setDefault.title = 'Use as default for this ship · ' + skin.displayName;\n                    setDefault.setAttribute('aria-label', setDefault.title);\n                    setDefault.addEventListener('click', () => {\n                        localStorage.setItem('viewerDefaultSkin_' + shipId, skin.skinId);\n                        this.populateShipSkinSelect(shipId);\n                        list.querySelector?.('[aria-pressed="true"]')?.focus();\n                    });\n                    row.append(choice, setDefault);\n                    list.appendChild(row);\n                }\n                list.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });\n            },\n\n        unifiedSkinsForShip(shipId) {\n                const id = String(shipId);\n                const domainSkins = this.domainRepository?.listSkins(id) || [];\n                if (!domainSkins.length) return [];\n                const domainById = new Map(domainSkins.map(skin => [String(skin.skinId), skin]));\n                const staticSource = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);\n                const prepared = staticSource ? {\n                    ...staticSource,\n                    skins: (staticSource.skins || []).filter(skin => domainById.has(String(skin.skinId))).map(skin => ({\n                        ...skin,\n                        ...projectSkinResources(domainById.get(String(skin.skinId))),\n                    })),\n                } : null;\n                const installed = (this.dockCatalog || [])\n                    .filter(skin => String(skin.shipId) === id && domainById.has(String(skin.skinId)))\n                    .map(skin => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));\n                const installedById = new Map(installed.map(skin => [String(skin.skinId), skin]));\n                const skins = [];\n                const seen = new Set();\n                const dualPair = CONFIRMED_DUALFORM_PAIRS[id];\n                const preparedById = new Map((prepared?.skins || []).map(skin => [String(skin.skinId), skin]));\n                const cubismSkin = dualPair && preparedById.get(dualPair.cubismSkinId);\n                const spineSkin = dualPair && preparedById.get(dualPair.spineSkinId);\n                const cubismLive = dualPair && installedById.get(dualPair.cubismSkinId);\n                const spineLive = dualPair && installedById.get(dualPair.spineSkinId);\n                const dualFormResolution = dualPair && this.domainRepository.resolvePresentation({ shipId: id, skinId: dualPair.cubismSkinId });\n                const aliasContainsSpine = dualFormResolution?.sourceRefs.some(ref =>\n                    String(ref.shipId) === id && String(ref.skinId) === dualPair?.spineSkinId);\n                if (dualPair && aliasContainsSpine && cubismSkin && spineSkin &&\n                    cubismLive?.mode !== 'spine' && cubismLive?.folder &&\n                    spineLive?.mode === 'spine' && spineLive?.folder) {\n                    const cubismVoices = this.staticQuotes(prepared, cubismSkin);\n                    const voiceKeys = new Set(cubismVoices.map(voice => voice.key));\n                    const voices = cubismVoices.concat(this.staticQuotes(prepared, spineSkin)\n                        .filter(voice => !voiceKeys.has(voice.key)));\n                    seen.add(dualPair.cubismSkinId);\n                    seen.add(dualPair.spineSkinId);\n                    skins.push({\n                        shipId: id,\n                        skinId: dualPair.cubismSkinId,\n                        sourceSkinIds: [dualPair.cubismSkinId, dualPair.spineSkinId],\n                        cubismSkinId: dualPair.cubismSkinId,\n                        spineSkinId: dualPair.spineSkinId,\n                        displayName: (typeof cubismSkin.name === 'string' && !cubismSkin.name.includes('?')) ?\n                            cubismSkin.name : (this.fullDockNames?.[id] || id),\n                        mode: 'dualform',\n                        dualForm: true,\n                        dualFormMode: this.dualFormModeForSkin(id, dualPair.cubismSkinId),\n                        modes: ['static', 'live2d', 'spine'],\n                        folder: cubismLive.folder,\n                        prefab: cubismLive.prefab || cubismSkin.animationPrefab || null,\n                        spineFolder: spineLive.folder,\n                        spinePrefab: spineLive.prefab || spineLive.folder.split('/').pop(),\n                        painting: cubismSkin.painting || null,\n                        imagePath: cubismSkin.imagePath || null,\n                        imageAvailable: cubismSkin.imageAvailable === true,\n                        dockPortraitPath: cubismSkin.dockPortraitPath || null,\n                        dockPortraitAvailable: cubismSkin.dockPortraitAvailable === true,\n                        staticAvailable: cubismSkin.imageAvailable === true && Boolean(cubismSkin.imagePath),\n                        dynamicAvailable: true,\n                        isDefault: cubismSkin.isDefault === true,\n                        voices,\n                    });\n                }\n                for (const skin of prepared?.skins || []) {\n                    const key = String(skin.skinId);\n                    if (seen.has(key)) continue;\n                    const live = installedById.get(key);\n                    const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);\n                    const dynamicAvailable = Boolean(live && live.mode !== 'spine' && live.folder);\n                    const spinePrefab = live?.prefab || (live?.mode === 'spine' ? live.folder?.split('/').pop() : null);\n                    skins.push({\n                        shipId: id,\n                        skinId: key,\n                        sourceSkinIds: [key],\n                        displayName: (typeof skin.name === 'string' && !skin.name.includes('?')) ?\n                            skin.name : (this.fullDockNames?.[id] || skin.name || id),\n                        mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :\n                            (key === '9600032' && id === '960003' && live ? 'dual' :\n                            (dynamicAvailable && staticAvailable ? 'dual' : (dynamicAvailable ? 'live2d' : 'static'))),\n                        folder: live?.folder || null,\n                        prefab: spinePrefab || skin.animationPrefab || null,\n                        painting: skin.painting || null,\n                        imagePath: skin.imagePath || null,\n                        imageAvailable: skin.imageAvailable === true,\n                        dockPortraitPath: skin.dockPortraitPath || null,\n                        dockPortraitAvailable: skin.dockPortraitAvailable === true,\n                        staticAvailable,\n                        dynamicAvailable,\n                        isDefault: skin.isDefault === true,\n                        voices: dynamicAvailable && !staticAvailable ? [] : this.staticQuotes(prepared, skin)\n                    });\n                    seen.add(key);\n                }\n                for (const skin of installed) {\n                    const key = String(skin.skinId);\n                    if (seen.has(key)) continue;\n                    skins.push({\n                        shipId: id,\n                        skinId: key,\n                        sourceSkinIds: [key],\n                        displayName: (typeof skin.displayName === 'string' && !skin.displayName.includes('?')) ?\n                            skin.displayName : (this.fullDockNames?.[id] || skin.displayName || id),\n                        mode: skin.mode === 'spine' ? 'spine' :\n                            (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),\n                        folder: skin.folder,\n                        prefab: skin.prefab,\n                        painting: skin.painting || null,\n                        imagePath: null,\n                        imageAvailable: false,\n                        isDefault: false,\n                        voices: []\n                    });\n                }\n                return skins;\n            },\n\n        dualFormModeForSkin(shipId, skinId) {\n                const key = `dualFormMode_${String(shipId)}_${String(skinId)}`;\n                const saved = localStorage.getItem(key);\n                if (DUALFORM_MODES.has(saved)) return saved;\n                if (localStorage.getItem('spineAnimationEnabled_' + String(CONFIRMED_DUALFORM_PAIRS[String(shipId)]?.spineSkinId || '')) === 'true') {\n                    return 'spine';\n                }\n                return localStorage.getItem('spineAnimationEnabled_' + String(skinId)) === 'false' ? 'static' : 'live2d';\n            }\n    });\n}\n
+import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
+import { createRuntimeRepository, projectSkinResources } from './domain-repository.js';
+
+export function installCatalogMethods(ViewerClass) {
+    Object.assign(ViewerClass.prototype, {
+        async buildDockCatalog() {
+                const grid = document.getElementById('dockGrid');
+                const summary = document.getElementById('dockSummary');
+                if (!grid) return;
+                const densityControls = document.getElementById('dockDensityControls');
+                const densityPreference = localStorage.getItem('dockDensity');
+                this.setDockDensity(densityPreference || 'compact');
+                if (densityControls) {
+                    for (const button of densityControls.querySelectorAll('[data-dock-density]')) {
+                        button.onclick = () => this.setDockDensity(button.dataset.dockDensity);
+                    }
+                }
+                try {
+                    const response = await fetch('./assets/dock-catalog.json', { cache: 'no-store' });
+                    this.dockCatalog = response.ok ? await response.json() : [];
+                } catch (_) {
+                    this.dockCatalog = [];
+                }
+                try {
+                    const response = await fetch('./assets/spine-catalog.json', { cache: 'no-store' });
+                    const data = response.ok ? await response.json() : null;
+                    this.spineCatalogSource = data;
+                    this.spineCatalog = new Map((data?.models || []).map(model => [String(model.prefab), model]));
+                } catch (_) {
+                    this.spineCatalogSource = null;
+                    this.spineCatalog = new Map();
+                }
+                try {
+                    const namesResponse = await fetch('./assets/dock-names-ja.json', { cache: 'no-store' });
+                    const names = namesResponse.ok ? await namesResponse.json() : {};
+                    this.dockNames = names && typeof names === 'object' && !Array.isArray(names) ? names : {};
+                } catch (_) {
+                    this.dockNames = {};
+                }
+                try {
+                    const decorationResponse = await fetch('./assets/dock-decorations.json', { cache: 'no-store' });
+                    const decorations = decorationResponse.ok ? await decorationResponse.json() : null;
+                    this.dockDecorations = decorations && typeof decorations === 'object' && !Array.isArray(decorations) ? decorations : null;
+                } catch (_) {
+                    this.dockDecorations = null;
+                }
+                try {
+                    const metaResponse = await fetch('./assets/dock-ship-meta.json', { cache: 'no-store' });
+                    const metadata = metaResponse.ok ? await metaResponse.json() : {};
+                    this.dockShipMeta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+                } catch (_) {
+                    this.dockShipMeta = {};
+                }
+                let fullCatalog = [];
+                let fullNames = {};
+                let fullDecorations = {};
+                try {
+                    const fullResponse = await fetch('./assets/dock-catalog-full.json', { cache: 'no-store' });
+                    fullCatalog = fullResponse.ok ? await fullResponse.json() : [];
+                    if (!Array.isArray(fullCatalog)) fullCatalog = [];
+                } catch (_) {
+                    fullCatalog = [];
+                }
+                try {
+                    const fullNamesResponse = await fetch('./assets/dock-full-names-ja.json', { cache: 'no-store' });
+                    const value = fullNamesResponse.ok ? await fullNamesResponse.json() : {};
+                    fullNames = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+                } catch (_) {
+                    fullNames = {};
+                }
+                try {
+                    const fullDecorationsResponse = await fetch('./assets/dock-full-decorations.json', { cache: 'no-store' });
+                    const value = fullDecorationsResponse.ok ? await fullDecorationsResponse.json() : {};
+                    fullDecorations = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+                } catch (_) {
+                    fullDecorations = {};
+                }
+                this.fullDockDecorations = fullDecorations;
+                try {
+                    const skinResponse = await fetch('./assets/static-skin-catalog.json', { cache: 'no-store' });
+                    const skinData = skinResponse.ok ? await skinResponse.json() : null;
+                    this.staticSkinCatalogSource = skinData;
+                    this.staticSkinCatalog = skinData && Array.isArray(skinData.ships) ? skinData.ships : [];
+                } catch (_) {
+                    this.staticSkinCatalogSource = null;
+                    this.staticSkinCatalog = [];
+                }
+                const runtimeDomain = createRuntimeRepository(this.staticSkinCatalogSource, this.dockCatalog, this.spineCatalogSource);
+                this.domainRepository = runtimeDomain.repository;
+                this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+                this.fullDockCatalog = fullCatalog;
+                this.fullDockNames = fullNames;
+                if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
+                const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+                if (!grouped.size && !fullCatalog.length) {
+                    grid.replaceChildren();
+                    if (summary) summary.textContent = 'No generated local Dock catalog. Prepare the local JP Dock assets first.';
+                    return;
+                }
+                grid.replaceChildren();
+                for (const [shipId, skins] of grouped) {
+                    const card = document.createElement('article');
+                    card.className = 'dock-card';
+                    card.dataset.shipId = shipId;
+                    card.setAttribute('role', 'button');
+                    const fullDecoration = this.dockDecorationForShip(shipId, skins);
+                    const specificDecoration = this.dockDecorations?.[shipId] || {};
+                    const decorationMap = { [shipId]: { ...fullDecoration, ...specificDecoration } };
+                    const decoration = window.DockCatalog.decorationForShip(shipId, decorationMap);
+                    card.classList?.add(decoration ? 'dock-card-decorated' : 'dock-card-neutral');
+                    card.tabIndex = 0;
+                    const full = fullCatalog.find(item => String(item.shipId) === String(shipId));
+                    const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
+                    const visual = document.createElement('div');
+                    visual.className = 'dock-card-visual';
+                    const appendDecorationImage = (path, className) => {
+                        if (!path) return;
+                        const layer = document.createElement('img');
+                        layer.className = className;
+                        layer.alt = '';
+                        layer.loading = 'lazy';
+                        layer.decoding = 'async';
+                        layer.setAttribute('aria-hidden', 'true');
+                        layer.src = './' + path;
+                        layer.onerror = () => layer.remove();
+                        visual.appendChild(layer);
+                    };
+                    appendDecorationImage(decoration?.background, 'dock-layer-background');
+                    const image = document.createElement('img');
+                    image.className = 'dock-card-portrait';
+                    image.alt = portrait.displayName;
+                    image.loading = 'lazy';
+                    image.decoding = 'async';
+                    this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
+                    visual.appendChild(image);
+                    appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+                    appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
+                    appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
+                    appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
+                    const name = document.createElement('div');
+                    name.className = 'dock-card-name';
+                    name.textContent = this.dockNames[shipId] || portrait.displayName.split(' - ')[0] || portrait.displayName;
+                    visual.appendChild(name);
+                    const open = () => {
+                        this.openDockShip(shipId);
+                        this.hideDock();
+                    };
+                    card.addEventListener('click', open);
+                    card.addEventListener('keydown', event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            open();
+                        }
+                    });
+                    card.append(visual);
+                    grid.appendChild(card);
+                }
+                const installedIds = new Set(grouped.keys());
+                for (const item of fullCatalog) {
+                    const shipId = String(item.shipId);
+                    if (installedIds.has(shipId)) continue;
+                    const card = document.createElement('article');
+                    card.className = 'dock-card dock-card-static';
+                    card.dataset.shipId = shipId;
+                    card.setAttribute('role', 'button');
+                    const decoration = fullDecorations[shipId] || {};
+                    card.classList?.add((decoration.background || decoration.frame) ? 'dock-card-decorated' : 'dock-card-neutral');
+                    card.tabIndex = 0;
+                    const visual = document.createElement('div');
+                    visual.className = 'dock-card-visual';
+                    const appendStaticLayer = (path, className) => {
+                        if (!path) return;
+                        const layer = document.createElement('img');
+                        layer.className = className;
+                        layer.alt = '';
+                        layer.loading = 'lazy';
+                        layer.decoding = 'async';
+                        layer.setAttribute('aria-hidden', 'true');
+                        layer.src = './' + path;
+                        layer.onerror = () => layer.remove();
+                        visual.appendChild(layer);
+                    };
+                    appendStaticLayer(decoration.background, 'dock-layer-background');
+                    const image = document.createElement('img');
+                    image.className = 'dock-card-portrait';
+                    image.alt = fullNames[shipId] || item.displayName;
+                    image.loading = 'lazy';
+                    image.decoding = 'async';
+                    const portrait = this.dockPortraitResolution(shipId, [], item.portraitPath);
+                    this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
+                    visual.appendChild(image);
+                    appendStaticLayer(decoration.frame, 'dock-layer-frame');
+                    appendStaticLayer(decoration.classIcon, 'dock-layer-class');
+                    appendStaticLayer(decoration.factionIcon, 'dock-layer-faction');
+                    const name = document.createElement('div');
+                    name.className = 'dock-card-name';
+                    name.textContent = fullNames[shipId] || item.displayName;
+                    visual.appendChild(name);
+                    card.addEventListener('click', () => {
+                        this.openDockShip(shipId);
+                        this.hideDock();
+                    });
+                    card.addEventListener('keydown', event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            this.openDockShip(shipId);
+                            this.hideDock();
+                        }
+                    });
+                    card.append(visual);
+                    grid.appendChild(card);
+                }
+                const totalShips = fullCatalog.length || grouped.size;
+                if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
+                this.updateQaControls();
+            },
+
+        dockDecorationForShip(shipId, skins = []) {
+                const id = String(shipId);
+                const direct = this.fullDockDecorations?.[id] || {};
+                if (Object.keys(direct).length) return direct;
+                // Alternate/event skin IDs can share an exact prefab with a normal JP
+                // ship. Reuse only that ship's verified decoration set. Unknown
+                // special IDs stay neutral below.
+                const model = skins.map(skin => skin.prefab && this.spineCatalog?.get(String(skin.prefab)))
+                    .find(candidate => candidate?.jpSkins?.some(row => String(row.shipId) === id));
+                const alias = model?.jpSkins?.filter(row =>
+                    Array.isArray(row.matchedFields) && row.matchedFields.includes('painting')
+                ).map(row => String(row.shipId)).find(candidate => this.fullDockDecorations?.[candidate]);
+                return alias ? (this.fullDockDecorations[alias] || {}) : {};
+            },
+
+        dockPortraitResolution(shipId, installedSkins, fallbackPath) {
+                const id = String(shipId);
+                const skins = this.unifiedSkinsForShip(id);
+                const defaultId = localStorage.getItem('viewerDefaultSkin_' + id);
+                const selected = skins.find(skin => skin.skinId === defaultId);
+                let preferredPaths = [];
+                if (selected?.dockPortraitAvailable === true &&
+                    /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || '')) {
+                    preferredPaths = [selected.dockPortraitPath];
+                    if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
+                } else if (selected?.mode === 'live2d' && selected.folder) {
+                    preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);
+                    if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
+                }
+
+                const fallbackPaths = [];
+                const addExactSkinMedia = skin => {
+                    if (!skin) return;
+                    if (skin.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+                    if (skin.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
+                    // Imported Spine packages carry the JP painting key in spine-catalog.json.
+                    // Use that exact key for a cached static icon or painting. Atlas pages are
+                    // deliberately excluded because they are not Dock portraits.
+                    const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;
+                    const mapping = model?.jpSkins?.find(row =>
+                        String(row.shipId) === id && String(row.skinId) === String(skin.skinId)
+                    );
+                    const painting = mapping?.painting;
+                    if (painting && /^[\w-]+$/.test(painting)) {
+                        fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);
+                        fallbackPaths.push(`assets/static-skins/images/${painting}.png`);
+                    }
+                };
+                addExactSkinMedia(selected);
+                if (installedSkins.length) {
+                    const folders = installedSkins.map(skin => skin.folder);
+                    const legacyFolder = window.DockCatalog.getPreference(
+                        localStorage, 'dockPortrait_' + id, installedSkins[0].folder, folders
+                    );
+                    fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
+                    installedSkins.forEach(addExactSkinMedia);
+                }
+                if (fallbackPath) fallbackPaths.push(fallbackPath);
+                const staticShip = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
+                const staticSkins = staticShip?.skins || [];
+                const chosenStatic = staticSkins.find(skin => String(skin.skinId) === String(selected?.skinId)) ||
+                    staticSkins.find(skin => skin.isDefault) || staticSkins[0];
+                for (const skin of [chosenStatic, ...staticSkins]) {
+                    if (skin?.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
+                    if (skin?.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
+                }
+
+                const displayName = selected?.displayName ||
+                    installedSkins[0]?.displayName || this.fullDockNames?.[id] || id;
+                return {
+                    skinId: selected?.skinId || null,
+                    displayName,
+                    paths: [...new Set([...preferredPaths, ...fallbackPaths])],
+                };
+            },
+
+        setDockPortraitImage(image, visual, paths, displayName) {
+                const candidates = Array.isArray(paths) ? paths.filter(path => typeof path === 'string' && path) : [];
+                let index = 0;
+                image.alt = displayName;
+                image.onerror = () => {
+                    index += 1;
+                    if (index < candidates.length) {
+                        image.src = './' + candidates[index];
+                        return;
+                    }
+                    image.onerror = null;
+                    image.removeAttribute('src');
+                    image.alt = 'Portrait unavailable';
+                    visual.dataset.portraitUnavailable = 'true';
+                };
+                if (candidates.length) image.src = './' + candidates[0];
+                else {
+                    image.removeAttribute('src');
+                    image.alt = 'Portrait unavailable';
+                    visual.dataset.portraitUnavailable = 'true';
+                }
+            },
+
+        setDockDensity(density) {
+                const allowed = ['large', 'medium', 'compact'];
+                const selected = allowed.includes(density) ? density : 'compact';
+                const dock = document.getElementById('dockView');
+                if (dock) dock.dataset.density = selected;
+                localStorage.setItem('dockDensity', selected);
+                const controls = document.getElementById('dockDensityControls');
+                if (controls) {
+                    for (const button of controls.querySelectorAll('[data-dock-density]')) {
+                        button.setAttribute('aria-pressed', String(button.dataset.dockDensity === selected));
+                    }
+                }
+                return selected;
+            },
+
+        initSkinRail() {
+                if (this.skinRailInitialized) return;
+                this.skinRailInitialized = true;
+                const rail = document.getElementById('skinRail');
+                const toggle = document.getElementById('skinRailToggle');
+                const content = document.getElementById('skinRailContent');
+                const narrow = window.matchMedia('(max-width: 1366px)');
+                const setCollapsed = collapsed => {
+                    rail.classList.toggle('collapsed', collapsed);
+                    content.hidden = collapsed;
+                    toggle.setAttribute('aria-expanded', String(!collapsed));
+                    toggle.textContent = collapsed ? '‹ Skins' : '› Skins';
+                    toggle.title = collapsed ? 'Show JP skins' : 'Hide JP skins';
+                    if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+                };
+                const restore = () => {
+                    const saved = localStorage.getItem('viewerSkinRailCollapsed');
+                    setCollapsed(saved === null ? narrow.matches : saved === 'true');
+                };
+                restore();
+                narrow.addEventListener('change', restore);
+                toggle.addEventListener('click', () => {
+                    setCollapsed(!content.hidden);
+                    localStorage.setItem('viewerSkinRailCollapsed', String(content.hidden));
+                });
+                rail.addEventListener('keydown', event => {
+                    if (event.key === 'Escape' && !content.hidden) {
+                        toggle.click();
+                        toggle.focus();
+                    }
+                });
+            },
+
+        staticQuotes(ship, skin) {
+                const base = ship.skins.find(item => item.isDefault === true);
+                const lines = new Map();
+                for (const voice of base?.voices || []) {
+                    lines.set(voice.key, { ...voice, specific: false, sourceSkinId: base.skinId });
+                }
+                for (const voice of skin.voices || []) {
+                    const original = lines.get(voice.key);
+                    const comparable = Boolean(original?.cue && voice.cue);
+                    const specific = skin !== base && (voice.own === true || (
+                        voice.own !== false && comparable && voice.cue !== original.cue
+                    ));
+                    lines.set(voice.key, { ...voice, specific, sourceSkinId: skin.skinId });
+                }
+                return Array.from(lines.values());
+            },
+
+        populateShipSkinSelect(shipId) {
+                this.currentViewerShipId = String(shipId);
+                const skins = this.unifiedSkinsForShip(shipId);
+                const list = document.getElementById('viewerSkinList');
+                const rail = document.getElementById('skinRail');
+                if (rail) rail.hidden = !skins.length;
+                if (!list) return;
+                list.replaceChildren();
+                const activeId = String(this.currentUnifiedSkinId || '');
+                for (const skin of skins) {
+                    const row = document.createElement('div');
+                    row.className = 'viewer-skin-row';
+                    const choice = document.createElement('button');
+                    choice.type = 'button';
+                    choice.className = 'viewer-skin-choice';
+                    choice.dataset.skinId = skin.skinId;
+                    choice.setAttribute('aria-current', String(skin.skinId === activeId));
+                    choice.textContent = skin.displayName;
+                    if (skin.mode === 'live2d' || skin.mode === 'dual' || skin.mode === 'dualform') {
+                        const badge = document.createElement('span');
+                        badge.className = 'viewer-skin-badge';
+                        badge.textContent = skin.mode === 'dualform'
+                            ? ' Static / Live2D / Spine'
+                            : (skin.mode === 'dual'
+                            ? (skin.staticAvailable ? ' Static / Dynamic' : ' Live2D / Dynamic')
+                            : ' Live2D');
+                        choice.appendChild(badge);
+                    }
+                    choice.addEventListener('click', () => {
+                        this.selectUnifiedSkin(shipId, skin.skinId);
+                        list.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+                    });
+                    const setDefault = document.createElement('button');
+                    setDefault.type = 'button';
+                    setDefault.className = 'viewer-skin-default';
+                    const savedDefault = localStorage.getItem('viewerDefaultSkin_' + shipId);
+                    const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
+                    setDefault.setAttribute('aria-pressed', String(isDefault));
+                    setDefault.textContent = isDefault ? '★' : '☆';
+                    setDefault.title = 'Use as default for this ship · ' + skin.displayName;
+                    setDefault.setAttribute('aria-label', setDefault.title);
+                    setDefault.addEventListener('click', () => {
+                        localStorage.setItem('viewerDefaultSkin_' + shipId, skin.skinId);
+                        this.populateShipSkinSelect(shipId);
+                        list.querySelector?.('[aria-pressed="true"]')?.focus();
+                    });
+                    row.append(choice, setDefault);
+                    list.appendChild(row);
+                }
+                list.querySelector?.('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+            },
+
+        unifiedSkinsForShip(shipId) {
+                const id = String(shipId);
+                if (!this.domainRepository) {
+                    const runtimeDomain = createRuntimeRepository({ ships: this.staticSkinCatalog || [] }, this.dockCatalog || [], { models: [] });
+                    this.domainRepository = runtimeDomain.repository;
+                    this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+                }
+                const domainSkins = this.domainRepository?.listSkins(id) || [];
+                if (!domainSkins.length) return [];
+                const domainById = new Map(domainSkins.map(skin => [String(skin.skinId), skin]));
+                const staticSource = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === id);
+                const prepared = staticSource ? {
+                    ...staticSource,
+                    skins: (staticSource.skins || []).filter(skin => domainById.has(String(skin.skinId))).map(skin => ({
+                        ...skin,
+                        ...projectSkinResources(domainById.get(String(skin.skinId)), skin),
+                    })),
+                } : null;
+                const installed = (this.dockCatalog || [])
+                    .filter(skin => String(skin.shipId) === id && domainById.has(String(skin.skinId)))
+                    .map(skin => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));
+                const installedById = new Map(installed.map(skin => [String(skin.skinId), skin]));
+                const skins = [];
+                const seen = new Set();
+                const dualPair = CONFIRMED_DUALFORM_PAIRS[id];
+                const preparedById = new Map((prepared?.skins || []).map(skin => [String(skin.skinId), skin]));
+                const cubismSkin = dualPair && preparedById.get(dualPair.cubismSkinId);
+                const spineSkin = dualPair && preparedById.get(dualPair.spineSkinId);
+                const cubismLive = dualPair && installedById.get(dualPair.cubismSkinId);
+                const spineLive = dualPair && installedById.get(dualPair.spineSkinId);
+                const dualFormResolution = dualPair && this.domainRepository.resolvePresentation({ shipId: id, skinId: dualPair.cubismSkinId });
+                const aliasContainsSpine = dualFormResolution?.sourceRefs.some(ref =>
+                    String(ref.shipId) === id && String(ref.skinId) === dualPair?.spineSkinId);
+                if (dualPair && aliasContainsSpine && cubismSkin && spineSkin &&
+                    cubismLive?.mode !== 'spine' && cubismLive?.folder &&
+                    spineLive?.mode === 'spine' && spineLive?.folder) {
+                    const cubismVoices = this.staticQuotes(prepared, cubismSkin);
+                    const voiceKeys = new Set(cubismVoices.map(voice => voice.key));
+                    const voices = cubismVoices.concat(this.staticQuotes(prepared, spineSkin)
+                        .filter(voice => !voiceKeys.has(voice.key)));
+                    seen.add(dualPair.cubismSkinId);
+                    seen.add(dualPair.spineSkinId);
+                    skins.push({
+                        shipId: id,
+                        skinId: dualPair.cubismSkinId,
+                        sourceSkinIds: [dualPair.cubismSkinId, dualPair.spineSkinId],
+                        cubismSkinId: dualPair.cubismSkinId,
+                        spineSkinId: dualPair.spineSkinId,
+                        displayName: (typeof cubismSkin.name === 'string' && !cubismSkin.name.includes('?')) ?
+                            cubismSkin.name : (this.fullDockNames?.[id] || id),
+                        mode: 'dualform',
+                        dualForm: true,
+                        dualFormMode: this.dualFormModeForSkin(id, dualPair.cubismSkinId),
+                        modes: ['static', 'live2d', 'spine'],
+                        folder: cubismLive.folder,
+                        prefab: cubismLive.prefab || cubismSkin.animationPrefab || null,
+                        spineFolder: spineLive.folder,
+                        spinePrefab: spineLive.prefab || spineLive.folder.split('/').pop(),
+                        painting: cubismSkin.painting || null,
+                        imagePath: cubismSkin.imagePath || null,
+                        imageAvailable: cubismSkin.imageAvailable === true,
+                        dockPortraitPath: cubismSkin.dockPortraitPath || null,
+                        dockPortraitAvailable: cubismSkin.dockPortraitAvailable === true,
+                        staticAvailable: cubismSkin.imageAvailable === true && Boolean(cubismSkin.imagePath),
+                        dynamicAvailable: true,
+                        isDefault: cubismSkin.isDefault === true,
+                        voices,
+                    });
+                }
+                for (const skin of prepared?.skins || []) {
+                    const key = String(skin.skinId);
+                    if (seen.has(key)) continue;
+                    const live = installedById.get(key);
+                    const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);
+                    const dynamicAvailable = Boolean(live && live.mode !== 'spine' && live.folder);
+                    const spinePrefab = live?.prefab || (live?.mode === 'spine' ? live.folder?.split('/').pop() : null);
+                    skins.push({
+                        shipId: id,
+                        skinId: key,
+                        sourceSkinIds: [key],
+                        displayName: (typeof skin.name === 'string' && !skin.name.includes('?')) ?
+                            skin.name : (this.fullDockNames?.[id] || skin.name || id),
+                        mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
+                            (key === '9600032' && id === '960003' && live ? 'dual' :
+                            (dynamicAvailable && staticAvailable ? 'dual' : (dynamicAvailable ? 'live2d' : 'static'))),
+                        folder: live?.folder || null,
+                        prefab: spinePrefab || skin.animationPrefab || null,
+                        painting: skin.painting || null,
+                        imagePath: skin.imagePath || null,
+                        imageAvailable: skin.imageAvailable === true,
+                        dockPortraitPath: skin.dockPortraitPath || null,
+                        dockPortraitAvailable: skin.dockPortraitAvailable === true,
+                        staticAvailable,
+                        dynamicAvailable,
+                        isDefault: skin.isDefault === true,
+                        voices: dynamicAvailable && !staticAvailable ? [] : this.staticQuotes(prepared, skin)
+                    });
+                    seen.add(key);
+                }
+                for (const skin of installed) {
+                    const key = String(skin.skinId);
+                    if (seen.has(key)) continue;
+                    skins.push({
+                        shipId: id,
+                        skinId: key,
+                        sourceSkinIds: [key],
+                        displayName: (typeof skin.displayName === 'string' && !skin.displayName.includes('?')) ?
+                            skin.displayName : (this.fullDockNames?.[id] || skin.displayName || id),
+                        mode: skin.mode === 'spine' ? 'spine' :
+                            (key === '9600032' && id === '960003' ? 'dual' : 'live2d'),
+                        folder: skin.folder,
+                        prefab: skin.prefab,
+                        painting: skin.painting || null,
+                        imagePath: null,
+                        imageAvailable: false,
+                        isDefault: false,
+                        voices: []
+                    });
+                }
+                return skins;
+            },
+
+        dualFormModeForSkin(shipId, skinId) {
+                const key = `dualFormMode_${String(shipId)}_${String(skinId)}`;
+                const saved = localStorage.getItem(key);
+                if (DUALFORM_MODES.has(saved)) return saved;
+                if (localStorage.getItem('spineAnimationEnabled_' + String(CONFIRMED_DUALFORM_PAIRS[String(shipId)]?.spineSkinId || '')) === 'true') {
+                    return 'spine';
+                }
+                return localStorage.getItem('spineAnimationEnabled_' + String(skinId)) === 'false' ? 'static' : 'live2d';
+            }
+    });
+}

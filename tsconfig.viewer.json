@@ -11,8 +11,5 @@
     "noEmitOnError": true,
     "noCheck": true
   },
-  "include": [
-    "src/domain/**/*.ts",
-    "src/viewer/**/*.ts"
-  ]
-}\n
+  "include": ["src/domain/**/*.ts", "src/viewer/**/*.ts"]
+}

@@ -43,8 +43,8 @@ test('legacy ship-page modal hides every other ship', () => {
         document,
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     const wraps = catalog.map(item => ({
         item,
         style: {},
@@ -64,8 +64,8 @@ test('unified skin default preference overrides base and remains per ship', () =
     const values = new Map([['viewerDefaultSkin_1', '102']]);
     const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [
         { shipId: '1', skinId: '101', displayName: 'Ship - Base', folder: 'base' },
         { shipId: '1', skinId: '102', displayName: 'Ship - Installed', folder: 'installed' },
@@ -96,8 +96,8 @@ test('default skin selects its matching Dock icon and falls back without changin
     ]);
     const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [
         { shipId: '1', skinId: '11', displayName: 'Ship - Installed', folder: 'installed' },
         { shipId: '1', skinId: '13', displayName: 'Ship - Other L2D', folder: 'other' },
@@ -143,8 +143,8 @@ test('QA navigation follows Dock card order and stops at both ends', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => id === 'dockView' ? { hidden: true } : null }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.fullDockCatalog = [{ shipId: '1' }, { shipId: '2' }, { shipId: '3' }];
     viewer.dockCatalog = [{ shipId: '2', skinId: '21', displayName: 'Base', folder: 'base' },
         { shipId: '2', skinId: '22', displayName: 'Spine', folder: 'spine-painting/test', mode: 'spine', prefab: 'test' }];
@@ -175,8 +175,8 @@ test('turning QA Mode on while in Dock does not open a ship', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(target, viewer);
     target.setQaMode(true);
     assert.equal(target.currentViewerShipId, '');
@@ -192,8 +192,8 @@ test('QA controls and buttons are disabled while Dock is visible', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => elements[id] || null }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2', currentUnifiedSkinId: '22', dockCatalog: [{ shipId: '2', skinId: '22' }], fullDockCatalog: [], staticSkinCatalog: [] });
     viewer.updateQaControls();
     assert.equal(elements.qaModeNavigation.hidden, true);
@@ -206,8 +206,8 @@ test('QA arrow handler ignores arrows while report form is open even when focus 
     const elements = { dockView: { hidden: true }, qaReportForm: { hidden: false } };
     let keyHandler;
     const context = { window: { addEventListener() {} }, document: { getElementById: id => elements[id] || null, addEventListener: (_type, handler) => { keyHandler = handler; } }, localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2' });
     let calls = 0; viewer.qaNavigate = () => { calls += 1; };
     assert.match(source, /handleQaKeydown\(event\)/);
@@ -226,8 +226,8 @@ test('QA report stores exact ship and skin metadata in localStorage', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, document: { getElementById: id => nodes[id] || null }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
     viewer.fullDockNames = { '2': 'Ship two' }; viewer.dockNames = {};
     viewer.staticSkinCatalog = [];
@@ -246,8 +246,8 @@ test('QA skin shortcuts cycle JP skin order and allow specific category without 
     const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => id === 'dockView' ? { hidden: true } : null }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.qaModeEnabled = true; viewer.currentViewerShipId = '7'; viewer.currentUnifiedSkinId = '701';
     viewer.staticSkinCatalog = [{ shipId: '7', skins: [
         { skinId: '701', name: 'Base', isDefault: true }, { skinId: '702', name: 'Alt' }, { skinId: '703', name: 'Third' }
@@ -270,8 +270,8 @@ test('QA report requires description when category is empty or Other', () => {
     const values = new Map();
     const nodes = { qaReportDescription: { value: '', focus() {} }, qaReportCategory: { value: '' }, qaReportForm: { hidden: false }, qaReportValidation: { hidden: true, textContent: '' } };
     const context = { window: { addEventListener() {}, DockCatalog }, document: { getElementById: id => nodes[id] || null }, localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.currentViewerShipId = '1'; viewer.currentUnifiedSkinId = '101'; viewer.unifiedSkinsForShip = () => [];
     assert.equal(viewer.saveQaReport(), false);
     assert.equal(nodes.qaReportValidation.hidden, false);
@@ -293,8 +293,8 @@ test('QA keyboard handler guards interactive controls and prevents only successf
         getElementById: id => id === 'dockView' ? { hidden: true } : id === 'qaReportForm' ? { hidden: true, contains: () => false } : null,
         querySelector: () => null,
     }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, { qaModeEnabled: true, currentViewerShipId: '2', currentUnifiedSkinId: '22' });
     let moves = 0; viewer.qaNavigate = () => { moves += 1; return false; }; viewer.qaNavigateSkin = () => false;
     let prevented = false;
@@ -312,8 +312,8 @@ test('QA reference exposes exact IDs and export uses schemaVersion', async () =>
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, navigator: { clipboard: { writeText: async value => { values.set('copied', value); } } }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.currentViewerShipId = '2'; viewer.currentUnifiedSkinId = '22';
     viewer.unifiedSkinsForShip = () => [{ skinId: '22', prefab: 'test_prefab', mode: 'spine', displayName: 'Test' }];
     const reference = viewer.qaReferenceValues();
@@ -330,8 +330,8 @@ test('QA reference keeps both source skin IDs for a unified DualForm row', () =>
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: () => null, setItem() {},
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
     viewer.unifiedSkinsForShip = () => [{ skinId: '503011', sourceSkinIds: ['503011', '503012'],
         cubismSkinId: '503011', spineSkinId: '503012',
@@ -369,8 +369,8 @@ test('installed Spine card falls back to full Dock decorations and local portrai
                     { skinId: '21', name: '普通', dockPortraitPath: 'assets/static-skins/dock-icons/painting.png', dockPortraitAvailable: true, voices: [] },
                 ] }] } : [] }),
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [];
     viewer.dockCatalog = [{ shipId: '2', skinId: '22', displayName: 'Spine skin', folder: 'spine-painting/prefab', mode: 'spine', prefab: 'prefab' }];
     viewer.unifiedSkinsForShip = () => [{ shipId: '2', skinId: '22', displayName: 'Spine skin', mode: 'spine', folder: 'spine-painting/prefab' }];
@@ -391,8 +391,8 @@ test('Spine portrait resolution uses the exact JP painting mapping', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
     }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.spineCatalog = new Map([['bote', { prefab: 'bote', jpSkins: [
         { shipId: '900001', skinId: '900001', painting: 'kenisibao-ui' },
         { shipId: '900001', skinId: '9000011', painting: 'other-exact-painting' }
@@ -410,8 +410,8 @@ test('Spine portrait resolution uses the exact JP painting mapping', () => {
 
 test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [
         { shipId: '89905', skinId: '899050', displayName: '?????', folder: 'static' },
         { shipId: '29906', skinId: '299060', displayName: '????', folder: 'static' },
@@ -429,8 +429,8 @@ test('JP names replace corrupted question mark metadata for Orage Duncan and Gao
 
 test('ordinary alternate Spine IDs reuse verified Dock decoration and special IDs stay neutral', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.fullDockDecorations = { '20210': { frame: 'assets/frame.png' } };
     viewer.spineCatalog = new Map([['geluosite_3', { jpSkins: [
         { shipId: '20210', skinId: '202102', painting: 'geluosite_3', matchedFields: ['prefab', 'painting'] },
@@ -451,8 +451,8 @@ test('static scene cleanup preserves shared Cubism textures and is idempotent', 
         window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} },
         document: { getElementById: () => null, querySelector: () => ({ style: {} }) },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const target = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(target, {
         app: { ticker: { remove: () => calls.push(['ticker']) }, stage: { removeChild: () => calls.push(['remove']) } },
         _nagamiTicker: () => {}, nagamiController: { destroy: () => calls.push(['controller']) }, model,
@@ -486,8 +486,8 @@ test('unified skin list labels installed Live2D and stores a ship-specific defau
         window: { addEventListener() {}, DockCatalog }, localStorage: storage, PIXI: { utils: {} },
         document: { getElementById: id => id === 'viewerSkinList' ? list : id === 'viewerSkinNotice' ? notice : null, createElement: () => new Element() },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [{ shipId: '1', skinId: '102', displayName: 'Laffey - Installed', folder: 'laffey_default' }];
     viewer.staticSkinCatalog = [{ shipId: '1', skins: [
         { skinId: '101', name: '通常', imageAvailable: true, isDefault: true, voices: [] },
@@ -521,8 +521,8 @@ test('skin rail restores collapse state, toggles with a keyboard-accessible hand
         localStorage: storage, PIXI: { utils: {} },
         document: { getElementById: id => ({ skinRail: rail, skinRailToggle: toggle, skinRailContent: content }[id] || null) },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.initSkinRail();
     viewer.initSkinRail();
     assert.equal(rail.collapsed, true);
@@ -539,8 +539,8 @@ test('skin rail restores collapse state, toggles with a keyboard-accessible hand
 
 test('static JP quotes merge base actions once and use confirmed ownership only', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     const ship = { skins: [{ skinId: '10', isDefault: true, voices: [
         { key: 'main_1', cue: 'base/main_1', text: 'base' },
         { key: 'main_2', cue: 'base/main_2', text: 'base 2' },
@@ -583,8 +583,8 @@ test('skin transitions stop audio, and returning to Dock invalidates pending mod
             querySelector: selector => selector === '.Canvas' ? { style: {} } : null,
         },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, {
         stopCurrentAudio() { events.push('stop audio'); }, clearQuotePlayback() { events.push('clear quotes'); },
         clearModelForStaticView() { events.push('clear model'); }, buildDockCatalog() { events.push('show dock'); },
@@ -617,8 +617,8 @@ test('unprepared ship fallback clears prior state and never stretches a Dock por
         window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} },
         document: { body: { classList: classes }, getElementById: id => elements[id] || null, querySelector: () => ({ style: {} }) },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, {
         fullDockCatalog: [{ shipId: '2', portraitPath: 'assets/dock-full/2.png', displayName: 'Ship 2' }],
         fullDockNames: { '2': '艦船二' }, currentCharFolder: 'old-model', currentSubtitles: { main_1: 'stale' },
@@ -653,8 +653,8 @@ test('static skin without a full painting shows a placeholder instead of the Doc
             staticViewerNotice: notice }[id] || null),
         querySelector: selector => selector === '.Canvas' ? { style: {} } : null },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, {
         staticSkinCatalog: [{ shipId: '20314', name: 'サリー' }],
         fullDockCatalog: [{ shipId: '20314', portraitPath: 'assets/dock-full/portraits/20314.png' }],
@@ -677,8 +677,8 @@ test('JP base skin and same-ID Spine model merge once and keep the saved Dynamic
         window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} },
         document: { getElementById: id => elements[id] || null },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, {
         dockCatalog: [{ shipId: '40507', skinId: '405070', displayName: 'ゲッツ・フォン・ベルリヒンゲン',
             folder: 'spine-painting/gezi', mode: 'spine', prefab: 'gezi' }],
@@ -742,8 +742,8 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
         fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? [] : catalog }),
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     const calls = [];
     Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, openDockShip(id) { calls.push('viewer:' + id); } });
     await viewer.buildDockCatalog();
@@ -790,8 +790,8 @@ test('static full-catalog cards open the unified viewer without a second button'
         fetch: async url => ({ ok: true, json: async () => url.includes('static-skin-catalog') ? { ships: [{ shipId: '1', name: '既存艦', skins: [] }, { shipId: '2', name: '静的な艦', skins: [{ skinId: '20', name: '通常', imagePath: 'assets/static.png', voices: [{ key: 'main_1', text: '声', audioPath: 'assets/voice.ogg' }] }] }] } : url.includes('dock-catalog-full') ? full : url.includes('dock-catalog') ? installed : url.includes('dock-full-names') ? { '2': '静的な艦' } : url.includes('dock-full-decorations') ? { '2': { background: 'assets/bg.png', frame: 'assets/frame.png', classIcon: 'assets/class.png', factionIcon: 'assets/faction.png', rarity: 'assets/rarity.png' }, '3': { frame: 'assets/frame3.png' } } : {} }),
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     const calls = [];
     Object.assign(viewer, { dockCatalog: [], hideDock() { calls.push('hide'); }, openDockShip(id) { calls.push('viewer:' + id); } });
     await viewer.buildDockCatalog();
@@ -836,8 +836,8 @@ test('full JP Dock renders when installed Live2D catalog is empty', async () => 
         fetch: async url => ({ ok: true, json: async () => url.includes('dock-catalog-full') ? [{ shipId: '9', displayName: '静的艦', modelAvailable: true, portraitPath: 'assets/static.png' }] : url.includes('dock-catalog') ? [] : {} }),
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     const calls = [];
     Object.assign(viewer, { dockCatalog: [], loadCharacter: folder => calls.push(folder) });
     await viewer.buildDockCatalog();
@@ -870,8 +870,8 @@ test('static JP lines use compact buttons, the existing audio player and subtitl
         Audio: class { constructor(src) { this.src = src; this.events = {}; this.volume = 0; this.currentTime = 0; this.duration = 2; this.addEventListener = (name, fn) => { this.events[name] = fn; }; this.play = () => Promise.resolve(); this.pause = () => {}; } },
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     Object.assign(viewer, { currentStaticSkin: { voices: [
         { key: 'main_1', text: '日本語の台詞', audioPath: 'assets/static-skins/audio/cue.ogg', available: true, specific: true },
         { key: 'battle', text: '迎撃する！', audioPath: 'assets/static-skins/audio/cv-9704043-battle/warcry.wav', available: true },
@@ -916,8 +916,8 @@ test('Dock density defaults to Compact and persists the selected mode', async ()
         fetch: async () => ({ ok: true, json: async () => [] }),
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     await viewer.buildDockCatalog();
     assert.equal(dockView.dataset.density, 'compact');
     assert.equal(values.get('dockDensity'), 'compact');
@@ -1014,8 +1014,8 @@ test('decorated card layers stay inside the card and missing layers are removed'
         } }),
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     await viewer.buildDockCatalog();
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
@@ -1038,8 +1038,8 @@ test('viewer rarity badge maps verified metadata and hides without data', () => 
         document: { getElementById: id => id === 'shipRarityBadge' ? badge : null },
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockShipMeta = { '1': { rarity: 6 }, '2': { rarity: 3 } };
     viewer.updateRarityBadge('1');
     assert.equal(badge.textContent, 'UR');

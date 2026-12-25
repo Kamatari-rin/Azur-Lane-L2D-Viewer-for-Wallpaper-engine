@@ -29,7 +29,7 @@ REQUIRED = (
     ROOT / "js" / "charData.js",
     ROOT / "js" / "backgroundData.js",
     ROOT / "js" / "local-bridge.js",
-    ROOT / "js" / "main.js",
+    ROOT / "js" / "viewer-runtime.js",
     ROOT / "lib" / "pixi.min.js",
     ROOT / "lib" / "live2dcubismcore.min.js",
     ROOT / "lib" / "cubism4.min.js",

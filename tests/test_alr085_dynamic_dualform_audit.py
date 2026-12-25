@@ -86,7 +86,7 @@ _G.pg.base.ship_skin_template[9600033] = {
             assets = root / 'assets'
             assets.mkdir()
             (root / 'js').mkdir()
-            (root / 'js/main.js').write_text(
+            (root / 'js/viewer-runtime.js').write_text(
                 "const STATIC_FALLBACK_SKIN_IDS = new Set(['101170','201210','301050','301160','312010','317020','401230']);\n"
                 "live && staticFallback ? 'dual' : 'live2d'; skin.mode === 'dual' && skin.folder; "
                 "isStaticFallback; Static / Dynamic", encoding='utf-8')
@@ -142,7 +142,7 @@ _G.pg.base.ship_skin_template[101171] = {
             assets = root / 'assets'
             assets.mkdir()
             (root / 'js').mkdir()
-            viewer = root / 'js/main.js'
+            viewer = root / 'js/viewer-runtime.js'
             viewer.write_text("const STATIC_FALLBACK_SKIN_IDS = new Set(['101170','201210','301050','301160','312010','317020','401230']);\nlive && staticFallback ? 'dual' : 'live2d'; skin.mode === 'dual' && skin.folder; isStaticFallback; Static / Dynamic", encoding='utf-8')
             (assets / 'jp.lua').write_text('''
 _G.pg.base.ship_skin_template[1] = {

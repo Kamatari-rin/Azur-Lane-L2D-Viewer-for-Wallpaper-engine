@@ -1,1 +1,36 @@
-import { Viewer } from './viewer.js';\nimport { reloadAnimation, selectBG } from './foundation.js';\n\ndeclare global {\n    interface Window {\n        app: unknown;\n        viewerInstance: Viewer;\n        selectBG: (id: string) => void;\n        reloadAnimation: () => void;\n    }\n}\n\nexport function startViewer(): Viewer {\n    window.selectBG = selectBG;\n    window.reloadAnimation = reloadAnimation;\n    window.Viewer = Viewer;\n    const viewer = new Viewer();\n    window.viewerInstance = viewer;\n\n    if (Array.isArray((window as any).viewerRuntimeData?.backgroundData) &&\n        (window as any).viewerRuntimeData.backgroundData.length > 0) {\n        selectBG(localStorage.getItem('selectedBg') || (window as any).viewerRuntimeData.backgroundData[0]);\n    }\n    return viewer;\n}\n\nif (document.readyState === 'loading') {\n    document.addEventListener('DOMContentLoaded', startViewer, { once: true });\n} else {\n    startViewer();\n}\n
+import { Viewer } from './viewer.js';
+import { reloadAnimation, selectBG } from './foundation.js';
+
+declare global {
+    interface Window {
+        app: unknown;
+        viewerInstance: Viewer;
+        selectBG: (id: string) => void;
+        reloadAnimation: () => void;
+    }
+}
+
+export function startViewer(): Viewer {
+    window.selectBG = selectBG;
+    window.reloadAnimation = reloadAnimation;
+    const viewer = new Viewer();
+    window.viewerInstance = viewer;
+
+    if (Array.isArray((window as any).viewerRuntimeData?.backgroundData) &&
+        (window as any).viewerRuntimeData.backgroundData.length > 0) {
+        selectBG(localStorage.getItem('selectedBg') || (window as any).viewerRuntimeData.backgroundData[0]);
+    }
+    return viewer;
+}
+
+window.selectBG = selectBG;
+window.reloadAnimation = reloadAnimation;
+window.Viewer = Viewer;
+
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startViewer, { once: true });
+    } else if (document.readyState === 'interactive' || document.readyState === 'complete') {
+        startViewer();
+    }
+}

@@ -24,8 +24,8 @@ function makeViewer(storage = new Map()) {
         setItem: (key, value) => storage.set(key, String(value)),
     };
     const context = { window: { DockCatalog, addEventListener() {} }, document, localStorage, PIXI: { utils: {} } };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(Viewer.prototype), Viewer })', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(window.Viewer.prototype), Viewer: window.Viewer })', context);
     Object.assign(viewer, {
         dockCatalog: [],
         viewerGeneration: 0,
@@ -92,8 +92,8 @@ function makeDualViewer(storage = new Map([['spineAnimationEnabled_9600032', 'fa
         localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
         PIXI: { utils: {} },
     };
-    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
-    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(Viewer.prototype), Viewer })', context);
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const { viewer, Viewer } = vm.runInNewContext(source + '\n({ viewer: Object.create(window.Viewer.prototype), Viewer: window.Viewer })', context);
     Object.assign(viewer, {
         dockCatalog: [{ shipId: '960003', skinId: '9600032', displayName: 'Golden Hind', folder: 'golden-hind-custom' }],
         currentViewerShipId: '960003', currentUnifiedSkinId: '9600032',

@@ -262,7 +262,7 @@ def audit(output_path: Path = DEFAULT_OUTPUT, *, assets_root: Path = ASSETS,
     static_path = static_path or assets_root / "static-skin-catalog.json"
     spine_path = spine_path or assets_root / "spine-catalog.json"
     jp_path = jp_path or assets_root / "alr076-current-jp-ship-skin-template.lua"
-    viewer_path = viewer_path or root / "js/main.js"
+    viewer_path = viewer_path or root / "js/viewer-runtime.js"
     viewer_logic = _viewer_logic_evidence(viewer_path)
     full = _read_json(full_path)
     dock = _read_json(dock_path)
