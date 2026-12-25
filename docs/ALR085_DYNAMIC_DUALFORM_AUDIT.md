@@ -96,3 +96,5 @@ Page errors — **0**. Browser additionally requested four optional legacy portr
 - full Python suite — **121 passed**
 - full Node suite — **66 passed**
 - `git diff --check` — **pass**
+
+Tracked-files clean checkout проверен отдельно. ALR-085 synthetic tests прошли **6/6**, Node suite прошёл **66/66** без ignored assets. Полный legacy Python suite в таком checkout останавливается на существующих тестах, которым нужен ignored `assets/dock-source/ships-JP.json`. ALR-085 tests от этого файла не зависят.
