@@ -437,6 +437,26 @@ test('missing selected DockPortrait does not use Painting or another skin portra
     assert.equal(viewer.getDockPortraitDiagnostics()[0].skinId, '7702');
 });
 
+test('delayed Dock portrait failures retain each originating card Ship and Skin', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
+    viewer.currentViewerShipId = 'selected-ship';
+    viewer.currentUnifiedSkinId = 'selected-skin';
+    const makeImage = (shipId, skinId) => ({
+        dataset: { shipId, skinId, displayName: `${shipId} ${skinId}` },
+        removeAttribute() {},
+    });
+    const firstImage = makeImage('ship-a', 'skin-a');
+    const secondImage = makeImage('ship-b', 'skin-b');
+    viewer.setDockPortraitImage(firstImage, { dataset: {} }, ['assets/a.png'], 'A');
+    viewer.setDockPortraitImage(secondImage, { dataset: {} }, ['assets/b.png'], 'B');
+    firstImage.onerror();
+    secondImage.onerror();
+    const errors = viewer.resourceRuntimeDiagnostics.export();
+    assert.deepEqual(Array.from(errors, item => [item.shipId, item.skinId]), [['ship-a', 'skin-a'], ['ship-b', 'skin-b']]);
+});
+
 test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
     const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');

@@ -1147,7 +1147,11 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
-          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: candidates[candidates.length - 1] || "", stage: "image-load", errorCode: "image-error" });
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: candidates[candidates.length - 1] || "", stage: "image-load", errorCode: "image-error" }, {
+            shipId: String(image.dataset.shipId || ""),
+            skinId: String(image.dataset.skinId || ""),
+            mode: "dock"
+          });
           this.recordMissingDockPortrait(image.dataset.shipId, image.dataset.skinId, image.dataset.displayName || displayName);
         };
         if (candidates.length) image.src = "./" + candidates[0];
@@ -1155,7 +1159,11 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
-          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: "", stage: "mapping", errorCode: "missing-path" });
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: "", stage: "mapping", errorCode: "missing-path" }, {
+            shipId: String(image.dataset.shipId || ""),
+            skinId: String(image.dataset.skinId || ""),
+            mode: "dock"
+          });
         }
       },
       setDockDensity(density) {
@@ -2053,8 +2061,12 @@
         const notice = document.getElementById("staticViewerNotice");
         const full = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === String(shipId2));
         painting.onerror = () => {
+          this.recordResourceRuntimeError?.({ action: "static-painting", resourcePath: skin.imagePath || "", stage: "image-load", errorCode: "image-error" }, {
+            shipId: String(shipId2),
+            skinId: String(skin.skinId || ""),
+            mode: "static"
+          });
           if (this.currentStaticSkin !== skin) return;
-          this.recordResourceRuntimeError?.({ action: "static-painting", resourcePath: skin.imagePath || "", stage: "image-load", errorCode: "image-error" });
           painting.removeAttribute("src");
           painting.alt = "";
           painting.hidden = true;
@@ -2308,7 +2320,7 @@
               this.playAudioSource("./" + voice.audioPath, button, () => {
                 quoteStatus2.hidden = false;
                 quoteStatus2.textContent = "This Japanese voice file could not be played locally.";
-              }, voice.text);
+              }, voice.text, { shipId: String(this.currentStaticShipId || ""), skinId: String(voice.sourceSkinId || skin.skinId || ""), mode: "static" });
             });
             grid.appendChild(button);
           }
@@ -2415,7 +2427,8 @@
         audio.currentTime = 0;
         this.clearQuotePlayback();
       },
-      playAudioSource(source, activeCard, onRejected = null, transcript = "") {
+      playAudioSource(source, activeCard, onRejected = null, transcript = "", resourceContext = null) {
+        const originatingContext = resourceContext || this.resourceRuntimeContext?.() || { shipId: "", skinId: "", mode: "" };
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         if (activeCard) activeCard.classList.add("playing");
@@ -2425,8 +2438,12 @@
         this.currentAudio = audio;
         let settled = false;
         const finish2 = (rejected = false) => {
-          if (settled || this.currentAudio !== audio) return;
+          if (settled) return;
           settled = true;
+          if (rejected) {
+            this.recordResourceRuntimeError?.({ action: "voice-playback", resourcePath: source, stage: audio.error ? "decode-or-load" : "playback", errorCode: audio.error?.code || "play-rejected" }, originatingContext);
+          }
+          if (this.currentAudio !== audio) return;
           if (activeCard) {
             activeCard.classList.remove("playing");
             const bar = activeCard.querySelector(".quote-progress");
@@ -2435,7 +2452,6 @@
           this.currentAudio = null;
           this.renderSubtitle("");
           if (rejected) {
-            this.recordResourceRuntimeError?.({ action: "voice-playback", resourcePath: source, stage: audio.error ? "decode-or-load" : "playback", errorCode: audio.error?.code || "play-rejected" });
             if (onRejected) onRejected(audio.error?.code || null);
             else {
               const status = document.getElementById("viewerQuoteStatus");
@@ -3266,9 +3282,11 @@
         const savedChar = localStorage.getItem("selectedCharacter");
       }
     }
-    recordResourceRuntimeError(event) {
+    resourceRuntimeContext() {
+      return this.currentStaticSkin ? { shipId: String(this.currentStaticShipId || ""), skinId: String(this.currentStaticSkin.skinId || ""), mode: "static" } : { shipId: String(this.currentViewerShipId || ""), skinId: String(this.currentUnifiedSkinId || ""), mode: this.localVoiceMode ? "local-voice" : "dynamic" };
+    }
+    recordResourceRuntimeError(event, context = this.resourceRuntimeContext()) {
       this.resourceRuntimeDiagnostics || (this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics());
-      const context = this.currentStaticSkin ? { shipId: String(this.currentStaticShipId || ""), skinId: String(this.currentStaticSkin.skinId || ""), mode: "static" } : { shipId: String(this.currentViewerShipId || ""), skinId: String(this.currentUnifiedSkinId || ""), mode: this.localVoiceMode ? "local-voice" : "dynamic" };
       this.resourceRuntimeDiagnostics.record(context, event);
     }
     exportResourceDiagnostics() {

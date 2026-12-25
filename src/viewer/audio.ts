@@ -19,7 +19,8 @@ export function installAudioMethods(ViewerClass) {
                 this.clearQuotePlayback();
             },
 
-        playAudioSource(source, activeCard, onRejected = null, transcript = '') {
+        playAudioSource(source, activeCard, onRejected = null, transcript = '', resourceContext = null) {
+                const originatingContext = resourceContext || this.resourceRuntimeContext?.() || { shipId: '', skinId: '', mode: '' };
                 this.stopCurrentAudio();
                 this.clearQuotePlayback();
                 if (activeCard) activeCard.classList.add('playing');
@@ -30,8 +31,12 @@ export function installAudioMethods(ViewerClass) {
                 this.currentAudio = audio;
                 let settled = false;
                 const finish = (rejected = false) => {
-                    if (settled || this.currentAudio !== audio) return;
+                    if (settled) return;
                     settled = true;
+                    if (rejected) {
+                        this.recordResourceRuntimeError?.({ action: 'voice-playback', resourcePath: source, stage: audio.error ? 'decode-or-load' : 'playback', errorCode: audio.error?.code || 'play-rejected' }, originatingContext);
+                    }
+                    if (this.currentAudio !== audio) return;
                     if (activeCard) {
                         activeCard.classList.remove('playing');
                         const bar = activeCard.querySelector('.quote-progress');
@@ -40,7 +45,6 @@ export function installAudioMethods(ViewerClass) {
                     this.currentAudio = null;
                     this.renderSubtitle('');
                     if (rejected) {
-                        this.recordResourceRuntimeError?.({ action: 'voice-playback', resourcePath: source, stage: audio.error ? 'decode-or-load' : 'playback', errorCode: audio.error?.code || 'play-rejected' });
                         if (onRejected) onRejected(audio.error?.code || null);
                         else {
                             const status = document.getElementById('viewerQuoteStatus');

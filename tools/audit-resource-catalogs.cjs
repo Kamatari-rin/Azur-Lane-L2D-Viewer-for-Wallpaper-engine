@@ -29,10 +29,21 @@ const counts = report.issues.reduce((result, item) => {
     result[key] = (result[key] || 0) + 1;
     return result;
 }, {});
+const unknownRequiredResourceFindings = report.issues.filter(item => item.status === 'unknown').length;
+const catalogFilesPresent = catalogs.length - missingCatalogs.length;
 const output = {
     schemaVersion: 1,
     policyVersion: report.policyVersion,
-    scope: { catalogs: Object.fromEntries(catalogs.map(([name, file]) => [name, { path: path.relative(root, file).replaceAll('\\', '/'), present: inputs[name] !== null }])), missingCatalogs, complete: missingCatalogs.length === 0 },
+    scope: {
+        catalogs: Object.fromEntries(catalogs.map(([name, file]) => [name, { path: path.relative(root, file).replaceAll('\\', '/'), present: inputs[name] !== null }])),
+        expectedCatalogFiles: catalogs.length,
+        catalogFilesPresent,
+        missingCatalogs,
+        catalogFilesComplete: missingCatalogs.length === 0,
+        skinsAudited: report.skinsAudited,
+        unknownRequiredResourceFindings,
+        requiredResourceVerificationComplete: missingCatalogs.length === 0 && unknownRequiredResourceFindings === 0,
+    },
     coverage: { skinsAudited: report.skinsAudited, issues: report.issues.length, counts },
     rules: { ...require('../dist/domain/resource-audit.js').RESOURCE_REQUIREMENTS, expressionsFutureRequired: true },
     issues: report.issues,
@@ -43,7 +54,8 @@ fs.writeFileSync(outputJson, `${JSON.stringify(output, null, 2)}\n`);
 const lines = [
     '# Local Skin resource audit', '',
     `Policy version ${output.policyVersion}. Skins audited ${report.skinsAudited}.`,
-    `Catalog scope ${output.scope.complete ? 'complete' : `incomplete, missing ${missingCatalogs.join(', ')}`}.`,
+    `Catalog files present ${catalogFilesPresent}/${catalogs.length}. ${missingCatalogs.length ? `Missing catalogs ${missingCatalogs.join(', ')}.` : 'All expected catalog files are present.'}`,
+    `Skin identities audited ${report.skinsAudited}. Required-resource findings with unknown verification ${unknownRequiredResourceFindings}.`,
     '', '## Summary', '', ...Object.entries(counts).sort().map(([key, value]) => `- ${key}: ${value}`), '',
     '## Per-Skin findings', '',
     ...(report.issues.length ? report.issues.map(item => `- **${item.severity.toUpperCase()} ${item.code}** Ship ${item.shipId} / Skin ${item.skinId} — ${item.message}${item.location ? ` (${item.location})` : ''}`) : ['No policy findings.']), '',

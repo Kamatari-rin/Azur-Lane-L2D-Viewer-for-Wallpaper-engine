@@ -54,9 +54,13 @@ async function main() {
         });
         const diagnosticsLink = await page.evaluate(() => {
             window.__diagnosticsLink = null;
+            window.viewerInstance.recordResourceRuntimeError({ action: 'smoke-failure', resourcePath: 'assets/smoke/example.ogg', stage: 'decode', errorCode: 4 }, { shipId: 'smoke-ship', skinId: 'smoke-skin', mode: 'static' });
             const nativeClick = HTMLAnchorElement.prototype.click;
             HTMLAnchorElement.prototype.click = function () {
-                if (this.download === 'viewer-resource-diagnostics.json') window.__diagnosticsLink = { href: this.href, download: this.download };
+                if (this.download === 'viewer-resource-diagnostics.json') {
+                    const prefix = 'data:application/json;charset=utf-8,';
+                    window.__diagnosticsLink = { href: this.href, download: this.download, payload: JSON.parse(decodeURIComponent(this.href.slice(prefix.length))) };
+                }
                 return nativeClick.call(this);
             };
             return true;
@@ -99,10 +103,12 @@ async function main() {
             viewerScript: Array.from(document.scripts).some(script => script.src.endsWith('/js/viewer-runtime.js')),
             diagnosticsExport: window.__diagnosticsLink?.download,
             diagnosticsExportDataUri: window.__diagnosticsLink?.href.startsWith('data:application/json'),
+            diagnosticsExportError: window.__diagnosticsLink?.payload.resourceRuntimeErrors?.find(error => error.action === 'smoke-failure'),
         }));
         if (pageErrors.length) throw new Error(`Browser errors: ${pageErrors.join(' | ')}`);
         if (!result.viewer || !result.app || !result.legacyEntrypoints || !result.domainRepository || result.domainShipCount < 900 ||
-            result.dockCardCount < 400 || !result.dualFormAvailable || !result.dockGridPresent || !result.viewerScript || result.diagnosticsExport !== 'viewer-resource-diagnostics.json' || !result.diagnosticsExportDataUri) {
+            result.dockCardCount < 400 || !result.dualFormAvailable || !result.dockGridPresent || !result.viewerScript || result.diagnosticsExport !== 'viewer-resource-diagnostics.json' || !result.diagnosticsExportDataUri ||
+            result.diagnosticsExportError?.shipId !== 'smoke-ship' || result.diagnosticsExportError?.skinId !== 'smoke-skin') {
             throw new Error(`Viewer startup checks failed: ${JSON.stringify({ result, workflow, pageErrors, resourceErrors, failedRequests, catalogResponses })}`);
         }
         if (!dualForm || dualForm.sourceSkinIds.length !== 2 || dualForm.currentMode !== 'static' ||

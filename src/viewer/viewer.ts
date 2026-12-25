@@ -73,11 +73,14 @@ export class Viewer {
             }
         }
 
-    recordResourceRuntimeError(event) {
-            this.resourceRuntimeDiagnostics ||= new RuntimeResourceDiagnostics();
-            const context = this.currentStaticSkin
+    resourceRuntimeContext() {
+            return this.currentStaticSkin
                 ? { shipId: String(this.currentStaticShipId || ''), skinId: String(this.currentStaticSkin.skinId || ''), mode: 'static' }
                 : { shipId: String(this.currentViewerShipId || ''), skinId: String(this.currentUnifiedSkinId || ''), mode: this.localVoiceMode ? 'local-voice' : 'dynamic' };
+        }
+
+    recordResourceRuntimeError(event, context = this.resourceRuntimeContext()) {
+            this.resourceRuntimeDiagnostics ||= new RuntimeResourceDiagnostics();
             this.resourceRuntimeDiagnostics.record(context, event);
         }
 

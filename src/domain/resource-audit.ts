@@ -1,4 +1,4 @@
-import type { ShipSkinRepository, Skin, SkinRef } from "./index.js";
+import type { ShipSkinRepository, Skin } from "./index.js";
 
 export const RESOURCE_POLICY_VERSION = 1;
 export const RESOURCE_REQUIREMENTS = Object.freeze({
@@ -37,19 +37,37 @@ export interface ResourceAuditResult {
 
 export type ResourceFileCheck = (path: string, resourceType: string) => "present" | "missing" | "invalid" | "unknown";
 
-function issue(skin: Skin, type: string, role: string, status: AuditStatus, check: ResourceFileCheck, resource?: Skin["resources"][number]): ResourceAuditIssue {
-    const fileStatus = resource?.location ? check(resource.location, type) : status;
-    const resolved = fileStatus === "present" ? "present" : fileStatus;
-    const isOptional = role === "optional";
+interface CandidateResult {
+    readonly status: AuditStatus;
+    readonly resource?: Skin["resources"][number];
+}
+
+function evaluateCandidate(
+    resource: Skin["resources"][number],
+    type: string,
+    check: ResourceFileCheck,
+    isValidPath: (path: string) => boolean,
+): CandidateResult {
+    if (resource.availability === "invalid") return { status: "invalid", resource };
+    if (resource.location) {
+        if (!isValidPath(resource.location)) return { status: "invalid", resource };
+        return { status: check(resource.location, type), resource };
+    }
+    if (resource.availability === "missing") return { status: "unavailable", resource };
+    return { status: "unknown", resource };
+}
+
+function makeIssue(skin: Skin, type: string, role: string, candidate: CandidateResult): ResourceAuditIssue {
+    const { status, resource } = candidate;
     return {
-        code: `${type}-${resolved}`,
-        severity: isOptional || resolved === "unknown" ? "warning" : resolved === "present" ? "warning" : "error",
-        status: resolved,
+        code: `${type}-${status}`,
+        severity: status === "unknown" ? "warning" : "error",
+        status,
         shipId: skin.shipId,
         skinId: skin.skinId,
         resourceType: type,
         role,
-        message: resolved === "present" ? "Resource file is present" : `${type} resource is ${resolved}`,
+        message: status === "unknown" ? `${type} availability is not verified` : `${type} resource is ${status}`,
         sourceIds: resource?.sourceIds || {},
         sourceIdentities: skin.sourceIdentities,
         provenance: resource?.provenance || skin.provenance,
@@ -57,40 +75,46 @@ function issue(skin: Skin, type: string, role: string, status: AuditStatus, chec
     };
 }
 
-function checkResource(skin: Skin, type: string, role: string, check: ResourceFileCheck, valid?: (path: string) => boolean): ResourceAuditIssue | undefined {
-    const matches = skin.resources.filter(resource => resource.role === role || (type === "static-painting" && resource.role === "painting"));
-    const resource = matches.find(item => item.availability === "available") || matches[0];
-    if (!resource) return issue(skin, type, role, "missing", check);
-    if (resource.availability === "invalid" || (resource.location && valid && !valid(resource.location))) return issue(skin, type, role, "invalid", check, resource);
-    if (resource.availability === "missing") return issue(skin, type, role, "unavailable", check, resource);
-    if (resource.availability === "unknown" || resource.availability === "partial") return issue(skin, type, role, "unknown", check, resource);
-    return issue(skin, type, role, "present", check, resource);
+function evaluateCandidates(
+    skin: Skin,
+    type: string,
+    role: string,
+    resources: readonly Skin["resources"][number][],
+    check: ResourceFileCheck,
+    isValidPath: (path: string) => boolean,
+    emptyStatus: AuditStatus = "missing",
+): ResourceAuditIssue | undefined {
+    if (resources.length === 0) return makeIssue(skin, type, role, { status: emptyStatus });
+    const results = resources.map(resource => evaluateCandidate(resource, type, check, isValidPath));
+    if (results.some(result => result.status === "present")) return undefined;
+    const statusOrder: AuditStatus[] = ["unknown", "missing", "invalid", "unavailable"];
+    const selected = statusOrder.find(status => results.some(result => result.status === status)) || "unknown";
+    const candidate = results.find(result => result.status === selected)!;
+    return makeIssue(skin, type, role, candidate);
+}
+
+function compareText(left: string, right: string): number {
+    return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export function auditSkinResources(repository: ShipSkinRepository, checkFile: ResourceFileCheck, isValidPath: (path: string) => boolean): ResourceAuditResult {
     const issues: ResourceAuditIssue[] = [];
     const skins = repository.ships.flatMap(ship => ship.skins);
     for (const skin of skins) {
-        for (const [type, role, matcher] of [
-            ["dock-portrait", "dock-portrait", (path: string) => /^assets\/(?:static-skins\/dock-icons\/[^/]+|dock-full\/portraits\/[^/]+|[^/]+\/icon)\.(?:png|webp|jpg|jpeg)$/i.test(path)],
-            ["static-painting", "painting", (path: string) => /^assets\/(?:static-skins\/images\/[^/]+|[^/]+\/[^/]+)\.(?:png|webp|jpg|jpeg)$/i.test(path)],
-        ] as const) {
-            const finding = checkResource(skin, type, role, checkFile, matcher);
-            if (finding && finding.status !== "present") issues.push(finding);
-        }
-        const voices = skin.resources.filter(resource => resource.role === "voice-line" && resource.locale === "ja-JP");
-        const effectiveVoices = voices.length ? voices : skin.sourceIdentities.flatMap(ref =>
+        const portrait = evaluateCandidates(skin, "dock-portrait", "dock-portrait",
+            skin.resources.filter(resource => resource.role === "dock-portrait"), checkFile, isValidPath);
+        if (portrait) issues.push(portrait);
+
+        const painting = evaluateCandidates(skin, "static-painting", "painting",
+            skin.resources.filter(resource => resource.role === "painting"), checkFile, isValidPath);
+        if (painting) issues.push(painting);
+
+        const ownVoices = skin.resources.filter(resource => resource.role === "voice-line" && resource.locale === "ja-JP");
+        const inheritedVoices = ownVoices.length ? [] : skin.sourceIdentities.flatMap(ref =>
             repository.getSkin(ref)?.resources.filter(resource => resource.role === "voice-line" && resource.locale === "ja-JP") || []);
-        if (!effectiveVoices.length) {
-            issues.push(issue(skin, "jp-voice", "effective-voice", "unknown", checkFile));
-        } else {
-            const resource = effectiveVoices.find(item => item.availability === "available") || effectiveVoices[0];
-            const finding = resource.availability === "available"
-                ? issue(skin, "jp-voice", "effective-voice", "present", checkFile, resource)
-                : issue(skin, "jp-voice", "effective-voice", resource.availability === "invalid" ? "invalid" : resource.availability === "missing" ? "unavailable" : "unknown", checkFile, resource);
-            if (finding.status !== "present") issues.push(finding);
-        }
+        const voice = evaluateCandidates(skin, "jp-voice", "effective-voice", ownVoices.length ? ownVoices : inheritedVoices, checkFile, isValidPath, "unknown");
+        if (voice) issues.push(voice);
     }
-    issues.sort((a, b) => a.shipId.localeCompare(b.shipId) || a.skinId.localeCompare(b.skinId) || a.resourceType.localeCompare(b.resourceType) || a.code.localeCompare(b.code));
+    issues.sort((left, right) => compareText(left.shipId, right.shipId) || compareText(left.skinId, right.skinId) || compareText(left.resourceType, right.resourceType) || compareText(left.code, right.code));
     return Object.freeze({ policyVersion: RESOURCE_POLICY_VERSION, skinsAudited: skins.length, issues: Object.freeze(issues) });
 }

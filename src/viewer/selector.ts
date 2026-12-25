@@ -169,7 +169,7 @@ export function installSelectorMethods(ViewerClass) {
                             this.playAudioSource('./' + voice.audioPath, button, () => {
                                 quoteStatus.hidden = false;
                                 quoteStatus.textContent = 'This Japanese voice file could not be played locally.';
-                            }, voice.text);
+                            }, voice.text, { shipId: String(this.currentStaticShipId || ''), skinId: String(voice.sourceSkinId || skin.skinId || ''), mode: 'static' });
                         });
                         grid.appendChild(button);
                     }
