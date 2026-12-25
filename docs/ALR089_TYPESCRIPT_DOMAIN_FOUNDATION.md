@@ -12,7 +12,7 @@ ALR-089 adds an isolated, read-only TypeScript layer. The existing Viewer entry 
 - `tests/domain-catalogs.local.test.cjs` is an optional compatibility check for ignored local catalogs. It skips clearly when those files are unavailable and verifies that the files remain unchanged.
 - `tools/test-domain-clean-checkout.cjs` copies only tracked domain inputs and synthetic tests to a temporary directory without `assets/`, then runs the default domain command there.
 
-Run `npm ci`, `npm run build:domain`, and `npm run test:domain` from the repository root. The required test command builds the TypeScript modules and runs only self-contained synthetic tests. Run `npm run test:domain:clean` to verify this command in a temporary clean-checkout-shaped directory with no `assets/`. Run `npm run test:domain:local` separately when the ignored local catalogs are available. Existing Viewer launch commands do not use npm or TypeScript.
+Run `npm ci`, `npm run build:domain`, and `npm run test:domain` from the repository root. The required test command builds the TypeScript modules and runs only self-contained synthetic tests. Run `npm run test:domain:clean` to copy `package.json`, `package-lock.json`, source, and synthetic tests into a temporary directory, install dependencies there with `npm ci`, confirm that `assets/` is absent and the temporary local TypeScript compiler exists, then run `npm run test:domain` there. It removes the temporary directory on success or failure and returns a failing exit code if install/build/tests fail. Run `npm run test:domain:local` separately when the ignored local catalogs are available. Existing Viewer launch commands do not use npm or TypeScript.
 
 ## Legacy mapping notes
 
