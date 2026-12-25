@@ -32,7 +32,7 @@ export function installModesMethods(ViewerClass) {
                 if (dualFormModeControl) dualFormModeControl.hidden = skin.mode !== 'dualform';
                 if (skin.mode !== 'dualform') this.currentDualFormMode = null;
                 if (skin.mode === 'dualform') {
-                    this.selectDualFormMode(skin.dualFormMode);
+                    this.selectDualFormMode(this.dualFormModeForSkin(id, skin.skinId));
                     this.updateQaControls();
                     return true;
                 }

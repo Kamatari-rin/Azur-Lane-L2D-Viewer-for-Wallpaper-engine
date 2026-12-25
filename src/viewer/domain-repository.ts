@@ -122,7 +122,10 @@ export function projectSkinResources(skin: import('../domain/index.js').Skin, le
     const installed = resources.find(resource => resource.role === 'installed-skin');
     const spine = resources.find(resource => resource.type === 'spine');
     const voiceResources = resources.filter(resource => resource.role === 'voice-line');
-    const packageResource = spine || installed;
+    // Installed Dock packages carry the active Cubism/Spine folder selected by
+    // the runtime. Spine catalog resources remain available separately for
+    // painting metadata and animation lookup.
+    const packageResource = installed || spine;
 
     const legacyVoices = new Map<string, LegacyVoiceLine>((legacySkin?.voices || []).map(voice => [voice.key, voice]));
 
@@ -170,15 +173,15 @@ export function repositoryDockGroups(
             const skin = repository.getSkin({ shipId: ref.shipId as never, skinId: ref.skinId as never });
             if (!skin) continue;
             const packageResource = skin.resources.find(resource => resource.role === 'installed-skin');
-            if (!packageResource?.location) continue;
             const display = displayByKey.get(key);
+            if (!packageResource?.location && !display?.folder) continue;
             const projection = projectSkinResources(skin, display);
             const row: RepositoryDockRow = {
                 ...display,
                 shipId: String(skin.shipId),
                 skinId: String(skin.skinId),
                 displayName: display?.displayName || skin.name || `${repository.getShip(String(skin.shipId))?.name || skin.shipId} - ${skin.skinId}`,
-                folder: projection.folder || packageResource.location,
+                folder: projection.folder || packageResource?.location || display?.folder || '',
                 prefab: projection.prefab || display?.prefab,
                 mode: projection.mode || display?.mode,
             };

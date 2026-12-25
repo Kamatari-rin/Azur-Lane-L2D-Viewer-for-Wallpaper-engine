@@ -90,7 +90,7 @@ test('unified skin default preference overrides base and remains per ship', () =
 test('default skin selects its matching Dock icon and falls back without changing legacy settings', () => {
     const values = new Map([
         ['viewerDefaultSkin_1', '11'],
-        ['dockPortrait_1', 'other'],
+        ['dockPortrait_1', '11'],
         ['viewerDefaultSkin_2', 'stale-id'],
         ['dockPortrait_2', 'legacy-two'],
     ]);
@@ -110,32 +110,37 @@ test('default skin selects its matching Dock icon and falls back without changin
     viewer.fullDockNames = { '1': 'JP Ship', '2': 'JP Other' };
     let resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
     assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
-    values.set('viewerDefaultSkin_1', '12');
-    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
-    assert.equal(resolution.skinId, '12');
-    assert.deepEqual(Array.from(resolution.paths), [
-        'assets/other/icon.png', 'assets/other/icon.webp', 'assets/other/icon.jpg', 'assets/other/icon.jpeg',
-        'assets/static-skins/dock-icons/base.png', 'assets/static-skins/dock-icons/l2d.png',
-    ]);
     values.set('viewerDefaultSkin_1', '13');
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.skinId, '11');
+    assert.deepEqual(Array.from(resolution.paths), ['assets/static-skins/dock-icons/base.png', 'assets/installed/icon.png']);
+    assert.equal(viewer.setDockPortraitSkin('1', '13'), true);
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
     assert.equal(resolution.skinId, '13');
     assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/l2d.png');
+    assert.equal(values.get('dockPortrait_1'), '13');
+    assert.equal(values.get('viewerDefaultSkin_1'), '13');
+    assert.equal(viewer.setDockPortraitSkin('1', '12'), true);
+    resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
+    assert.equal(resolution.skinId, '12');
+    assert.deepEqual(Array.from(resolution.paths), []);
     values.delete('viewerDefaultSkin_1');
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
-    assert.equal(resolution.skinId, null);
-    assert.equal(resolution.paths[0], 'assets/other/icon.png');
+    assert.equal(resolution.skinId, '12');
+    assert.deepEqual(Array.from(resolution.paths), []);
+    values.delete('dockPortrait_1');
     values.set('viewerDefaultSkin_1', '11');
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
     assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
     values.set('viewerDefaultSkin_2', 'stale-id');
     resolution = viewer.dockPortraitResolution('2', [], 'assets/dock-full/2.png');
     assert.equal(resolution.skinId, null);
-    assert.deepEqual(Array.from(resolution.paths), ['assets/dock-full/2.png']);
-    assert.equal(values.get('dockPortrait_1'), 'other');
+    assert.deepEqual(Array.from(resolution.paths), []);
+    assert.equal(values.get('dockPortrait_1'), undefined);
     assert.equal(values.get('dockPortrait_2'), 'legacy-two');
     assert.equal(values.get('viewerDefaultSkin_1'), '11');
     assert.equal(values.get('viewerDefaultSkin_2'), 'stale-id');
+    assert.ok(viewer.getDockPortraitDiagnostics().some(item => item.shipId === '2' && item.skinId === null));
 });
 
 test('QA navigation follows Dock card order and stops at both ends', () => {
@@ -343,7 +348,7 @@ test('QA reference keeps both source skin IDs for a unified DualForm row', () =>
     assert.match(reference.reference, /sourceSkinIds=503011,503012/);
 });
 
-test('installed Spine card falls back to full Dock decorations and local portraits', async () => {
+test('installed Spine card preserves decoration and uses exact compact DockPortrait', async () => {
     class Element {
         constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.className = ''; this.classList = { add: name => { this.className += ' ' + name; } }; }
         appendChild(item) { item.parentNode = this; this.children.push(item); }
@@ -373,7 +378,9 @@ test('installed Spine card falls back to full Dock decorations and local portrai
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     viewer.dockCatalog = [];
     viewer.dockCatalog = [{ shipId: '2', skinId: '22', displayName: 'Spine skin', folder: 'spine-painting/prefab', mode: 'spine', prefab: 'prefab' }];
-    viewer.unifiedSkinsForShip = () => [{ shipId: '2', skinId: '22', displayName: 'Spine skin', mode: 'spine', folder: 'spine-painting/prefab' }];
+    viewer.unifiedSkinsForShip = shipId => String(shipId) === '2'
+        ? [{ shipId: '2', skinId: '22', displayName: 'Spine skin', mode: 'spine', folder: 'spine-painting/prefab' }]
+        : [];
     await viewer.buildDockCatalog();
     assert.equal(viewer.fullDockDecorations['2'].rarity, 'assets/rarity.png');
     assert.equal(DockCatalog.decorationForShip('2', viewer.fullDockDecorations).rarity, 'assets/rarity.png');
@@ -382,11 +389,12 @@ test('installed Spine card falls back to full Dock decorations and local portrai
     assert.ok(card.className.includes('dock-card-decorated'));
     assert.equal(visual.children.find(item => item.className === 'dock-layer-background').src, './assets/full-bg.png');
     assert.equal(visual.children.find(item => item.className === 'dock-layer-frame').src, './assets/full-frame.png');
-    assert.equal(visual.children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/2.png');
+    assert.equal(visual.children.find(item => item.className === 'dock-card-portrait').src, undefined);
+    assert.equal(visual.children.find(item => item.className === 'dock-card-portrait').alt, 'Portrait unavailable');
     assert.equal(grid.children[1].children[0].children.find(item => item.className === 'dock-card-portrait').src, './assets/dock-full/portraits/3.png');
 });
 
-test('Spine portrait resolution uses the exact JP painting mapping', () => {
+test('Spine full Painting metadata is excluded from compact portrait resolution', () => {
     const values = new Map();
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
         getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value)
@@ -400,12 +408,33 @@ test('Spine portrait resolution uses the exact JP painting mapping', () => {
     viewer.staticSkinCatalog = [];
     viewer.dockCatalog = [{ shipId: '900001', skinId: '900001', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
     const result = viewer.dockPortraitResolution('900001', viewer.dockCatalog, null);
-    assert.ok(result.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
-    assert.ok(result.paths.includes('assets/static-skins/images/kenisibao-ui.png'));
+    assert.deepEqual(Array.from(result.paths), []);
     assert.ok(!result.paths.includes('assets/static-skins/dock-icons/other-exact-painting.png'));
     viewer.dockCatalog = [{ shipId: '900001', skinId: 'missing', folder: 'spine-painting/bote', prefab: 'bote', mode: 'spine' }];
     const noMatch = viewer.dockPortraitResolution('900001', [{ shipId: '900001', skinId: 'missing', prefab: 'bote', folder: 'spine-painting/bote' }], null);
-    assert.ok(!noMatch.paths.includes('assets/static-skins/dock-icons/kenisibao-ui.png'));
+    assert.deepEqual(Array.from(noMatch.paths), []);
+});
+
+test('missing selected DockPortrait does not use Painting or another skin portrait', () => {
+    const values = new Map([['dockPortrait_77', '7702']]);
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
+    viewer.staticSkinCatalog = [{ shipId: '77', skins: [
+        { skinId: '7701', name: 'Default', isDefault: true, imagePath: 'assets/full/default.png', imageAvailable: true,
+            dockPortraitPath: 'assets/static-skins/dock-icons/default.png', dockPortraitAvailable: true },
+        { skinId: '7702', name: 'Chosen', imagePath: 'assets/full/chosen.png', imageAvailable: true,
+            dockPortraitPath: 'assets/static-skins/dock-icons/chosen.png', dockPortraitAvailable: false },
+    ] }];
+    viewer.dockCatalog = [];
+    viewer.fullDockNames = {};
+    const result = viewer.dockPortraitResolution('77', [], 'assets/dock-full/portraits/77.png');
+    assert.equal(result.skinId, '7702');
+    assert.deepEqual(Array.from(result.paths), []);
+    assert.equal(viewer.getDockPortraitDiagnostics()[0].shipId, '77');
+    assert.equal(viewer.getDockPortraitDiagnostics()[0].skinId, '7702');
 });
 
 test('JP names replace corrupted question mark metadata for Orage Duncan and Gaoliang', () => {
@@ -752,8 +781,8 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
     assert.equal(shipA.children.length, 1);
     assert.equal(shipA.children[0].children.at(-1).className, 'dock-card-name');
     const portrait = shipA.children[0].children[0];
-    assert.equal(portrait.src, './assets/a2/icon.png');
-    for (let i = 0; i < 8; i += 1) portrait.onerror();
+    assert.equal(portrait.src, './assets/a/icon.png');
+    if (portrait.onerror) portrait.onerror();
     assert.equal(portrait.alt, 'Portrait unavailable');
     assert.equal(shipA.children[0].dataset.portraitUnavailable, 'true');
     shipA.listeners.click();

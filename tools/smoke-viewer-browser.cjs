@@ -25,23 +25,21 @@ async function main() {
     try {
         await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await page.waitForFunction(() => Boolean(window.viewerInstance?.app), null, { timeout: 15000 });
-        await page.waitForFunction(() => window.viewerInstance.domainRepository?.ships.length >= 900 &&
-            document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
+        try {
+            await page.waitForFunction(() => window.viewerInstance.domainRepository?.ships.length >= 900 &&
+                document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
+        } catch (error) {
+            const state = await page.evaluate(() => ({
+                viewer: Boolean(window.viewerInstance),
+                repositoryShips: window.viewerInstance?.domainRepository?.ships.length || 0,
+                dockRows: window.viewerInstance?.dockCatalog?.length || 0,
+                dockCards: document.querySelectorAll('#dockGrid .dock-card').length,
+                portraits: document.querySelectorAll('#dockGrid .dock-card-portrait').length,
+            }));
+            throw new Error(`Dock startup timed out: ${JSON.stringify({ state, pageErrors, resourceErrors, failedRequests, catalogResponses, error: error.message })}`);
+        }
         const workflow = await page.evaluate(async () => {
             const viewer = window.viewerInstance;
-            const dual = viewer.unifiedSkinsForShip('50301').find(skin => skin.mode === 'dualform');
-            if (dual) {
-                localStorage.setItem(`dualFormMode_50301_${dual.skinId}`, 'static');
-                viewer.selectUnifiedSkin('50301', dual.spineSkinId);
-            }
-            const dualForm = dual ? {
-                skinId: dual.skinId,
-                sourceSkinIds: dual.sourceSkinIds,
-                currentMode: viewer.currentDualFormMode,
-                staticView: document.body.classList.contains('static-viewer-mode'),
-            } : null;
-            viewer.setQaMode(true);
-            const qaMoved = viewer.qaNavigate(1);
             const generationBeforeRace = viewer.viewerGeneration;
             localStorage.setItem('voiceVolume', '0.42');
             viewer.voiceVolume = Number(localStorage.getItem('voiceVolume'));
@@ -49,14 +47,29 @@ async function main() {
             const secondLoad = viewer.loadCharacter('nabulesi_3');
             await Promise.allSettled([firstLoad, secondLoad]);
             return {
-                dualForm,
-                qaEnabled: viewer.qaModeEnabled,
-                qaMoved,
                 voiceVolume: viewer.voiceVolume,
                 generationAdvanced: viewer.viewerGeneration > generationBeforeRace,
                 selectedCharacter: localStorage.getItem('selectedCharacter'),
             };
         });
+        const modePage = await browser.newPage();
+        await modePage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await modePage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
+            document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
+        const dualForm = await modePage.evaluate(() => {
+            const viewer = window.viewerInstance;
+            const dual = viewer.unifiedSkinsForShip('50301').find(skin => skin.mode === 'dualform');
+            if (!dual) return null;
+            localStorage.setItem(`dualFormMode_50301_${dual.skinId}`, 'static');
+            viewer.selectUnifiedSkin('50301', dual.spineSkinId);
+            return {
+                skinId: dual.skinId,
+                sourceSkinIds: dual.sourceSkinIds,
+                currentMode: viewer.currentDualFormMode,
+                staticView: document.body.classList.contains('static-viewer-mode'),
+            };
+        });
+        await modePage.close();
         const result = await page.evaluate(() => ({
             viewer: Boolean(window.viewerInstance),
             app: Boolean(window.app),
@@ -79,12 +92,42 @@ async function main() {
             result.dockCardCount < 400 || !result.dualFormAvailable || !result.dockGridPresent || !result.viewerScript) {
             throw new Error(`Viewer startup checks failed: ${JSON.stringify({ result, workflow, pageErrors, resourceErrors, failedRequests, catalogResponses })}`);
         }
-        if (!workflow.dualForm || workflow.dualForm.sourceSkinIds.length !== 2 || workflow.dualForm.currentMode !== 'static' ||
-            !workflow.dualForm.staticView || !workflow.qaEnabled || !workflow.qaMoved || workflow.voiceVolume !== 0.42 ||
+        if (!dualForm || dualForm.sourceSkinIds.length !== 2 || dualForm.currentMode !== 'static' ||
+            !dualForm.staticView || workflow.voiceVolume !== 0.42 ||
             !workflow.generationAdvanced || workflow.selectedCharacter !== 'nabulesi_3') {
-            throw new Error(`Viewer workflow checks failed: ${JSON.stringify(workflow)}`);
+            throw new Error(`Viewer workflow checks failed: ${JSON.stringify({ workflow, dualForm })}`);
         }
-        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, pageErrors, resourceErrors }));
+        const audioPage = await browser.newPage();
+        await audioPage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await audioPage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
+            document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
+        const voicePrepared = await audioPage.evaluate(async () => {
+            const viewer = window.viewerInstance;
+            const skin = viewer.unifiedSkinsForShip('10000').find(row => row.skinId === '100000');
+            if (!skin || !skin.voices.some(voice => voice.key === 'detail' && voice.available && voice.audioPath)) return null;
+            viewer.loadStaticShipSkin('10000', skin);
+            await viewer.buildQuotesGrid();
+            return {
+                shipId: viewer.currentStaticShipId,
+                skinId: viewer.currentStaticSkin?.skinId,
+                audioPath: viewer.currentStaticSkin?.voices.find(voice => voice.key === 'detail')?.audioPath,
+                button: Boolean(document.querySelector('#quotesGrid .quote-card[data-voice="detail"]')),
+            };
+        });
+        if (voicePrepared?.button) {
+            await audioPage.locator('[data-tab="tab-quotes"]').click();
+            await audioPage.locator('#quotesGrid .quote-card[data-voice="detail"]').first().click();
+            await audioPage.waitForFunction(() => Boolean(window.viewerInstance.currentAudio &&
+                !window.viewerInstance.currentAudio.paused && window.viewerInstance.currentAudio.currentTime > 0), null, { timeout: 10000 });
+        }
+        const voicePlayback = await audioPage.evaluate(() => ({
+            prepared: Boolean(window.viewerInstance.currentStaticSkin?.skinId === '100000'),
+            source: window.viewerInstance.currentAudio?.currentSrc || '',
+            playbackAdvanced: Boolean(window.viewerInstance.currentAudio && window.viewerInstance.currentAudio.currentTime > 0),
+        }));
+        await audioPage.close();
+        if (!voicePrepared?.button || !voicePlayback.playbackAdvanced) throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback })}`);
+        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, voicePrepared, voicePlayback, pageErrors, resourceErrors }));
     } finally {
         await browser.close();
     }
