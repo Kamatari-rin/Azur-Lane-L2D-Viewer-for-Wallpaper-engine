@@ -120,6 +120,12 @@ async function main() {
         await audioPage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await audioPage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
             document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
+        const targetVoiceResponses = [];
+        audioPage.on('response', async response => {
+            if (!response.url().includes('admiral_zenker_fun_with_interrogations/voice-index.json') &&
+                !response.url().includes('/assets/static-skins/audio/cv-40407/detail_1.ogg')) return;
+            targetVoiceResponses.push({ url: response.url(), status: response.status(), contentType: response.headers()['content-type'] || '' });
+        });
         const voicePrepared = await audioPage.evaluate(async () => {
             const viewer = window.viewerInstance;
             const skin = viewer.unifiedSkinsForShip('10000').find(row => row.skinId === '100000');
@@ -144,9 +150,41 @@ async function main() {
             source: window.viewerInstance.currentAudio?.currentSrc || '',
             playbackAdvanced: Boolean(window.viewerInstance.currentAudio && window.viewerInstance.currentAudio.currentTime > 0),
         }));
+        const targetVoicePrepared = await audioPage.evaluate(async () => {
+            const viewer = window.viewerInstance;
+            const skin = viewer.unifiedSkinsForShip('40407').find(item => item.skinId === '404071');
+            if (!skin) return null;
+            viewer.currentViewerShipId = '40407';
+            viewer.currentUnifiedSkinId = '404071';
+            viewer.currentCharFolder = skin.folder;
+            viewer.currentStaticSkin = null;
+            viewer.voiceIndex = await viewer.loadActionVoiceIndex(skin.folder, { shipId: '40407', skinId: '404071', mode: 'dynamic' });
+            const detail = skin.voices.find(voice => voice.key === 'detail');
+            viewer.playActionVoice('detail');
+            return { folder: skin.folder, voiceIndexKeys: Object.keys(viewer.voiceIndex), staticAudioPath: detail?.audioPath || '' };
+        });
+        if (targetVoicePrepared?.staticAudioPath) {
+            await audioPage.waitForFunction(() => Boolean(window.viewerInstance.currentAudio &&
+                !window.viewerInstance.currentAudio.paused && window.viewerInstance.currentAudio.currentTime > 0), null, { timeout: 10000 });
+        }
+        const targetVoicePlayback = await audioPage.evaluate(() => ({
+            currentSrc: window.viewerInstance.currentAudio?.currentSrc || '',
+            currentTime: window.viewerInstance.currentAudio?.currentTime || 0,
+            paused: window.viewerInstance.currentAudio?.paused ?? true,
+            readyState: window.viewerInstance.currentAudio?.readyState ?? 0,
+            networkState: window.viewerInstance.currentAudio?.networkState ?? 0,
+            duration: window.viewerInstance.currentAudio?.duration ?? 0,
+            audioErrorCode: window.viewerInstance.currentAudio?.error?.code ?? null,
+            resourceErrors: window.viewerInstance.resourceRuntimeDiagnostics.export().filter(item => item.shipId === '40407' && item.skinId === '404071'),
+        }));
         await audioPage.close();
-        if (!voicePrepared?.button || !voicePlayback.playbackAdvanced) throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback })}`);
-        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, voicePrepared, voicePlayback, pageErrors, resourceErrors }));
+        if (!voicePrepared?.button || !voicePlayback.playbackAdvanced || targetVoicePrepared?.folder !== 'admiral_zenker_fun_with_interrogations' ||
+            targetVoicePrepared.voiceIndexKeys.length !== 0 || !targetVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-40407/detail_1.ogg') ||
+            targetVoicePlayback.currentTime <= 0 || targetVoicePlayback.paused || targetVoicePlayback.audioErrorCode !== null ||
+            !targetVoicePlayback.resourceErrors.some(item => item.action === 'voice-index' && item.errorCode)) {
+            throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, targetVoiceResponses })}`);
+        }
+        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
     } finally {
         await browser.close();
     }

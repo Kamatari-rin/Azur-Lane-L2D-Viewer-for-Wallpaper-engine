@@ -47,11 +47,13 @@ export function installAnimationMethods(ViewerClass) {
                         }
                     } catch (_) {}
                 } else {
-                    try {
-                        const response = await fetch(`./assets/${value}/voice-index.json`, { cache: 'no-store' });
-                        const index = response.ok ? await response.json() : {};
-                        if (voiceSession === this.voiceSession) this.voiceIndex = index;
-                    } catch (_) {}
+                    const context = {
+                        shipId: String(catalogEntry?.shipId || this.currentViewerShipId || ''),
+                        skinId: String(catalogEntry?.skinId || this.currentUnifiedSkinId || ''),
+                        mode: 'dynamic',
+                    };
+                    const index = await this.loadActionVoiceIndex(value, context);
+                    if (voiceSession === this.voiceSession) this.voiceIndex = index;
                 }
                 if (voiceSession !== this.voiceSession) return;
                 this.buildLocalVoiceGrid();
@@ -257,6 +259,26 @@ export function installAnimationMethods(ViewerClass) {
                     }
                 } catch (err) {
                     console.error("Fehler beim Laden des Live2D-Modells:", err);
+                }
+            },
+
+        async loadActionVoiceIndex(folder, context) {
+                const resourcePath = `assets/${folder}/voice-index.json`;
+                try {
+                    const response = await fetch('./' + resourcePath, { cache: 'no-store' });
+                    if (!response.ok) {
+                        this.recordResourceRuntimeError?.({ action: 'voice-index', resourcePath, stage: 'metadata-load', errorCode: `http-${response.status}` }, context);
+                        return {};
+                    }
+                    const index = await response.json();
+                    if (!index || typeof index !== 'object' || Array.isArray(index)) {
+                        this.recordResourceRuntimeError?.({ action: 'voice-index', resourcePath, stage: 'metadata-parse', errorCode: 'invalid-index' }, context);
+                        return {};
+                    }
+                    return index;
+                } catch (error) {
+                    this.recordResourceRuntimeError?.({ action: 'voice-index', resourcePath, stage: 'metadata-load', errorCode: error?.name || 'request-failed' }, context);
+                    return {};
                 }
             },
 
