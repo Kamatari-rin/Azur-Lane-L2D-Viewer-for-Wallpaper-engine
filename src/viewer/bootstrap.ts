@@ -7,6 +7,7 @@ declare global {
         viewerInstance: Viewer;
         selectBG: (id: string) => void;
         reloadAnimation: () => void;
+        Viewer: typeof Viewer;
     }
 }
 

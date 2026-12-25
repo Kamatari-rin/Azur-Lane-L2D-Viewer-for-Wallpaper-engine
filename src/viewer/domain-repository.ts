@@ -10,19 +10,32 @@ import {
     type SkinRef,
 } from '../domain/index.js';
 import { CONFIRMED_DUALFORM_PAIRS } from './foundation.js';
+import type { LegacySkinMetadata, LegacyVoiceLine, RuntimeRepositoryState, SkinProjection } from './runtime-types.js';
 
-export interface RuntimeRepositoryResult {
-    repository: ShipSkinRepository;
-    inputDiagnostics: readonly string[];
+export type RuntimeRepositoryResult = RuntimeRepositoryState;
+
+export interface LegacyDockDisplayRow extends LegacySkinMetadata {
+    readonly shipId: string;
+    readonly skinId: string;
+    readonly displayName?: string;
+    readonly folder?: string;
+    readonly prefab?: string;
+    readonly mode?: string;
+}
+
+export interface RepositoryDockRow extends LegacyDockDisplayRow {
+    readonly displayName: string;
+    readonly folder: string;
 }
 
 function usableStaticCatalog(input: unknown): unknown {
-    if (!input || typeof input !== 'object' || !Array.isArray((input as any).ships)) return input;
-    const source = input as any;
+    if (!input || typeof input !== 'object' || !Array.isArray((input as { ships?: unknown }).ships)) return input;
+    const source = input as { ships: readonly Record<string, unknown>[]; [key: string]: unknown };
     const ships = source.ships.filter(ship => ship && typeof ship.shipId === 'string' && Array.isArray(ship.skins))
         .map(ship => ({
             ...ship,
-            skins: ship.skins.filter(skin => skin && typeof skin.skinId === 'string'),
+            skins: (ship.skins as readonly unknown[]).filter((skin): skin is Record<string, unknown> =>
+                Boolean(skin) && typeof skin === 'object' && typeof (skin as Record<string, unknown>).skinId === 'string'),
         }));
     return { ...source, ships };
 }
@@ -35,24 +48,28 @@ function usableDockCatalog(input: unknown): unknown {
 }
 
 function usableSpineCatalog(input: unknown): unknown {
-    if (!input || typeof input !== 'object' || !Array.isArray((input as any).models)) return input;
-    const source = input as any;
+    if (!input || typeof input !== 'object' || !Array.isArray((input as { models?: unknown }).models)) return input;
+    const source = input as { models: readonly Record<string, unknown>[]; [key: string]: unknown };
     const models = source.models.filter(model => model && typeof model.prefab === 'string' &&
         typeof model.folder === 'string' && Array.isArray(model.layers) && Array.isArray(model.jpSkins))
         .map(model => ({
             ...model,
-            layers: model.layers.filter(layer => layer && typeof layer.skeleton === 'string' &&
-                Array.isArray(layer.atlases) && layer.atlases.every(atlas => typeof atlas === 'string')),
-            jpSkins: model.jpSkins.filter(skin => skin && typeof skin.shipId === 'string' && typeof skin.skinId === 'string'),
+            layers: (model.layers as readonly unknown[]).filter((layer): layer is Record<string, unknown> =>
+                Boolean(layer) && typeof layer === 'object' && typeof (layer as Record<string, unknown>).skeleton === 'string' &&
+                Array.isArray((layer as Record<string, unknown>).atlases) &&
+                ((layer as Record<string, unknown>).atlases as readonly unknown[]).every(atlas => typeof atlas === 'string')),
+            jpSkins: (model.jpSkins as readonly unknown[]).filter((skin): skin is Record<string, unknown> =>
+                Boolean(skin) && typeof skin === 'object' && typeof (skin as Record<string, unknown>).shipId === 'string' &&
+                typeof (skin as Record<string, unknown>).skinId === 'string'),
         }));
     return { ...source, models };
 }
 
 export function createRuntimeRepository(staticCatalog: unknown, dockCatalog: unknown, spineCatalog: unknown): RuntimeRepositoryResult {
     const inputDiagnostics: string[] = [];
-    let staticShips = [];
-    let dockSkins = [];
-    let spineMappings = [];
+    let staticShips: Awaited<ReturnType<typeof adaptStaticSkinCatalog>> = [];
+    let dockSkins: Awaited<ReturnType<typeof adaptDockCatalog>> = [];
+    let spineMappings: Awaited<ReturnType<typeof adaptSpineCatalog>> = [];
 
     try {
         staticShips = adaptStaticSkinCatalog(usableStaticCatalog(staticCatalog));
@@ -97,7 +114,7 @@ export function createRuntimeRepository(staticCatalog: unknown, dockCatalog: unk
     };
 }
 
-export function projectSkinResources(skin, legacySkin?): Record<string, unknown> {
+export function projectSkinResources(skin: import('../domain/index.js').Skin, legacySkin?: LegacySkinMetadata): SkinProjection {
     const resources = skin.resources;
     const painting = resources.find(resource => resource.role === 'painting');
     const portrait = resources.find(resource => resource.role === 'dock-portrait');
@@ -107,7 +124,7 @@ export function projectSkinResources(skin, legacySkin?): Record<string, unknown>
     const voiceResources = resources.filter(resource => resource.role === 'voice-line');
     const packageResource = spine || installed;
 
-    const legacyVoices = new Map((legacySkin?.voices || []).map(voice => [String(voice.key), voice]));
+    const legacyVoices = new Map<string, LegacyVoiceLine>((legacySkin?.voices || []).map(voice => [voice.key, voice]));
 
     return {
         name: skin.name,
@@ -128,4 +145,46 @@ export function projectSkinResources(skin, legacySkin?): Record<string, unknown>
             available: resource.availability === 'available',
         })),
     };
+}
+
+export function repositoryDockGroups(
+    repository: ShipSkinRepository,
+    displayRows: readonly LegacyDockDisplayRow[],
+): ReadonlyMap<string, readonly RepositoryDockRow[]> {
+    const displayByKey = new Map(displayRows.map(row => [`${row.shipId}\u0000${row.skinId}`, row]));
+    const groups = new Map<string, RepositoryDockRow[]>();
+
+    const orderedRefs = displayRows.map(row => ({ shipId: row.shipId, skinId: row.skinId }));
+    for (const ship of repository.ships) {
+        for (const skin of ship.skins) {
+            if (!displayByKey.has(`${ship.id}\u0000${skin.skinId}`)) {
+                orderedRefs.push({ shipId: String(ship.id), skinId: String(skin.skinId) });
+            }
+        }
+    }
+    const seen = new Set<string>();
+    for (const ref of orderedRefs) {
+            const key = `${ref.shipId}\u0000${ref.skinId}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const skin = repository.getSkin({ shipId: ref.shipId as never, skinId: ref.skinId as never });
+            if (!skin) continue;
+            const packageResource = skin.resources.find(resource => resource.role === 'installed-skin');
+            if (!packageResource?.location) continue;
+            const display = displayByKey.get(key);
+            const projection = projectSkinResources(skin, display);
+            const row: RepositoryDockRow = {
+                ...display,
+                shipId: String(skin.shipId),
+                skinId: String(skin.skinId),
+                displayName: display?.displayName || skin.name || `${repository.getShip(String(skin.shipId))?.name || skin.shipId} - ${skin.skinId}`,
+                folder: projection.folder || packageResource.location,
+                prefab: projection.prefab || display?.prefab,
+                mode: projection.mode || display?.mode,
+            };
+            const group = groups.get(row.shipId) || [];
+            group.push(row);
+            groups.set(row.shipId, group);
+    }
+    return groups;
 }

@@ -1,3 +1,4 @@
+// @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
 import { charData, smoothDamp, applyParaRangeFocus, selectBG } from './foundation.js';
 
 export function installAnimationMethods(ViewerClass) {

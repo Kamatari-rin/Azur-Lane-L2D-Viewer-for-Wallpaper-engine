@@ -4,7 +4,7 @@
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
   // src/viewer/foundation.ts
-  window.PIXI = PIXI;
+  if (typeof window !== "undefined" && typeof PIXI !== "undefined") window.PIXI = PIXI;
   var CONFIRMED_DUALFORM_PAIRS = {
     "30409": { cubismSkinId: "304091", spineSkinId: "304092" },
     "50301": { cubismSkinId: "503011", spineSkinId: "503012" },
@@ -14,13 +14,15 @@
     "49902": { cubismSkinId: "499023", spineSkinId: "499024" }
   };
   var DUALFORM_MODES = /* @__PURE__ */ new Set(["static", "live2d", "spine"]);
-  if (!PIXI.utils.url) PIXI.utils.url = {};
-  if (!PIXI.utils.url.resolve) {
-    PIXI.utils.url.resolve = function(from, to) {
-      return new URL(to, new URL(from, window.location.href)).href;
-    };
+  if (typeof PIXI !== "undefined") {
+    if (!PIXI.utils.url) PIXI.utils.url = {};
+    if (!PIXI.utils.url.resolve) {
+      PIXI.utils.url.resolve = function(from, to) {
+        return new URL(to, new URL(from, window.location.href)).href;
+      };
+    }
   }
-  if (window.Live2DCubismCore && !Live2DCubismCore.Drawables.prototype.isInvertedMask) {
+  if (typeof window !== "undefined" && window.Live2DCubismCore && !Live2DCubismCore.Drawables.prototype.isInvertedMask) {
     Live2DCubismCore.Drawables.prototype.isInvertedMask = function(index) {
       return (this.constantFlags[index] & 8) !== 0;
     };
@@ -79,8 +81,8 @@
     { label: "Low HP", motion: "hp_warning" },
     { label: "Present", motion: "gift" }
   ];
-  var charData = window.viewerRuntimeData?.charData || {};
-  var backgroundData = window.viewerRuntimeData?.backgroundData || [];
+  var charData = globalThis.window?.viewerRuntimeData?.charData || {};
+  var backgroundData = globalThis.window?.viewerRuntimeData?.backgroundData || [];
   function selectBG(id) {
     const img = document.getElementById("backgroundImage") || document.querySelector(".backgroundimage") || document.querySelector("#backgroundImagePosition img");
     if (!img) return;
@@ -656,7 +658,7 @@
     const source = input;
     const ships = source.ships.filter((ship) => ship && typeof ship.shipId === "string" && Array.isArray(ship.skins)).map((ship) => ({
       ...ship,
-      skins: ship.skins.filter((skin) => skin && typeof skin.skinId === "string")
+      skins: ship.skins.filter((skin) => Boolean(skin) && typeof skin === "object" && typeof skin.skinId === "string")
     }));
     return { ...source, ships };
   }
@@ -669,8 +671,8 @@
     const source = input;
     const models = source.models.filter((model) => model && typeof model.prefab === "string" && typeof model.folder === "string" && Array.isArray(model.layers) && Array.isArray(model.jpSkins)).map((model) => ({
       ...model,
-      layers: model.layers.filter((layer) => layer && typeof layer.skeleton === "string" && Array.isArray(layer.atlases) && layer.atlases.every((atlas) => typeof atlas === "string")),
-      jpSkins: model.jpSkins.filter((skin) => skin && typeof skin.shipId === "string" && typeof skin.skinId === "string")
+      layers: model.layers.filter((layer) => Boolean(layer) && typeof layer === "object" && typeof layer.skeleton === "string" && Array.isArray(layer.atlases) && layer.atlases.every((atlas) => typeof atlas === "string")),
+      jpSkins: model.jpSkins.filter((skin) => Boolean(skin) && typeof skin === "object" && typeof skin.shipId === "string" && typeof skin.skinId === "string")
     }));
     return { ...source, models };
   }
@@ -726,7 +728,7 @@
     const spine = resources.find((resource) => resource.type === "spine");
     const voiceResources = resources.filter((resource) => resource.role === "voice-line");
     const packageResource = spine || installed;
-    const legacyVoices = new Map((legacySkin?.voices || []).map((voice) => [String(voice.key), voice]));
+    const legacyVoices = new Map((legacySkin?.voices || []).map((voice) => [voice.key, voice]));
     return {
       name: skin.name,
       painting: painting?.sourceIds.painting || spine?.sourceIds.painting || null,
@@ -746,6 +748,43 @@
         available: resource.availability === "available"
       }))
     };
+  }
+  function repositoryDockGroups(repository, displayRows) {
+    const displayByKey = new Map(displayRows.map((row) => [`${row.shipId}\0${row.skinId}`, row]));
+    const groups = /* @__PURE__ */ new Map();
+    const orderedRefs = displayRows.map((row) => ({ shipId: row.shipId, skinId: row.skinId }));
+    for (const ship of repository.ships) {
+      for (const skin of ship.skins) {
+        if (!displayByKey.has(`${ship.id}\0${skin.skinId}`)) {
+          orderedRefs.push({ shipId: String(ship.id), skinId: String(skin.skinId) });
+        }
+      }
+    }
+    const seen = /* @__PURE__ */ new Set();
+    for (const ref of orderedRefs) {
+      const key = `${ref.shipId}\0${ref.skinId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const skin = repository.getSkin({ shipId: ref.shipId, skinId: ref.skinId });
+      if (!skin) continue;
+      const packageResource = skin.resources.find((resource) => resource.role === "installed-skin");
+      if (!packageResource?.location) continue;
+      const display = displayByKey.get(key);
+      const projection = projectSkinResources(skin, display);
+      const row = {
+        ...display,
+        shipId: String(skin.shipId),
+        skinId: String(skin.skinId),
+        displayName: display?.displayName || skin.name || `${repository.getShip(String(skin.shipId))?.name || skin.shipId} - ${skin.skinId}`,
+        folder: projection.folder || packageResource.location,
+        prefab: projection.prefab || display?.prefab,
+        mode: projection.mode || display?.mode
+      };
+      const group = groups.get(row.shipId) || [];
+      group.push(row);
+      groups.set(row.shipId, group);
+    }
+    return groups;
   }
 
   // src/viewer/catalog.ts
@@ -839,7 +878,12 @@
         this.fullDockCatalog = fullCatalog;
         this.fullDockNames = fullNames;
         if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
-        const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+        if (!this.domainRepository) {
+          const runtimeDomain2 = createRuntimeRepository({ ships: this.staticSkinCatalog || [] }, this.dockCatalog, this.spineCatalogSource || { models: [] });
+          this.domainRepository = runtimeDomain2.repository;
+          this.domainInputDiagnostics = runtimeDomain2.inputDiagnostics;
+        }
+        const grouped = repositoryDockGroups(this.domainRepository, this.dockCatalog);
         if (!grouped.size && !fullCatalog.length) {
           grid.replaceChildren();
           if (summary) summary.textContent = "No generated local Dock catalog. Prepare the local JP Dock assets first.";
@@ -964,7 +1008,7 @@
       },
       dockDecorationForShip(shipId2, skins = []) {
         const id = String(shipId2);
-        const direct = this.fullDockDecorations?.[id] || {};
+        const direct = this.fullDockDecorations?.[id] || this.dockDecorations?.[id] || {};
         if (Object.keys(direct).length) return direct;
         const model = skins.map((skin) => skin.prefab && this.spineCatalog?.get(String(skin.prefab))).find((candidate) => candidate?.jpSkins?.some((row) => String(row.shipId) === id));
         const alias = model?.jpSkins?.filter(
@@ -1174,7 +1218,10 @@
             ...projectSkinResources(domainById.get(String(skin.skinId)), skin)
           }))
         } : null;
-        const installed = (this.dockCatalog || []).filter((skin) => String(skin.shipId) === id && domainById.has(String(skin.skinId))).map((skin) => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));
+        const installed = [...repositoryDockGroups(this.domainRepository, this.dockCatalog || []).get(id) || []].map((row) => ({
+          ...row,
+          ...projectSkinResources(domainById.get(String(row.skinId)), row)
+        }));
         const installedById = new Map(installed.map((skin) => [String(skin.skinId), skin]));
         const skins = [];
         const seen = /* @__PURE__ */ new Set();

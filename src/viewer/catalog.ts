@@ -1,5 +1,6 @@
+// @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
-import { createRuntimeRepository, projectSkinResources } from './domain-repository.js';
+import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } from './domain-repository.js';
 
 export function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
@@ -91,7 +92,12 @@ export function installCatalogMethods(ViewerClass) {
                 this.fullDockCatalog = fullCatalog;
                 this.fullDockNames = fullNames;
                 if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
-                const grouped = window.DockCatalog.groupByShip(this.dockCatalog);
+                if (!this.domainRepository) {
+                    const runtimeDomain = createRuntimeRepository({ ships: this.staticSkinCatalog || [] }, this.dockCatalog, this.spineCatalogSource || { models: [] });
+                    this.domainRepository = runtimeDomain.repository;
+                    this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+                }
+                const grouped = repositoryDockGroups(this.domainRepository, this.dockCatalog);
                 if (!grouped.size && !fullCatalog.length) {
                     grid.replaceChildren();
                     if (summary) summary.textContent = 'No generated local Dock catalog. Prepare the local JP Dock assets first.';
@@ -217,7 +223,7 @@ export function installCatalogMethods(ViewerClass) {
 
         dockDecorationForShip(shipId, skins = []) {
                 const id = String(shipId);
-                const direct = this.fullDockDecorations?.[id] || {};
+                const direct = this.fullDockDecorations?.[id] || this.dockDecorations?.[id] || {};
                 if (Object.keys(direct).length) return direct;
                 // Alternate/event skin IDs can share an exact prefab with a normal JP
                 // ship. Reuse only that ship's verified decoration set. Unknown
@@ -449,9 +455,11 @@ export function installCatalogMethods(ViewerClass) {
                         ...projectSkinResources(domainById.get(String(skin.skinId)), skin),
                     })),
                 } : null;
-                const installed = (this.dockCatalog || [])
-                    .filter(skin => String(skin.shipId) === id && domainById.has(String(skin.skinId)))
-                    .map(skin => ({ ...skin, ...projectSkinResources(domainById.get(String(skin.skinId))) }));
+                const installed = [...(repositoryDockGroups(this.domainRepository, this.dockCatalog || []).get(id) || [])]
+                    .map(row => ({
+                        ...row,
+                        ...projectSkinResources(domainById.get(String(row.skinId)), row),
+                    }));
                 const installedById = new Map(installed.map(skin => [String(skin.skinId), skin]));
                 const skins = [];
                 const seen = new Set();

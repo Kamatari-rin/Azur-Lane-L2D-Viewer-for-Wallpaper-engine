@@ -27,7 +27,7 @@ async function main() {
         await page.waitForFunction(() => Boolean(window.viewerInstance?.app), null, { timeout: 15000 });
         await page.waitForFunction(() => window.viewerInstance.domainRepository?.ships.length >= 900 &&
             document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
-        const workflow = await page.evaluate(() => {
+        const workflow = await page.evaluate(async () => {
             const viewer = window.viewerInstance;
             const dual = viewer.unifiedSkinsForShip('50301').find(skin => skin.mode === 'dualform');
             if (dual) {
@@ -42,10 +42,19 @@ async function main() {
             } : null;
             viewer.setQaMode(true);
             const qaMoved = viewer.qaNavigate(1);
+            const generationBeforeRace = viewer.viewerGeneration;
+            localStorage.setItem('voiceVolume', '0.42');
+            viewer.voiceVolume = Number(localStorage.getItem('voiceVolume'));
+            const firstLoad = viewer.loadCharacter('nabulesi_3');
+            const secondLoad = viewer.loadCharacter('nabulesi_3');
+            await Promise.allSettled([firstLoad, secondLoad]);
             return {
                 dualForm,
                 qaEnabled: viewer.qaModeEnabled,
                 qaMoved,
+                voiceVolume: viewer.voiceVolume,
+                generationAdvanced: viewer.viewerGeneration > generationBeforeRace,
+                selectedCharacter: localStorage.getItem('selectedCharacter'),
             };
         });
         const result = await page.evaluate(() => ({
@@ -71,7 +80,8 @@ async function main() {
             throw new Error(`Viewer startup checks failed: ${JSON.stringify({ result, workflow, pageErrors, resourceErrors, failedRequests, catalogResponses })}`);
         }
         if (!workflow.dualForm || workflow.dualForm.sourceSkinIds.length !== 2 || workflow.dualForm.currentMode !== 'static' ||
-            !workflow.dualForm.staticView || !workflow.qaEnabled || !workflow.qaMoved) {
+            !workflow.dualForm.staticView || !workflow.qaEnabled || !workflow.qaMoved || workflow.voiceVolume !== 0.42 ||
+            !workflow.generationAdvanced || workflow.selectedCharacter !== 'nabulesi_3') {
             throw new Error(`Viewer workflow checks failed: ${JSON.stringify(workflow)}`);
         }
         console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, pageErrors, resourceErrors }));

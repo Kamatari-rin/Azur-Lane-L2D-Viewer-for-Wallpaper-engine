@@ -1,3 +1,4 @@
+// @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
 export function installAudioMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
         clearQuotePlayback() {

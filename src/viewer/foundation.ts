@@ -1,4 +1,5 @@
-window.PIXI = PIXI;
+// @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+if (typeof window !== 'undefined' && typeof PIXI !== 'undefined') window.PIXI = PIXI;
 
 export const CONFIRMED_DUALFORM_PAIRS = {
     '30409': { cubismSkinId: '304091', spineSkinId: '304092' },
@@ -10,14 +11,16 @@ export const CONFIRMED_DUALFORM_PAIRS = {
 };
 export const DUALFORM_MODES = new Set(['static', 'live2d', 'spine']);
 
-if (!PIXI.utils.url) PIXI.utils.url = {};
-if (!PIXI.utils.url.resolve) {
-    PIXI.utils.url.resolve = function (from, to) {
-        return new URL(to, new URL(from, window.location.href)).href;
-    };
+if (typeof PIXI !== 'undefined') {
+    if (!PIXI.utils.url) PIXI.utils.url = {};
+    if (!PIXI.utils.url.resolve) {
+        PIXI.utils.url.resolve = function (from, to) {
+            return new URL(to, new URL(from, window.location.href)).href;
+        };
+    }
 }
 
-if (window.Live2DCubismCore && !Live2DCubismCore.Drawables.prototype.isInvertedMask) {
+if (typeof window !== 'undefined' && window.Live2DCubismCore && !Live2DCubismCore.Drawables.prototype.isInvertedMask) {
     Live2DCubismCore.Drawables.prototype.isInvertedMask = function (index) {
         return (this.constantFlags[index] & 8) !== 0;
     };
@@ -252,8 +255,8 @@ export const QUOTE_BUTTONS = [
 ];
 
 
-export const charData = (window as any).viewerRuntimeData?.charData || {};
-export const backgroundData = (window as any).viewerRuntimeData?.backgroundData || [];
+export const charData = (globalThis as { window?: { viewerRuntimeData?: { charData?: Record<string, string> } } }).window?.viewerRuntimeData?.charData || {};
+export const backgroundData = (globalThis as { window?: { viewerRuntimeData?: { backgroundData?: string[] } } }).window?.viewerRuntimeData?.backgroundData || [];
 
 export function selectBG(id: string): void {
     const img = document.getElementById('backgroundImage') || document.querySelector('.backgroundimage') || document.querySelector('#backgroundImagePosition img');

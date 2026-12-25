@@ -65,3 +65,35 @@ test('Viewer runtime domain keeps composite identities and resolves confirmed Du
     assert.equal(liveResources.voices[0].text, 'Japanese voice line');
     assert.equal(result.repository.getResources({ shipId: '30409', skinId: '304092' }, { type: 'spine' }).length, 2);
 });
+
+test('repository-backed projection keeps static-only and dynamic-only identities separate', async () => {
+    const { createRuntimeRepository, projectSkinResources, repositoryDockGroups } = await import('../dist/viewer/viewer/domain-repository.js');
+    const result = createRuntimeRepository({
+        ships: [{ shipId: 'ship', name: 'Ship', skins: [
+            { skinId: 'static', name: 'Static', imagePath: 'static.png', imageAvailable: true },
+            { skinId: 'dynamic', name: 'Dynamic', animationPrefab: 'dynamic-model' },
+        ] }],
+    }, [{ shipId: 'ship', skinId: 'dynamic', displayName: 'Ship - Dynamic', folder: 'dynamic-folder', mode: 'live2d' }], { models: [] });
+
+    const skins = result.repository.listSkins('ship');
+    assert.deepEqual(skins.map(skin => skin.skinId), ['dynamic', 'static']);
+    assert.equal(projectSkinResources(result.repository.getSkin({ shipId: 'ship', skinId: 'static' })).imageAvailable, true);
+    assert.equal(projectSkinResources(result.repository.getSkin({ shipId: 'ship', skinId: 'dynamic' })).folder, 'dynamic-folder');
+    assert.deepEqual([...repositoryDockGroups(result.repository, [{ shipId: 'ship', skinId: 'dynamic', displayName: 'Ship - Dynamic', folder: 'dynamic-folder' }]).keys()], ['ship']);
+});
+
+test('repository retains conflicting source resources and exposes deterministic diagnostics', async () => {
+    const { createRuntimeRepository } = await import('../dist/viewer/viewer/domain-repository.js');
+    const result = createRuntimeRepository({
+        ships: [{ shipId: 'ship', skins: [{ skinId: 'skin', name: 'Static', animationPrefab: 'static-model' }] }],
+    }, [{ shipId: 'ship', skinId: 'skin', displayName: 'Dynamic', folder: 'dynamic-folder', prefab: 'dynamic-model', mode: 'live2d' }], {
+        models: [
+            { prefab: 'spine-a', folder: 'spine-a', layers: [{ skeleton: 'a.skel', atlases: ['a.atlas'] }], jpSkins: [{ shipId: 'ship', skinId: 'skin' }] },
+            { prefab: 'spine-b', folder: 'spine-b', layers: [{ skeleton: 'b.skel', atlases: ['b.atlas'] }], jpSkins: [{ shipId: 'ship', skinId: 'skin' }] },
+        ],
+    });
+    const skin = result.repository.getSkin({ shipId: 'ship', skinId: 'skin' });
+    assert.equal(skin.resources.length, 4);
+    assert.ok(result.repository.diagnostics.some(item => item.code === 'metadata-conflict'));
+    assert.ok(result.repository.diagnostics.some(item => item.code === 'resource-claim-conflict'));
+});
