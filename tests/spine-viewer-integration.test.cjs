@@ -7,8 +7,12 @@ const DockCatalog = require('../js/dock-catalog.js');
 function makeViewer(storage = new Map()) {
     const nodes = new Map([
         ['spineAnimationControl', { hidden: true }],
+        ['spineAnimationLegacyToggle', { hidden: false }],
         ['spineAnimationCheckbox', { checked: false }],
         ['spineAnimationStatus', { textContent: '' }],
+        ['spineAnimationLabel', { textContent: '' }],
+        ['dualFormModeControl', { hidden: true }],
+        ['dualFormModeSelect', { value: '' }],
     ]);
     const document = {
         getElementById: id => nodes.get(id) || { hidden: true, style: {} },
@@ -25,6 +29,7 @@ function makeViewer(storage = new Map()) {
     Object.assign(viewer, {
         dockCatalog: [],
         viewerGeneration: 0,
+        modeIntentRevision: 0,
         staticSkinCatalog: [{
             shipId: '10117',
             skins: [
@@ -40,6 +45,7 @@ function makeViewer(storage = new Map()) {
         showSpineAnimationControl(message) {
             nodes.get('spineAnimationControl').hidden = false;
             nodes.get('spineAnimationStatus').textContent = message;
+            nodes.get('spineAnimationLegacyToggle').hidden = this.currentDualFormMode !== null && this.currentDualFormMode !== undefined;
         },
         stopSpinePainting() {},
         setSpineAnimationEnabled(enabled) { this.startedWith = enabled; },
@@ -183,6 +189,150 @@ test('the pilot Cubism skins use the same catalog driven Static / Dynamic rule',
         assert.equal(row.staticAvailable, true);
         assert.equal(row.dynamicAvailable, true);
     }
+});
+
+test('six confirmed DualForm pairs merge into one row and retain both source skin IDs', () => {
+    const { viewer } = makeViewer();
+    const pairs = [
+        ['30409', '304091', '304092'], ['50301', '503011', '503012'],
+        ['70502', '705022', '705023'], ['80110', '801101', '801102'],
+        ['90107', '901073', '901074'], ['49902', '499023', '499024'],
+    ];
+    viewer.staticSkinCatalog = pairs.map(([shipId, cubismSkinId, spineSkinId]) => ({
+        shipId,
+        skins: [
+            { skinId: cubismSkinId, name: 'DualForm', imageAvailable: true,
+                imagePath: `assets/${cubismSkinId}.png`, voices: [{ key: 'main_1', text: 'Cubism' }] },
+            { skinId: spineSkinId, name: 'DualForm', imageAvailable: true,
+                imagePath: `assets/${spineSkinId}.png`, voices: [{ key: 'main_2', text: 'Spine' }] },
+        ],
+    }));
+    viewer.dockCatalog = pairs.flatMap(([shipId, cubismSkinId, spineSkinId]) => [
+        { shipId, skinId: cubismSkinId, displayName: 'Cubism', folder: `cubism_${cubismSkinId}` },
+        { shipId, skinId: spineSkinId, displayName: 'Spine', folder: `spine-painting/spine_${spineSkinId}`, mode: 'spine', prefab: `spine_${spineSkinId}` },
+    ]);
+    for (const [shipId, cubismSkinId, spineSkinId] of pairs) {
+        const rows = viewer.unifiedSkinsForShip(shipId);
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].skinId, cubismSkinId);
+        assert.deepEqual(Array.from(rows[0].sourceSkinIds), [cubismSkinId, spineSkinId]);
+        assert.equal(rows[0].mode, 'dualform');
+        assert.deepEqual(Array.from(rows[0].modes), ['static', 'live2d', 'spine']);
+        assert.deepEqual(Array.from(rows[0].voices, voice => voice.key), ['main_1', 'main_2']);
+    }
+});
+
+test('unconfirmed 399062 and 399063 remain separate rows', () => {
+    const { viewer } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '39906', skins: [
+        { skinId: '399062', name: 'Candidate', imageAvailable: true, imagePath: 'assets/399062.png', voices: [] },
+        { skinId: '399063', name: 'Candidate', imageAvailable: true, imagePath: 'assets/399063.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '39906', skinId: '399062', displayName: 'Candidate Cubism', folder: 'candidate_cubism' },
+        { shipId: '39906', skinId: '399063', displayName: 'Candidate Spine', folder: 'spine-painting/candidate', mode: 'spine', prefab: 'candidate' },
+    ];
+    assert.deepEqual(Array.from(viewer.unifiedSkinsForShip('39906'), row => row.skinId), ['399062', '399063']);
+});
+
+test('DualForm mode selection accepts an old source skin ID and preserves the canonical preference key', async () => {
+    const { viewer, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    const transitions = [];
+    viewer.stopSpinePainting = () => {};
+    viewer.loadStaticShipSkin = (_ship, skin) => transitions.push(['static', skin.skinId]);
+    viewer.loadCharacter = folder => { transitions.push(['live2d', folder]); return Promise.resolve(); };
+    viewer.setSpineAnimationEnabled = enabled => transitions.push(['spine', enabled]);
+    assert.equal(viewer.selectUnifiedSkin('50301', '503012'), true);
+    assert.equal(viewer.currentUnifiedSkinId, '503011');
+    viewer.selectDualFormMode('static');
+    assert.equal(viewer.selectDualFormMode('live2d'), true);
+    viewer.selectDualFormMode('spine');
+    await Promise.resolve();
+    assert.deepEqual(transitions, [
+        ['live2d', 'chien_wu'], ['static', '503011'], ['live2d', 'chien_wu'], ['static', '503011'], ['spine', true],
+    ]);
+    assert.equal(storage.get('dualFormMode_50301_503011'), 'spine');
+    assert.equal(viewer.currentUnifiedSkinId, '503011');
+});
+
+test('DualForm selector is the only mode control across Static, Live2D, Spine and Static', () => {
+    const { viewer, nodes } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    viewer.loadStaticShipSkin = () => {};
+    viewer.loadCharacter = () => Promise.resolve();
+    viewer.setSpineAnimationEnabled = () => {};
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    for (const mode of ['static', 'live2d', 'spine', 'static']) {
+        viewer.selectDualFormMode(mode);
+        assert.equal(nodes.get('dualFormModeSelect').value, mode);
+        assert.equal(nodes.get('spineAnimationLegacyToggle').hidden, true, mode);
+        assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
+    }
+});
+
+test('DualForm Live2D failure falls back to Static and synchronizes preference', async () => {
+    const { viewer, nodes, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    const transitions = [];
+    viewer.loadCharacter = () => Promise.reject(new Error('missing model'));
+    viewer.loadStaticShipSkin = (_ship, skin) => transitions.push(['static', skin.skinId]);
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    assert.equal(viewer.selectDualFormMode('live2d'), true);
+    await Promise.resolve(); await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(viewer.currentDualFormMode, 'static');
+    assert.equal(storage.get('dualFormMode_50301_503011'), 'static');
+    assert.equal(nodes.get('dualFormModeSelect').value, 'static');
+    assert.deepEqual(transitions, [['static', '503011']]);
+});
+
+test('stale Live2D failure cannot override a newer Static selection', async () => {
+    const { viewer, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    let rejectLive2d;
+    const transitions = [];
+    viewer.loadCharacter = () => new Promise((_resolve, reject) => { rejectLive2d = reject; });
+    viewer.loadStaticShipSkin = (_ship, skin) => transitions.push(['static', skin.skinId]);
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    viewer.selectDualFormMode('live2d');
+    viewer.selectDualFormMode('static');
+    rejectLive2d(new Error('late failure'));
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(viewer.currentDualFormMode, 'static');
+    assert.equal(storage.get('dualFormMode_50301_503011'), 'static');
+    assert.deepEqual(transitions, [['static', '503011']]);
 });
 
 test('a rapid Dynamic to Static switch invalidates the stale Dynamic completion', async () => {

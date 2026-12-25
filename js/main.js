@@ -1,5 +1,15 @@
 window.PIXI = PIXI;
 
+const CONFIRMED_DUALFORM_PAIRS = {
+    '30409': { cubismSkinId: '304091', spineSkinId: '304092' },
+    '50301': { cubismSkinId: '503011', spineSkinId: '503012' },
+    '70502': { cubismSkinId: '705022', spineSkinId: '705023' },
+    '80110': { cubismSkinId: '801101', spineSkinId: '801102' },
+    '90107': { cubismSkinId: '901073', spineSkinId: '901074' },
+    '49902': { cubismSkinId: '499023', spineSkinId: '499024' },
+};
+const DUALFORM_MODES = new Set(['static', 'live2d', 'spine']);
+
 if (!PIXI.utils.url) PIXI.utils.url = {};
 if (!PIXI.utils.url.resolve) {
     PIXI.utils.url.resolve = function (from, to) {
@@ -387,6 +397,9 @@ class Viewer {
                 this.setSpineAnimationEnabled(spineAnimationCheckbox.checked);
             });
         }
+        document.getElementById('dualFormModeSelect')?.addEventListener('change', event => {
+            this.selectDualFormMode(event.target.value);
+        });
 
         const qaCheckbox = document.getElementById('qaModeCheckbox');
         if (qaCheckbox) {
@@ -1073,6 +1086,7 @@ class Viewer {
         const assign = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value || '—'; };
         assign('qaCurrentShipId', index >= 0 ? String(this.currentViewerShipId) : '—');
         assign('qaCurrentSkinId', skin?.skinId || '—');
+        assign('qaCurrentSourceSkinIds', skin?.sourceSkinIds?.join(', ') || skin?.skinId || '—');
         assign('qaCurrentPrefab', skin?.prefab || '—');
         assign('qaCurrentMode', skin?.mode || (index >= 0 ? 'unprepared' : '—'));
         if (exportButton) exportButton.hidden = !enabled || reports.length === 0;
@@ -1158,6 +1172,8 @@ class Viewer {
             shipId: reference.shipId,
             shipName: this.fullDockNames?.[id] || this.dockNames?.[id] || skin?.displayName || id || null,
             skinId: reference.skinId,
+            ...(skin?.dualForm ? { sourceSkinIds: reference.sourceSkinIds } : {}),
+            ...(skin?.dualForm ? { cubismSkinId: reference.cubismSkinId, spineSkinId: reference.spineSkinId } : {}),
             skinName: skin?.displayName || null,
             prefab: reference.prefab,
             mode: reference.mode,
@@ -1180,12 +1196,17 @@ class Viewer {
             String(item.skinId) === String(this.currentUnifiedSkinId || '')
         ) || null;
         const skinId = skin?.skinId || null;
+        const sourceSkinIds = skin?.sourceSkinIds || (skinId ? [skinId] : []);
+        const sourceDetail = skin?.dualForm ? ` sourceSkinIds=${sourceSkinIds.join(',')}` : '';
         return {
             shipId: shipId || null,
             skinId,
+            sourceSkinIds,
+            cubismSkinId: skin?.cubismSkinId || null,
+            spineSkinId: skin?.spineSkinId || null,
             prefab: skin?.prefab || null,
             mode: skin?.mode || (shipId ? 'unprepared' : null),
-            reference: `shipId=${shipId || '?'} skinId=${skinId || '?'} prefab=${skin?.prefab || '?'} type=${skin?.mode || (shipId ? 'unprepared' : '?')}`,
+            reference: `shipId=${shipId || '?'} skinId=${skinId || '?'}${sourceDetail} prefab=${skin?.prefab || '?'} type=${skin?.mode || (shipId ? 'unprepared' : '?')}`,
         };
     }
 
@@ -1313,12 +1334,14 @@ class Viewer {
             choice.dataset.skinId = skin.skinId;
             choice.setAttribute('aria-current', String(skin.skinId === activeId));
             choice.textContent = skin.displayName;
-            if (skin.mode === 'live2d' || skin.mode === 'dual') {
+            if (skin.mode === 'live2d' || skin.mode === 'dual' || skin.mode === 'dualform') {
                 const badge = document.createElement('span');
                 badge.className = 'viewer-skin-badge';
-                badge.textContent = skin.mode === 'dual'
+                badge.textContent = skin.mode === 'dualform'
+                    ? ' Static / Live2D / Spine'
+                    : (skin.mode === 'dual'
                     ? (skin.staticAvailable ? ' Static / Dynamic' : ' Live2D / Dynamic')
-                    : ' Live2D';
+                    : ' Live2D');
                 choice.appendChild(badge);
             }
             choice.addEventListener('click', () => {
@@ -1328,7 +1351,8 @@ class Viewer {
             const setDefault = document.createElement('button');
             setDefault.type = 'button';
             setDefault.className = 'viewer-skin-default';
-            const isDefault = localStorage.getItem('viewerDefaultSkin_' + shipId) === skin.skinId;
+            const savedDefault = localStorage.getItem('viewerDefaultSkin_' + shipId);
+            const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
             setDefault.setAttribute('aria-pressed', String(isDefault));
             setDefault.textContent = isDefault ? '★' : '☆';
             setDefault.title = 'Use as default for this ship · ' + skin.displayName;
@@ -1351,8 +1375,51 @@ class Viewer {
         const installedById = new Map(installed.map(skin => [String(skin.skinId), skin]));
         const skins = [];
         const seen = new Set();
+        const dualPair = CONFIRMED_DUALFORM_PAIRS[id];
+        const preparedById = new Map((prepared?.skins || []).map(skin => [String(skin.skinId), skin]));
+        const cubismSkin = dualPair && preparedById.get(dualPair.cubismSkinId);
+        const spineSkin = dualPair && preparedById.get(dualPair.spineSkinId);
+        const cubismLive = dualPair && installedById.get(dualPair.cubismSkinId);
+        const spineLive = dualPair && installedById.get(dualPair.spineSkinId);
+        if (dualPair && cubismSkin && spineSkin &&
+            cubismLive?.mode !== 'spine' && cubismLive?.folder &&
+            spineLive?.mode === 'spine' && spineLive?.folder) {
+            const cubismVoices = this.staticQuotes(prepared, cubismSkin);
+            const voiceKeys = new Set(cubismVoices.map(voice => voice.key));
+            const voices = cubismVoices.concat(this.staticQuotes(prepared, spineSkin)
+                .filter(voice => !voiceKeys.has(voice.key)));
+            seen.add(dualPair.cubismSkinId);
+            seen.add(dualPair.spineSkinId);
+            skins.push({
+                shipId: id,
+                skinId: dualPair.cubismSkinId,
+                sourceSkinIds: [dualPair.cubismSkinId, dualPair.spineSkinId],
+                cubismSkinId: dualPair.cubismSkinId,
+                spineSkinId: dualPair.spineSkinId,
+                displayName: (typeof cubismSkin.name === 'string' && !cubismSkin.name.includes('?')) ?
+                    cubismSkin.name : (this.fullDockNames?.[id] || id),
+                mode: 'dualform',
+                dualForm: true,
+                dualFormMode: this.dualFormModeForSkin(id, dualPair.cubismSkinId),
+                modes: ['static', 'live2d', 'spine'],
+                folder: cubismLive.folder,
+                prefab: cubismLive.prefab || cubismSkin.animationPrefab || null,
+                spineFolder: spineLive.folder,
+                spinePrefab: spineLive.prefab || spineLive.folder.split('/').pop(),
+                painting: cubismSkin.painting || null,
+                imagePath: cubismSkin.imagePath || null,
+                imageAvailable: cubismSkin.imageAvailable === true,
+                dockPortraitPath: cubismSkin.dockPortraitPath || null,
+                dockPortraitAvailable: cubismSkin.dockPortraitAvailable === true,
+                staticAvailable: cubismSkin.imageAvailable === true && Boolean(cubismSkin.imagePath),
+                dynamicAvailable: true,
+                isDefault: cubismSkin.isDefault === true,
+                voices,
+            });
+        }
         for (const skin of prepared?.skins || []) {
             const key = String(skin.skinId);
+            if (seen.has(key)) continue;
             const live = installedById.get(key);
             const staticAvailable = skin.imageAvailable === true && Boolean(skin.imagePath);
             const dynamicAvailable = Boolean(live && live.mode !== 'spine' && live.folder);
@@ -1360,6 +1427,7 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
+                sourceSkinIds: [key],
                 displayName: (typeof skin.name === 'string' && !skin.name.includes('?')) ?
                     skin.name : (this.fullDockNames?.[id] || skin.name || id),
                 mode: live?.mode === 'spine' || (key === '131172' && id === '10117') ? 'spine' :
@@ -1385,6 +1453,7 @@ class Viewer {
             skins.push({
                 shipId: id,
                 skinId: key,
+                sourceSkinIds: [key],
                 displayName: (typeof skin.displayName === 'string' && !skin.displayName.includes('?')) ?
                     skin.displayName : (this.fullDockNames?.[id] || skin.displayName || id),
                 mode: skin.mode === 'spine' ? 'spine' :
@@ -1401,11 +1470,21 @@ class Viewer {
         return skins;
     }
 
+    dualFormModeForSkin(shipId, skinId) {
+        const key = `dualFormMode_${String(shipId)}_${String(skinId)}`;
+        const saved = localStorage.getItem(key);
+        if (DUALFORM_MODES.has(saved)) return saved;
+        if (localStorage.getItem('spineAnimationEnabled_' + String(CONFIRMED_DUALFORM_PAIRS[String(shipId)]?.spineSkinId || '')) === 'true') {
+            return 'spine';
+        }
+        return localStorage.getItem('spineAnimationEnabled_' + String(skinId)) === 'false' ? 'static' : 'live2d';
+    }
+
     openDockShip(shipId) {
         const id = String(shipId);
         const skins = this.unifiedSkinsForShip(id);
         const saved = localStorage.getItem('viewerDefaultSkin_' + id);
-        const skin = skins.find(item => item.skinId === saved) ||
+        const skin = skins.find(item => item.skinId === saved || item.sourceSkinIds?.includes(saved)) ||
             skins.find(item => item.isDefault) || skins[0];
         if (skin) {
             this.selectUnifiedSkin(id, skin.skinId);
@@ -1418,12 +1497,22 @@ class Viewer {
         this.viewerGeneration += 1;
         const modeIntentRevision = ++this.modeIntentRevision;
         const id = String(shipId);
-        const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(skinId));
+        const skin = this.unifiedSkinsForShip(id).find(item =>
+            item.skinId === String(skinId) || item.sourceSkinIds?.includes(String(skinId)));
         if (!skin) return false;
         this.currentUnifiedSkinId = skin.skinId;
         this.currentViewerShipId = id;
         this.stopSpinePainting();
         const animationControl = document.getElementById('spineAnimationControl');
+        if (animationControl) animationControl.hidden = !['spine', 'dual', 'dualform'].includes(skin.mode);
+        const dualFormModeControl = document.getElementById('dualFormModeControl');
+        if (dualFormModeControl) dualFormModeControl.hidden = skin.mode !== 'dualform';
+        if (skin.mode !== 'dualform') this.currentDualFormMode = null;
+        if (skin.mode === 'dualform') {
+            this.selectDualFormMode(skin.dualFormMode);
+            this.updateQaControls();
+            return true;
+        }
         if (animationControl) animationControl.hidden = skin.mode !== 'spine' && skin.mode !== 'dual';
         if (skin.mode === 'live2d' && skin.folder) {
             this.currentStaticSkin = null;
@@ -1505,13 +1594,80 @@ class Viewer {
         return true;
     }
 
+    selectDualFormMode(mode) {
+        const id = String(this.currentViewerShipId || '');
+        const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || ''));
+        if (!skin || skin.mode !== 'dualform' || !DUALFORM_MODES.has(mode)) return false;
+        const revision = ++this.modeIntentRevision;
+        ++this.viewerGeneration;
+        this.currentDualFormMode = mode;
+        localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, mode);
+        this.stopSpinePainting();
+        const modeControl = document.getElementById('dualFormModeControl');
+        const modeSelect = document.getElementById('dualFormModeSelect');
+        if (modeControl) modeControl.hidden = false;
+        if (modeSelect) modeSelect.value = mode;
+        this.showSpineAnimationControl('', 'Static / Live2D / Spine');
+        if (mode === 'static') {
+            this.loadStaticShipSkin(id, skin);
+            this.showSpineAnimationControl('', 'Static / Live2D / Spine');
+            return true;
+        }
+        if (mode === 'live2d') {
+            this.currentStaticSkin = null;
+            document.body.classList.remove('static-viewer-mode');
+            document.getElementById('staticViewerPainting').hidden = true;
+            document.getElementById('staticViewerNotice').hidden = true;
+            document.querySelector('.Canvas').style.visibility = 'visible';
+            const isCurrent = () => this.modeIntentRevision === revision &&
+                this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId &&
+                this.currentDualFormMode === mode;
+            const fallbackToStatic = () => {
+                if (!isCurrent()) return;
+                this.currentDualFormMode = 'static';
+                localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, 'static');
+                const currentSelect = document.getElementById('dualFormModeSelect');
+                if (currentSelect) currentSelect.value = 'static';
+                this.setDualFormLegacyCheckboxHidden(true);
+                this.loadStaticShipSkin(id, skin);
+                this.showSpineAnimationControl('Live2D unavailable. Showing Static.', 'Static / Live2D / Spine');
+            };
+            let loadResult;
+            try {
+                loadResult = this.loadCharacter(skin.folder);
+            } catch (_) {
+                fallbackToStatic();
+                return true;
+            }
+            Promise.resolve(loadResult).then(() => {
+                if (isCurrent()) this.showSpineAnimationControl('', 'Static / Live2D / Spine');
+            }).catch(() => fallbackToStatic());
+            return true;
+        }
+        this.loadStaticShipSkin(id, skin);
+        this.currentDualFormMode = 'spine';
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (checkbox) checkbox.checked = false;
+        this.setSpineAnimationEnabled(true, { persist: false, dualForm: true, revision });
+        return true;
+    }
+
     showSpineAnimationControl(message = '', label = 'Animation') {
         const control = document.getElementById('spineAnimationControl');
         const status = document.getElementById('spineAnimationStatus');
         const labelNode = document.getElementById('spineAnimationLabel');
+        const legacyToggle = document.getElementById('spineAnimationLegacyToggle');
         if (control) control.hidden = false;
         if (status) status.textContent = message;
         if (labelNode) labelNode.textContent = label;
+        if (legacyToggle) legacyToggle.hidden = this.currentDualFormMode !== null && this.currentDualFormMode !== undefined;
+    }
+
+    setDualFormLegacyCheckboxHidden(hidden) {
+        const legacyToggle = document.getElementById('spineAnimationLegacyToggle');
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (legacyToggle) legacyToggle.hidden = Boolean(hidden);
+        if (hidden && checkbox) checkbox.checked = false;
     }
 
     stopSpinePainting() {
@@ -1522,6 +1678,7 @@ class Viewer {
         this.spinePaintingEnabled = false;
         const checkbox = document.getElementById('spineAnimationCheckbox');
         if (checkbox) checkbox.checked = false;
+        this.setDualFormLegacyCheckboxHidden(this.currentDualFormMode !== null && this.currentDualFormMode !== undefined);
         const canvas = this.app?.view;
         if (canvas) canvas.style.visibility = '';
         const control = document.getElementById('spineAnimationControl');
@@ -1546,16 +1703,19 @@ class Viewer {
         const isStaticDynamic = selectedSkin?.staticAvailable === true &&
             selectedSkin.dynamicAvailable === true && selectedSkin.mode === 'dual' &&
             Boolean(selectedSkin.folder) && !isGoldenHindDual;
-        const isImportedSpine = selectedSkin?.mode === 'spine' && selectedSkin.prefab;
+        const isDualFormSpine = selectedSkin?.mode === 'dualform' &&
+            this.currentDualFormMode === 'spine' && Boolean(selectedSkin.spinePrefab);
+        const isImportedSpine = (selectedSkin?.mode === 'spine' && selectedSkin.prefab) || isDualFormSpine;
         const checkbox = document.getElementById('spineAnimationCheckbox');
         if (!isLaffeySpine && !isGoldenHindDual && !isImportedSpine && !isStaticDynamic) {
             if (checkbox) checkbox.checked = false;
             return;
         }
         const on = Boolean(enabled);
-        if (checkbox) checkbox.checked = on;
+        if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
         if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
-        const controlLabel = isStaticDynamic ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation');
+        const controlLabel = isDualFormSpine ? 'Static / Live2D / Spine' :
+            (isStaticDynamic ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation'));
         this.showSpineAnimationControl(on ? (isStaticDynamic ? 'Loading local Dynamic model…' : 'Loading local Spine animation…') : '', controlLabel);
         this.spinePaintingEnabled = on;
         if (isStaticDynamic) {
@@ -1633,7 +1793,7 @@ class Viewer {
             if (checkbox) checkbox.checked = true;
             document.body.classList.remove('static-viewer-mode');
         }
-        const importedPackage = isImportedSpine ? this.spineCatalog?.get(String(selectedSkin.prefab)) : null;
+        const importedPackage = isImportedSpine ? this.spineCatalog?.get(String(isDualFormSpine ? selectedSkin.spinePrefab : selectedSkin.prefab)) : null;
         if (isImportedSpine && !importedPackage) {
             this.fallbackSpinePainting('Spine package catalog is unavailable.');
             return;

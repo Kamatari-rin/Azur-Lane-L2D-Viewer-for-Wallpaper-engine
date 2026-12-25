@@ -779,10 +779,17 @@
                 <label class="switch"><input type="checkbox" id="showSubtitlesCheckbox" checked><span class="slider"></span></label>
             </div>
             <div id="spineAnimationControl" hidden>
-                <div class="toggle-item">
+                <div id="spineAnimationLegacyToggle" class="toggle-item">
                     <span id="spineAnimationLabel">Animation</span>
                     <label class="switch"><input type="checkbox" id="spineAnimationCheckbox"><span class="slider"></span></label>
                 </div>
+                <label id="dualFormModeControl" hidden>Mode
+                    <select id="dualFormModeSelect">
+                        <option value="static">Static</option>
+                        <option value="live2d">Live2D</option>
+                        <option value="spine">Spine</option>
+                    </select>
+                </label>
                 <span id="spineAnimationStatus" role="status"></span>
             </div>
         <div id="viewerModelSettings">
@@ -849,6 +856,7 @@
                 <div id="qaCurrentReference" class="qa-current-reference" hidden>
                     <div>shipId <code id="qaCurrentShipId">—</code></div>
                     <div>skinId <code id="qaCurrentSkinId">—</code></div>
+                    <div>source skinIds <code id="qaCurrentSourceSkinIds">—</code></div>
                     <div>prefab <code id="qaCurrentPrefab">—</code></div>
                     <div>type <code id="qaCurrentMode">—</code></div>
                     <div class="qa-copy-buttons">
