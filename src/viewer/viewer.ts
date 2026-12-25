@@ -1,0 +1,447 @@
+import { installCatalogMethods } from './catalog.js';
+import { installModesMethods } from './modes.js';
+import { installSelectorMethods } from './selector.js';
+import { installAudioMethods } from './audio.js';
+import { installInteractionMethods } from './interaction.js';
+import { charData } from './foundation.js';
+
+export class Viewer {
+    [key: string]: any;
+
+    constructor() {
+            this.canvas = document.querySelector(".Canvas");
+            this.selectCharacter = document.querySelector(".selectCharacter");
+            this.selectAnimation = document.querySelector(".selectAnimation");
+            this.currentSubtitles = {};
+            this.currentCharFolder = "";
+            this.dockCatalog = [];
+            this.dockNames = {};
+            this.dockDecorations = null;
+            this.fullDockDecorations = {};
+            this.dockShipMeta = {};
+            this.localVoiceMode = false;
+            this.localVoiceMetadata = null;
+            this.controllerActionChangeVersion = 0;
+            this.voiceIndex = {};
+            this.currentAudio = null;
+            this.model = null;
+            this.spinePainting = null;
+            this.spinePaintingEnabled = false;
+            this.viewerGeneration = 0;
+            this.modeIntentRevision = 0;
+            this.qaModeEnabled = localStorage.getItem('qaModeEnabled') === 'true';
+            this.qaShipIndex = 0;
+            this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
+    		this.focusTarget = { x: 0, y: 0 };
+            this.focusCurrent = { x: 0, y: 0 };
+            this.focusVelocity = { x: 0, y: 0 };
+    
+    
+            this.initUI();
+            this.buildCharacterList();
+            this.buildDockCatalog();
+            this.buildQuotesGrid();
+    
+            this.app = new PIXI.Application({
+                backgroundColor: 0x11151c,
+                backgroundAlpha: 0,
+                resizeTo: window,
+                antialias: true,
+                stencil: true,
+                premultipliedAlpha: false
+            });
+            this.app.stop();
+            this.canvas.innerHTML = "";
+            this.canvas.appendChild(this.app.view);
+            window.app = this.app;
+    
+            window.onresize = () => {
+                this.app.renderer.resize(window.innerWidth, window.innerHeight);
+                this.applyModelTransform();
+            };
+    
+            this.bindCanvasInteractions();
+            const dockBack = document.getElementById('dockBackBtn');
+            if (dockBack) dockBack.addEventListener('click', () => this.showDock());
+            if (typeof charData !== 'undefined') {
+                const charValues = Object.values(charData);
+                const savedChar = localStorage.getItem('selectedCharacter');
+                // Dock is the initial screen. A model loads only after a ship is selected.
+            }
+        }
+    
+    applyModelTransform() {
+            if (!this.model) return;
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+            const charKey = this.currentCharFolder || "default";
+    
+            const designHeight = 1080;
+            const screenRatio = height / designHeight;
+    
+            const core = this.model.internalModel && this.model.internalModel.coreModel;
+            const ppu = (this.model.internalModel && this.model.internalModel.pixelsPerUnit)
+                || (core && core._model && core._model.canvasinfo && core._model.canvasinfo.PixelsPerUnit)
+                || 100;
+    
+            const entry = this.currentStates || {};
+            const rawOffset = Array.isArray(entry.offset) ? entry.offset :[0, 0];
+            const rawScale = (typeof entry.scale === 'number' && entry.scale > 0) ? entry.scale : 50;
+            const newMainOffset = Array.isArray(entry.newMainOffset) ? entry.newMainOffset : [0, -10];
+            const newMainScale = (typeof entry.newMainScale === 'number') ? entry.newMainScale : 1;
+    
+            const l = newMainScale * 1.5;
+            const officialScale = (rawScale * l / Math.max(ppu, 1)) * screenRatio;
+    
+            const hX = newMainOffset[0] + l * (Number(rawOffset[0]) || 0);
+            const hY = newMainOffset[1] + l * (Number(rawOffset[1]) || 0);
+            const officialPosX = (width / 2) + (hX * screenRatio);
+            const officialPosY = (height / 2) - (hY * screenRatio);
+    
+            const savedPct = parseFloat(localStorage.getItem('modelSizePct_' + charKey));
+            const pct = (!isNaN(savedPct) && savedPct > 0) ? savedPct : 100;
+            const finalScale = officialScale * (pct / 100);
+    
+            const sizeSlider = document.getElementById('modelSizeSlider');
+            const sizeVal = document.getElementById('modelSizeVal');
+            if (sizeSlider) sizeSlider.value = Math.round(pct);
+            if (sizeVal) sizeVal.textContent = Math.round(pct);
+    
+            this.model.anchor.set(0.5, 0.5);
+            this.model.scale.set(finalScale, finalScale);
+    
+            const manualOffsetX = parseFloat(localStorage.getItem('modelOffsetX_' + charKey) || 0);
+            const manualOffsetY = parseFloat(localStorage.getItem('modelOffsetY_' + charKey) || 0);
+            this.model.position.set(officialPosX + manualOffsetX, officialPosY + manualOffsetY);
+        }
+    
+    resetView() {
+            const charKey = this.currentCharFolder || "default";
+            localStorage.removeItem('modelSizePct_' + charKey);
+            localStorage.removeItem('modelOffsetX_' + charKey);
+            localStorage.removeItem('modelOffsetY_' + charKey);
+            this.applyModelTransform();
+        }
+    
+    async resetPose() {
+            if (!this.model) return;
+            this.paramOverrides = {};
+    
+            this.stopCurrentAudio();
+            this.clearQuotePlayback();
+            const subBox = document.getElementById("l2d-subtitle");
+            if (subBox) subBox.style.opacity = "0";
+    
+            if (this.nagamiController) {
+                await this.nagamiController.resetInteractions();
+                return;
+            }
+    
+            const defs = this.model.internalModel.motionManager.definitions || {};
+            const baseIdle = Object.keys(defs).find(k => k.toLowerCase() === 'idle') || 'idle';
+            this.model.internalModel.motionManager.groups.idle = baseIdle;
+            this.startAnimation(baseIdle);
+        }
+    
+    initUI() {
+            const spineAnimationCheckbox = document.getElementById('spineAnimationCheckbox');
+            if (spineAnimationCheckbox) {
+                spineAnimationCheckbox.addEventListener('change', () => {
+                    this.setSpineAnimationEnabled(spineAnimationCheckbox.checked);
+                });
+            }
+            document.getElementById('dualFormModeSelect')?.addEventListener('change', event => {
+                this.selectDualFormMode(event.target.value);
+            });
+    
+            const qaCheckbox = document.getElementById('qaModeCheckbox');
+            if (qaCheckbox) {
+                qaCheckbox.checked = this.qaModeEnabled;
+                qaCheckbox.addEventListener('change', () => this.setQaMode(qaCheckbox.checked));
+            }
+            document.getElementById('qaPreviousButton')?.addEventListener('click', () => this.qaNavigate(-1));
+            document.getElementById('qaNextButton')?.addEventListener('click', () => this.qaNavigate(1));
+            document.getElementById('qaReportButton')?.addEventListener('click', () => this.toggleQaReportForm(true));
+            document.getElementById('qaCancelReportButton')?.addEventListener('click', () => this.toggleQaReportForm(false));
+            document.getElementById('qaSaveReportButton')?.addEventListener('click', () => this.saveQaReport());
+            document.getElementById('qaExportReportsButton')?.addEventListener('click', () => this.exportQaReports());
+            document.getElementById('qaCopyShipId')?.addEventListener('click', () => this.copyQaValue('shipId'));
+            document.getElementById('qaCopySkinId')?.addEventListener('click', () => this.copyQaValue('skinId'));
+            document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));
+            document.addEventListener('keydown', event => this.handleQaKeydown(event));
+            this.updateQaControls();
+    		const lookCb = document.getElementById('lookAtPointerCheckbox');
+    		if (lookCb) {
+    			lookCb.addEventListener('change', () => {
+    				if (!lookCb.checked) {
+    					this.focusTarget = { x: 0, y: 0 };
+    				}
+    				if (this.nagamiController) {
+    					this.nagamiController.setFocusEnabled(lookCb.checked);
+    				}
+    			});
+    		}
+            this.initSkinRail();
+            const toggleBtn = document.getElementById('toggleSidebarBtn');
+            const sidebar = document.getElementById('sidebar');
+            if (toggleBtn && sidebar && !this.sidebarToggleInitialized) {
+                this.sidebarToggleInitialized = true;
+                toggleBtn.addEventListener('click', () => {
+                    sidebar.classList.toggle('collapsed');
+                });
+            }
+    
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+                    btn.classList.add('active');
+                    const targetPane = document.getElementById(btn.dataset.tab);
+                    if (targetPane) targetPane.classList.add('active');
+                });
+            });
+    
+            const charModal = document.getElementById('charModal');
+            const openBtn = document.getElementById('openCharModalBtn');
+            const closeBtn = document.getElementById('closeCharModalBtn');
+            const searchInput = document.getElementById('charSearchInput');
+    
+            if (openBtn && charModal) {
+                openBtn.addEventListener('click', () => {
+                    this.filterCharacterListForCurrentShip();
+                    charModal.classList.add('open');
+                    if (searchInput) {
+                        searchInput.value = '';
+                        searchInput.dispatchEvent(new Event('input'));
+                    }
+                });
+            }
+            if (closeBtn && charModal) {
+                closeBtn.addEventListener('click', () => charModal.classList.remove('open'));
+            }
+            if (charModal) {
+                charModal.addEventListener('click', (e) => {
+                    if (e.target === charModal) charModal.classList.remove('open');
+                });
+            }
+    
+            const alphaBar = document.getElementById('alphaFilterBar');
+            if (alphaBar) {
+                const letters = ['ALL', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '#'];
+                alphaBar.innerHTML = '';
+                letters.forEach(char => {
+                    const btn = document.createElement('button');
+                    btn.textContent = char;
+                    Object.assign(btn.style, {
+                        background: char === 'ALL' ? '#26a9e0' : '#222632',
+                        color: char === 'ALL' ? '#0b131e' : '#e2e8f0',
+                        border: '1px solid #32384a',
+                        borderRadius: '4px',
+                        padding: '4px 8px',
+                        fontSize: '12px',
+                        fontWeight: '700',
+                        cursor: 'pointer'
+                    });
+                    btn.addEventListener('click', () => {
+                        Array.from(alphaBar.children).forEach(b => {
+                            b.style.background = '#222632';
+                            b.style.color = '#e2e8f0';
+                        });
+                        btn.style.background = '#26a9e0';
+                        btn.style.color = '#0b131e';
+    
+    					document.querySelectorAll('.selectCharacter .skin-card-wrap').forEach(cardWrap => {
+    						const firstChar = (cardWrap.dataset.ship || '').trim().charAt(0).toUpperCase();
+    						if (char === 'ALL') {
+    							cardWrap.style.display = 'flex';
+    						} else if (char === '#') {
+    							cardWrap.style.display = !/[A-Z]/.test(firstChar) ? 'flex' : 'none';
+    						} else {
+    							cardWrap.style.display = (firstChar === char) ? 'flex' : 'none';
+    						}
+    					});
+                    });
+                    alphaBar.appendChild(btn);
+                });
+            }
+            const volSlider = document.getElementById('voiceVolumeSlider');
+            const volVal = document.getElementById('voiceVolumeVal');
+            if (volSlider && volVal) {
+                const initVol = Math.round(this.voiceVolume * 100);
+                volSlider.value = initVol;
+                volVal.textContent = initVol;
+                volSlider.addEventListener('input', (e) => {
+                    const val = e.target.value;
+                    volVal.textContent = val;
+                    this.voiceVolume = val / 100;
+                    localStorage.setItem('voiceVolume', this.voiceVolume);
+                    if (this.currentAudio) this.currentAudio.volume = this.voiceVolume;
+                });
+            }
+    
+            const sizeSlider = document.getElementById('modelSizeSlider');
+            const sizeVal = document.getElementById('modelSizeVal');
+            if (sizeSlider && sizeVal) {
+                sizeSlider.addEventListener('input', (e) => {
+                    const pct = Math.max(20, parseFloat(e.target.value));
+                    sizeVal.textContent = Math.round(pct);
+                    const charKey = this.currentCharFolder || "default";
+                    localStorage.setItem('modelSizePct_' + charKey, pct);
+                    this.applyModelTransform();
+                });
+            }
+    
+            const bgImg = document.getElementById('backgroundImage');
+            const bgSlider = document.getElementById('backgroundSizeSlider');
+            const bgVal = document.getElementById('bgSizeVal');
+            const initBgSize = parseFloat(localStorage.getItem('backgroundSize') ?? 100);
+    
+            if (bgImg) {
+                bgImg.style.width = initBgSize + "%";
+                bgImg.style.height = initBgSize + "%";
+            }
+            if (bgSlider && bgVal) {
+                bgSlider.value = initBgSize;
+                bgVal.textContent = initBgSize;
+                bgSlider.addEventListener('input', (e) => {
+                    const val = e.target.value;
+                    bgVal.textContent = val;
+                    if (bgImg) {
+                        bgImg.style.width = val + "%";
+                        bgImg.style.height = val + "%";
+                    }
+                    localStorage.setItem('backgroundSize', val);
+                });
+            }
+    
+            const bgPos = document.getElementById('backgroundImagePosition');
+            if (bgPos) {
+                bgPos.style.left = parseFloat(localStorage.getItem('backgroundX') || 0) + "px";
+                bgPos.style.top = parseFloat(localStorage.getItem('backgroundY') || 0) + "px";
+            }
+    
+            setInterval(() => {
+                const chatterCb = document.getElementById('idleChatterCheckbox');
+                if (chatterCb && chatterCb.checked && this.model) {
+                    const chatterPool = ["main_1", "main_2", "main_3", "touch_body", "touch_head"];
+                    const pick = chatterPool[Math.floor(Math.random() * chatterPool.length)];
+                    this.startAnimation(pick);
+                }
+            }, 15000);
+            document.querySelectorAll('.slider-row input[type="range"]').forEach(slider => {
+                const updateFromMouse = (clientX) => {
+                    const rect = slider.getBoundingClientRect();
+                    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+                    const min = parseFloat(slider.min || 0);
+                    const max = parseFloat(slider.max || 100);
+                    const step = parseFloat(slider.step || 1);
+                    let val = min + ratio * (max - min);
+                    val = Math.round(val / step) * step;
+                    slider.value = val;
+                    slider.dispatchEvent(new Event('input', { bubbles: true }));
+                };
+    
+                slider.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    updateFromMouse(e.clientX);
+                    const onMove = (ev) => updateFromMouse(ev.clientX);
+                    const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                    };
+                    window.addEventListener('mousemove', onMove);
+                    window.addEventListener('mouseup', onUp);
+                });
+            });
+    
+            const charList = document.querySelector('.selectCharacter');
+            const scrollTrack = document.getElementById('customCharScrollTrack');
+            const scrollThumb = document.getElementById('customCharScrollThumb');
+    
+            if (charList && scrollTrack && scrollThumb) {
+                const syncThumb = () => {
+                    const maxScroll = charList.scrollHeight - charList.clientHeight;
+                    if (maxScroll <= 0) {
+                        scrollThumb.style.display = 'none';
+                        return;
+                    }
+                    scrollThumb.style.display = 'block';
+                    const ratio = charList.scrollTop / maxScroll;
+                    const maxTop = scrollTrack.clientHeight - scrollThumb.clientHeight;
+                    scrollThumb.style.top = (ratio * maxTop) + 'px';
+                };
+    
+                charList.addEventListener('scroll', syncThumb);
+                if (openBtn) openBtn.addEventListener('click', () => setTimeout(syncThumb, 50));
+                if (alphaBar) alphaBar.addEventListener('click', () => setTimeout(syncThumb, 50));
+    
+                const moveToClientY = (clientY) => {
+                    const rect = scrollTrack.getBoundingClientRect();
+                    const thumbH = scrollThumb.clientHeight;
+                    const maxTop = rect.height - thumbH;
+                    if (maxTop <= 0) return;
+                    const pos = Math.min(maxTop, Math.max(0, clientY - rect.top - (thumbH / 2)));
+                    const ratio = pos / maxTop;
+                    const maxScroll = charList.scrollHeight - charList.clientHeight;
+                    charList.scrollTop = ratio * maxScroll;
+                };
+    
+                scrollTrack.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    moveToClientY(e.clientY);
+                    const onMove = (ev) => moveToClientY(ev.clientY);
+                    const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                    };
+                    window.addEventListener('mousemove', onMove);
+                    window.addEventListener('mouseup', onUp);
+                });
+            }
+    
+            const resetViewBtn = document.getElementById('resetViewBtn');
+            if (resetViewBtn) {
+                resetViewBtn.addEventListener('click', () => this.resetView());
+            }
+    
+            const resetPoseBtn = document.getElementById('resetPoseBtn');
+            if (resetPoseBtn) {
+                resetPoseBtn.addEventListener('click', () => this.resetPose());
+            }
+    
+            const hitboxCb = document.getElementById('showHitboxesCheckbox');
+            if (hitboxCb) {
+                hitboxCb.addEventListener('change', () => {
+                    const overlay = document.getElementById('l2d-hitbox-overlay');
+                    if (overlay && !hitboxCb.checked) {
+                        overlay.innerHTML = '';
+                    }
+                });
+            }
+    
+            const oathCb = document.getElementById('oathModeCheckbox');
+            if (oathCb) {
+                oathCb.checked = localStorage.getItem('oathMode') === 'true';
+                oathCb.addEventListener('change', () => {
+                    localStorage.setItem('oathMode', oathCb.checked);
+                });
+            }
+            const subCb = document.getElementById('showSubtitlesCheckbox');
+            if (subCb) {
+                const savedSub = localStorage.getItem('showSubtitles');
+                subCb.checked = savedSub === null ? true : (savedSub === 'true');
+                subCb.addEventListener('change', () => {
+                    localStorage.setItem('showSubtitles', subCb.checked);
+                    this.renderSubtitle(this.subtitleText);
+                });
+            }
+        }
+}
+
+installCatalogMethods(Viewer);
+installModesMethods(Viewer);
+installSelectorMethods(Viewer);
+installAudioMethods(Viewer);
+installInteractionMethods(Viewer);

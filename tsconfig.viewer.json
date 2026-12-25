@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "strict": false,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "rootDir": "src",
+    "outDir": "js/viewer-runtime",
+    "noEmitOnError": true,
+    "noCheck": true
+  },
+  "include": ["src/domain/**/*.ts", "src/viewer/**/*.ts"]
+}
