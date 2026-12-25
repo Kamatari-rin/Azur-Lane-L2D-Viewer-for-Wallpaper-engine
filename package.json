@@ -1,0 +1,9 @@
+{
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  },
+  "scripts": {
+    "build:domain": "tsc -p tsconfig.domain.json",
+    "test:domain": "npm run build:domain && node --test tests/domain-catalogs.test.cjs"
+  }
+}
