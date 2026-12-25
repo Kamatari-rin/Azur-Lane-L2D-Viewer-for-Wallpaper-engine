@@ -25,6 +25,7 @@ export function installAudioMethods(ViewerClass) {
                 if (activeCard) activeCard.classList.add('playing');
 
                 const audio = new Audio(source);
+                this.lastAudioSource = source;
                 audio.volume = this.voiceVolume;
                 this.currentAudio = audio;
                 let settled = false;
@@ -38,7 +39,16 @@ export function installAudioMethods(ViewerClass) {
                     }
                     this.currentAudio = null;
                     this.renderSubtitle('');
-                    if (rejected && onRejected) onRejected();
+                    if (rejected) {
+                        if (onRejected) onRejected(audio.error?.code || null);
+                        else {
+                            const status = document.getElementById('viewerQuoteStatus');
+                            if (status) {
+                                status.hidden = false;
+                                status.textContent = `Voice playback failed for this local audio file (${audio.error?.code || 'play rejected'}).`;
+                            }
+                        }
+                    }
                 };
 
                 audio.addEventListener('playing', () => {
@@ -112,7 +122,15 @@ export function installAudioMethods(ViewerClass) {
                     return;
                 }
                 const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
-                this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);
+                const folder = String(this.currentCharFolder || '');
+                const source = `./assets/${folder}/sounds/${cue}.ogg`;
+                this.playAudioSource(source, card, () => {
+                    const status = document.getElementById('viewerQuoteStatus');
+                    if (status) {
+                        status.hidden = false;
+                        status.textContent = 'This local Japanese voice file could not be played.';
+                    }
+                });
             }
     });
 }

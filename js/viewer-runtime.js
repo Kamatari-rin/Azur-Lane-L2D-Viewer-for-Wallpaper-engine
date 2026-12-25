@@ -727,7 +727,7 @@
     const installed = resources.find((resource) => resource.role === "installed-skin");
     const spine = resources.find((resource) => resource.type === "spine");
     const voiceResources = resources.filter((resource) => resource.role === "voice-line");
-    const packageResource = spine || installed;
+    const packageResource = installed || spine;
     const legacyVoices = new Map((legacySkin?.voices || []).map((voice) => [voice.key, voice]));
     return {
       name: skin.name,
@@ -768,15 +768,15 @@
       const skin = repository.getSkin({ shipId: ref.shipId, skinId: ref.skinId });
       if (!skin) continue;
       const packageResource = skin.resources.find((resource) => resource.role === "installed-skin");
-      if (!packageResource?.location) continue;
       const display = displayByKey.get(key);
+      if (!packageResource?.location && !display?.folder) continue;
       const projection = projectSkinResources(skin, display);
       const row = {
         ...display,
         shipId: String(skin.shipId),
         skinId: String(skin.skinId),
         displayName: display?.displayName || skin.name || `${repository.getShip(String(skin.shipId))?.name || skin.shipId} - ${skin.skinId}`,
-        folder: projection.folder || packageResource.location,
+        folder: projection.folder || packageResource?.location || display?.folder || "",
         prefab: projection.prefab || display?.prefab,
         mode: projection.mode || display?.mode
       };
@@ -791,6 +791,9 @@
   function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
       async buildDockCatalog() {
+        const buildRevision = (this.dockBuildRevision || 0) + 1;
+        this.dockBuildRevision = buildRevision;
+        this.dockPortraitDiagnostics = [];
         const grid = document.getElementById("dockGrid");
         const summary = document.getElementById("dockSummary");
         if (!grid) return;
@@ -875,6 +878,8 @@
         const runtimeDomain = createRuntimeRepository(this.staticSkinCatalogSource, this.dockCatalog, this.spineCatalogSource);
         this.domainRepository = runtimeDomain.repository;
         this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+        this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog);
+        this.unifiedSkinCache = /* @__PURE__ */ new Map();
         this.fullDockCatalog = fullCatalog;
         this.fullDockNames = fullNames;
         if (!Array.isArray(this.dockCatalog)) this.dockCatalog = [];
@@ -883,13 +888,15 @@
           this.domainRepository = runtimeDomain2.repository;
           this.domainInputDiagnostics = runtimeDomain2.inputDiagnostics;
         }
-        const grouped = repositoryDockGroups(this.domainRepository, this.dockCatalog);
+        if (buildRevision !== this.dockBuildRevision) return;
+        const grouped = this.repositoryDockRows;
         if (!grouped.size && !fullCatalog.length) {
           grid.replaceChildren();
           if (summary) summary.textContent = "No generated local Dock catalog. Prepare the local JP Dock assets first.";
           return;
         }
         grid.replaceChildren();
+        const cardContainer = document.createDocumentFragment ? document.createDocumentFragment() : grid;
         for (const [shipId2, skins] of grouped) {
           const card = document.createElement("article");
           card.className = "dock-card";
@@ -921,6 +928,11 @@
           const image = document.createElement("img");
           image.className = "dock-card-portrait";
           image.alt = portrait.displayName;
+          image.dataset.shipId = shipId2;
+          image.dataset.skinId = portrait.skinId || "";
+          image.dataset.displayName = portrait.displayName;
+          image.width = 200;
+          image.height = 267;
           image.loading = "lazy";
           image.decoding = "async";
           this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
@@ -933,8 +945,9 @@
           name.className = "dock-card-name";
           name.textContent = this.dockNames[shipId2] || portrait.displayName.split(" - ")[0] || portrait.displayName;
           visual.appendChild(name);
-          const open = () => {
-            this.openDockShip(shipId2);
+          const open = (event) => {
+            const clickedShipId = String(event?.currentTarget?.dataset?.shipId || shipId2);
+            this.openDockShip(clickedShipId);
             this.hideDock();
           };
           card.addEventListener("click", open);
@@ -945,7 +958,7 @@
             }
           });
           card.append(visual);
-          grid.appendChild(card);
+          cardContainer.appendChild(card);
         }
         const installedIds = new Set(grouped.keys());
         for (const item of fullCatalog) {
@@ -973,12 +986,17 @@
             visual.appendChild(layer);
           };
           appendStaticLayer(decoration.background, "dock-layer-background");
+          const portrait = this.dockPortraitResolution(shipId2, [], item.portraitPath);
           const image = document.createElement("img");
           image.className = "dock-card-portrait";
           image.alt = fullNames[shipId2] || item.displayName;
+          image.dataset.shipId = shipId2;
+          image.dataset.skinId = portrait.skinId || "";
+          image.dataset.displayName = portrait.displayName;
+          image.width = 200;
+          image.height = 267;
           image.loading = "lazy";
           image.decoding = "async";
-          const portrait = this.dockPortraitResolution(shipId2, [], item.portraitPath);
           this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
           visual.appendChild(image);
           appendStaticLayer(decoration.frame, "dock-layer-frame");
@@ -988,23 +1006,59 @@
           name.className = "dock-card-name";
           name.textContent = fullNames[shipId2] || item.displayName;
           visual.appendChild(name);
-          card.addEventListener("click", () => {
-            this.openDockShip(shipId2);
+          card.addEventListener("click", (event) => {
+            const clickedShipId = String(event?.currentTarget?.dataset?.shipId || shipId2);
+            this.openDockShip(clickedShipId);
             this.hideDock();
           });
           card.addEventListener("keydown", (event) => {
             if (event.key === "Enter" || event.key === " ") {
               event.preventDefault();
-              this.openDockShip(shipId2);
+              this.openDockShip(String(event.currentTarget?.dataset?.shipId || shipId2));
               this.hideDock();
             }
           });
           card.append(visual);
-          grid.appendChild(card);
+          cardContainer.appendChild(card);
         }
+        if (cardContainer !== grid) grid.appendChild(cardContainer);
         const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + " JP ships \xB7 " + this.dockCatalog.length + " local Live2D skins";
+        this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
         this.updateQaControls();
+      },
+      collectDockPortraitDiagnostics(grouped, fullCatalog = []) {
+        const missing = [];
+        for (const [shipId2, rows] of grouped || []) {
+          for (const row of rows) {
+            const paths = this.compactPortraitCandidates(shipId2, [row], null);
+            if (!paths.length) missing.push({ shipId: String(shipId2), skinId: String(row.skinId), displayName: row.displayName });
+          }
+        }
+        for (const row of fullCatalog || []) {
+          const shipId2 = String(row.shipId);
+          if (!grouped?.has(shipId2) && !this.compactPortraitCandidates(shipId2, [], row.portraitPath).length) {
+            missing.push({ shipId: shipId2, skinId: null, displayName: row.displayName || this.fullDockNames?.[shipId2] || shipId2 });
+          }
+        }
+        return missing;
+      },
+      compactPortraitCandidates(shipId2, installedSkins = [], fallbackPath = null) {
+        const id = String(shipId2);
+        const candidates = [];
+        const add = (path) => {
+          if (typeof path !== "string" || !path) return;
+          if (!this.isCompactPortraitPath(path)) return;
+          if (!candidates.includes(path)) candidates.push(path);
+        };
+        for (const skin of installedSkins || []) {
+          if (skin.dockPortraitAvailable === true) add(skin.dockPortraitPath);
+        }
+        add(fallbackPath);
+        for (const skin of installedSkins || []) {
+          if (skin.folder) add(`assets/${skin.folder}/icon.png`);
+        }
+        return candidates.slice(0, 4);
       },
       dockDecorationForShip(shipId2, skins = []) {
         const id = String(shipId2);
@@ -1019,57 +1073,54 @@
       dockPortraitResolution(shipId2, installedSkins, fallbackPath) {
         const id = String(shipId2);
         const skins = this.unifiedSkinsForShip(id);
-        const defaultId = localStorage.getItem("viewerDefaultSkin_" + id);
-        const selected = skins.find((skin) => skin.skinId === defaultId);
-        let preferredPaths = [];
-        if (selected?.dockPortraitAvailable === true && /^assets\/static-skins\/dock-icons\/[\w-]+\.png$/.test(selected.dockPortraitPath || "")) {
-          preferredPaths = [selected.dockPortraitPath];
-          if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
-        } else if (selected?.mode === "live2d" && selected.folder) {
-          preferredPaths = window.DockCatalog.portraitCandidates(selected.folder);
-          if (selected.imageAvailable === true && selected.imagePath) preferredPaths.push(selected.imagePath);
+        const portraitPreference = localStorage.getItem("dockPortrait_" + id);
+        const bySkinPreference = (preference) => skins.find(
+          (skin) => String(skin.skinId) === String(preference) || skin.sourceSkinIds?.some((sourceId) => String(sourceId) === String(preference))
+        );
+        const preferred = bySkinPreference(portraitPreference);
+        const selected = preferred || skins.find((skin) => skin.isDefault) || skins[0];
+        const paths = this.compactPortraitPathsForSkin(selected);
+        if (!selected && this.isCompactPortraitPath(fallbackPath)) paths.push(fallbackPath);
+        const displayName = selected?.displayName || this.fullDockNames?.[id] || id;
+        if (!paths.length) {
+          this.recordMissingDockPortrait(id, selected?.skinId || null, displayName);
         }
-        const fallbackPaths = [];
-        const addExactSkinMedia = (skin) => {
-          if (!skin) return;
-          if (skin.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
-          if (skin.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
-          const model = skin.prefab ? this.spineCatalog?.get(String(skin.prefab)) : null;
-          const mapping = model?.jpSkins?.find(
-            (row) => String(row.shipId) === id && String(row.skinId) === String(skin.skinId)
-          );
-          const painting = mapping?.painting;
-          if (painting && /^[\w-]+$/.test(painting)) {
-            fallbackPaths.push(`assets/static-skins/dock-icons/${painting}.png`);
-            fallbackPaths.push(`assets/static-skins/images/${painting}.png`);
-          }
-        };
-        addExactSkinMedia(selected);
-        if (installedSkins.length) {
-          const folders = installedSkins.map((skin) => skin.folder);
-          const legacyFolder = window.DockCatalog.getPreference(
-            localStorage,
-            "dockPortrait_" + id,
-            installedSkins[0].folder,
-            folders
-          );
-          fallbackPaths.push(...window.DockCatalog.portraitCandidates(legacyFolder));
-          installedSkins.forEach(addExactSkinMedia);
-        }
-        if (fallbackPath) fallbackPaths.push(fallbackPath);
-        const staticShip = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === id);
-        const staticSkins = staticShip?.skins || [];
-        const chosenStatic = staticSkins.find((skin) => String(skin.skinId) === String(selected?.skinId)) || staticSkins.find((skin) => skin.isDefault) || staticSkins[0];
-        for (const skin of [chosenStatic, ...staticSkins]) {
-          if (skin?.dockPortraitAvailable === true && skin.dockPortraitPath) fallbackPaths.push(skin.dockPortraitPath);
-          if (skin?.imageAvailable === true && skin.imagePath) fallbackPaths.push(skin.imagePath);
-        }
-        const displayName = selected?.displayName || installedSkins[0]?.displayName || this.fullDockNames?.[id] || id;
         return {
           skinId: selected?.skinId || null,
           displayName,
-          paths: [.../* @__PURE__ */ new Set([...preferredPaths, ...fallbackPaths])]
+          paths
         };
+      },
+      recordMissingDockPortrait(shipId2, skinId2, displayName) {
+        this.dockPortraitDiagnostics || (this.dockPortraitDiagnostics = []);
+        const key = `${String(shipId2)}:${skinId2 || "unknown"}`;
+        if (this.dockPortraitDiagnostics.some((item) => item.key === key)) return;
+        this.dockPortraitDiagnostics.push({ key, shipId: String(shipId2), skinId: skinId2 || null, displayName });
+      },
+      compactPortraitPathsForSkin(skin) {
+        if (!skin) return [];
+        const paths = [];
+        const add = (path) => {
+          if (typeof path !== "string" || !path) return;
+          if (!this.isCompactPortraitPath(path)) return;
+          if (!paths.includes(path)) paths.push(path);
+        };
+        if (skin.dockPortraitAvailable === true) add(skin.dockPortraitPath);
+        if (skin.folder) add(`assets/${skin.folder}/icon.png`);
+        return paths.slice(0, 2);
+      },
+      isCompactPortraitPath(path) {
+        return typeof path === "string" && (/^assets\/static-skins\/dock-icons\/[^/]+\.(?:png|webp|jpg|jpeg)$/i.test(path) || /^assets\/dock-full\/portraits\/[^/]+\.(?:png|webp|jpg|jpeg)$/i.test(path) || /^assets\/[^/]+\/icon\.(?:png|webp|jpg|jpeg)$/i.test(path));
+      },
+      getDockPortraitDiagnostics() {
+        return [...this.dockPortraitDiagnostics || []];
+      },
+      setDockPortraitSkin(shipId2, skinId2) {
+        const id = String(shipId2);
+        const skin = this.domainRepository?.getSkin({ shipId: id, skinId: String(skinId2) });
+        if (!skin) return false;
+        localStorage.setItem("dockPortrait_" + id, String(skin.skinId));
+        return true;
       },
       setDockPortraitImage(image, visual, paths, displayName) {
         const candidates = Array.isArray(paths) ? paths.filter((path) => typeof path === "string" && path) : [];
@@ -1085,6 +1136,7 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
+          this.recordMissingDockPortrait(image.dataset.shipId, image.dataset.skinId, image.dataset.displayName || displayName);
         };
         if (candidates.length) image.src = "./" + candidates[0];
         else {
@@ -1202,10 +1254,14 @@
       },
       unifiedSkinsForShip(shipId2) {
         const id = String(shipId2);
+        if (this.unifiedSkinCache?.has(id)) return this.unifiedSkinCache.get(id);
         if (!this.domainRepository) {
           const runtimeDomain = createRuntimeRepository({ ships: this.staticSkinCatalog || [] }, this.dockCatalog || [], { models: [] });
           this.domainRepository = runtimeDomain.repository;
           this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+        }
+        if (!this.repositoryDockRows) {
+          this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog || []);
         }
         const domainSkins = this.domainRepository?.listSkins(id) || [];
         if (!domainSkins.length) return [];
@@ -1218,7 +1274,7 @@
             ...projectSkinResources(domainById.get(String(skin.skinId)), skin)
           }))
         } : null;
-        const installed = [...repositoryDockGroups(this.domainRepository, this.dockCatalog || []).get(id) || []].map((row) => ({
+        const installed = [...this.repositoryDockRows?.get(id) || []].map((row) => ({
           ...row,
           ...projectSkinResources(domainById.get(String(row.skinId)), row)
         }));
@@ -1310,6 +1366,7 @@
             voices: []
           });
         }
+        this.unifiedSkinCache?.set(id, skins);
         return skins;
       },
       dualFormModeForSkin(shipId2, skinId2) {
@@ -1603,7 +1660,7 @@
         if (dualFormModeControl) dualFormModeControl.hidden = skin.mode !== "dualform";
         if (skin.mode !== "dualform") this.currentDualFormMode = null;
         if (skin.mode === "dualform") {
-          this.selectDualFormMode(skin.dualFormMode);
+          this.selectDualFormMode(this.dualFormModeForSkin(id, skin.skinId));
           this.updateQaControls();
           return true;
         }
@@ -2349,6 +2406,7 @@
         this.clearQuotePlayback();
         if (activeCard) activeCard.classList.add("playing");
         const audio = new Audio(source);
+        this.lastAudioSource = source;
         audio.volume = this.voiceVolume;
         this.currentAudio = audio;
         let settled = false;
@@ -2362,7 +2420,16 @@
           }
           this.currentAudio = null;
           this.renderSubtitle("");
-          if (rejected && onRejected) onRejected();
+          if (rejected) {
+            if (onRejected) onRejected(audio.error?.code || null);
+            else {
+              const status = document.getElementById("viewerQuoteStatus");
+              if (status) {
+                status.hidden = false;
+                status.textContent = `Voice playback failed for this local audio file (${audio.error?.code || "play rejected"}).`;
+              }
+            }
+          }
         };
         audio.addEventListener("playing", () => {
           if (transcript && this.currentAudio === audio) this.renderSubtitle(transcript);
@@ -2425,7 +2492,15 @@
           return;
         }
         const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
-        this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);
+        const folder = String(this.currentCharFolder || "");
+        const source = `./assets/${folder}/sounds/${cue}.ogg`;
+        this.playAudioSource(source, card, () => {
+          const status = document.getElementById("viewerQuoteStatus");
+          if (status) {
+            status.hidden = false;
+            status.textContent = "This local Japanese voice file could not be played.";
+          }
+        });
       }
     });
   }

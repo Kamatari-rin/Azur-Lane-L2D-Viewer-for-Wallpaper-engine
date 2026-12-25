@@ -97,3 +97,15 @@ test('repository retains conflicting source resources and exposes deterministic 
     assert.ok(result.repository.diagnostics.some(item => item.code === 'metadata-conflict'));
     assert.ok(result.repository.diagnostics.some(item => item.code === 'resource-claim-conflict'));
 });
+
+test('installed package location wins over Spine metadata for voice/model routing', async () => {
+    const { createRuntimeRepository, projectSkinResources } = await import('../dist/viewer/viewer/domain-repository.js');
+    const result = createRuntimeRepository({
+        ships: [{ shipId: 'ship', skins: [{ shipId: 'ship', skinId: 'skin', name: 'Voice skin', voices: [{ key: 'main_1', cue: 'main_1', audioPath: 'assets/static-skins/audio/main_1.ogg', available: true }] }] }],
+    }, [{ shipId: 'ship', skinId: 'skin', displayName: 'Voice skin', folder: 'cubism-folder', prefab: 'cubism-model', mode: 'live2d' }], {
+        models: [{ prefab: 'spine-model', folder: 'spine-painting/model', layers: [{ skeleton: 'model.skel', atlases: ['model.atlas'] }], jpSkins: [{ shipId: 'ship', skinId: 'skin' }] }],
+    });
+    const projection = projectSkinResources(result.repository.getSkin({ shipId: 'ship', skinId: 'skin' }));
+    assert.equal(projection.folder, 'cubism-folder');
+    assert.equal(projection.voices[0].audioPath, 'assets/static-skins/audio/main_1.ogg');
+});
