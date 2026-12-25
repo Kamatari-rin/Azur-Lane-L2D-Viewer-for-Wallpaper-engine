@@ -326,6 +326,23 @@ test('QA reference exposes exact IDs and export uses schemaVersion', async () =>
     assert.equal(values.get('copied'), 'shipId=2 skinId=22 prefab=test_prefab type=spine');
 });
 
+test('QA reference keeps both source skin IDs for a unified DualForm row', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage: {
+        getItem: () => null, setItem() {},
+    }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/main.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(Viewer.prototype)', context);
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    viewer.unifiedSkinsForShip = () => [{ skinId: '503011', sourceSkinIds: ['503011', '503012'],
+        cubismSkinId: '503011', spineSkinId: '503012',
+        dualForm: true, prefab: 'chien_wu', mode: 'dualform', displayName: 'DualForm' }];
+    const reference = viewer.qaReferenceValues();
+    assert.deepEqual(Array.from(reference.sourceSkinIds), ['503011', '503012']);
+    assert.equal(reference.cubismSkinId, '503011');
+    assert.equal(reference.spineSkinId, '503012');
+    assert.match(reference.reference, /sourceSkinIds=503011,503012/);
+});
+
 test('installed Spine card falls back to full Dock decorations and local portraits', async () => {
     class Element {
         constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.className = ''; this.classList = { add: name => { this.className += ' ' + name; } }; }
