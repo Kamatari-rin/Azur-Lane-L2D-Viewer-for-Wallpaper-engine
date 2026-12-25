@@ -8,8 +8,8 @@ import {
     SourceSkinIdentity,
     immutable,
     skinRefKey,
-} from "./contracts";
-import { SpineSkinMapping } from "./legacy-catalogs";
+} from "./contracts.js";
+import { SpineSkinMapping } from "./legacy-catalogs.js";
 
 export interface PresentationAlias {
     readonly id: string;

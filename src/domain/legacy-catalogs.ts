@@ -12,7 +12,7 @@ import {
     immutable,
     shipId,
     skinId,
-} from "./contracts";
+} from "./contracts.js";
 
 type JsonObject = Record<string, unknown>;
 

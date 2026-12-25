@@ -26,7 +26,7 @@ class LocalLauncherTests(unittest.TestCase):
             root / "js" / "charData.js",
             root / "js" / "backgroundData.js",
             root / "js" / "local-bridge.js",
-            root / "js" / "main.js",
+            root / "js" / "viewer-runtime.js",
             root / "lib" / "pixi.min.js",
             root / "lib" / "live2dcubismcore.min.js",
             root / "lib" / "cubism4.min.js",

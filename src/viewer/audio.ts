@@ -1,0 +1,118 @@
+// @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+export function installAudioMethods(ViewerClass) {
+    Object.assign(ViewerClass.prototype, {
+        clearQuotePlayback() {
+                document.querySelectorAll('.quote-card').forEach(card => {
+                    card.classList.remove('playing');
+                    const bar = card.querySelector('.quote-progress');
+                    if (bar) bar.style.width = '0%';
+                });
+            },
+
+        stopCurrentAudio() {
+                this.renderSubtitle('');
+                const audio = this.currentAudio;
+                if (!audio) return;
+                this.currentAudio = null;
+                audio.pause();
+                audio.currentTime = 0;
+                this.clearQuotePlayback();
+            },
+
+        playAudioSource(source, activeCard, onRejected = null, transcript = '') {
+                this.stopCurrentAudio();
+                this.clearQuotePlayback();
+                if (activeCard) activeCard.classList.add('playing');
+
+                const audio = new Audio(source);
+                audio.volume = this.voiceVolume;
+                this.currentAudio = audio;
+                let settled = false;
+                const finish = (rejected = false) => {
+                    if (settled || this.currentAudio !== audio) return;
+                    settled = true;
+                    if (activeCard) {
+                        activeCard.classList.remove('playing');
+                        const bar = activeCard.querySelector('.quote-progress');
+                        if (bar) bar.style.width = '0%';
+                    }
+                    this.currentAudio = null;
+                    this.renderSubtitle('');
+                    if (rejected && onRejected) onRejected();
+                };
+
+                audio.addEventListener('playing', () => {
+                    if (transcript && this.currentAudio === audio) this.renderSubtitle(transcript);
+                });
+                audio.addEventListener('timeupdate', () => {
+                    if (this.currentAudio !== audio) return;
+                    if (activeCard && audio.duration > 0) {
+                        const bar = activeCard.querySelector('.quote-progress');
+                        if (bar) bar.style.width = `${Math.min(100, (audio.currentTime / audio.duration) * 100)}%`;
+                    }
+                });
+                audio.addEventListener('ended', () => finish());
+                audio.addEventListener('error', () => finish(true));
+
+                try {
+                    const playResult = audio.play();
+                    if (playResult && typeof playResult.catch === 'function') {
+                        playResult.catch(() => finish(true));
+                    }
+                } catch (_) {
+                    finish(true);
+                }
+                return audio;
+            },
+
+        playLocalVoice(cue, button) {
+                const relative = cue && cue.file;
+                if (!this.localVoiceMetadata || typeof relative !== 'string' ||
+                    !/^sounds\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/i.test(relative) ||
+                    relative !== `sounds/${cue.bank}/${cue.cue}.wav`) {
+                    return;
+                }
+                const source = `./assets/${this.currentCharFolder}/${relative}`;
+                const status = document.getElementById('localVoiceStatus');
+                if (status) {
+                    const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
+                    status.textContent = `${this.localVoiceMetadata.cues.length} WAV clips · ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;
+                }
+                this.playAudioSource(source, button, () => {
+                    if (status) status.textContent = 'Playback failed. Check Edge audio permissions and try again.';
+                });
+            },
+
+        playNapoliActionVoice(action, activeCard = null) {
+                const name = typeof action === 'string' ? action.toLowerCase() : '';
+                if (!this.localVoiceMode || !name || /^idle\d*$/.test(name) || name === 'effect') return;
+
+                const mapping = window.NapoliVoiceMap?.resolve(name, this.localVoiceMetadata);
+                if (!mapping || this.voiceVolume <= 0) {
+                    this.stopCurrentAudio();
+                    this.clearQuotePlayback();
+                    return;
+                }
+
+                const card = activeCard || Array.from(document.querySelectorAll('.quote-card[data-motion]'))
+                    .find(item => item.dataset.motion === name) || null;
+                this.playLocalVoice(mapping.cue, card);
+            },
+
+        playActionVoice(name, activeCard = null) {
+                if (this.localVoiceMode) return this.playNapoliActionVoice(name, activeCard);
+                const base = name.replace(/_ex$/, '');
+                if (!base || /^(idle\d*|effect)$/.test(base)) return;
+
+                const oath = name.endsWith('_ex') || document.getElementById('oathModeCheckbox')?.checked;
+                const cue = (oath && this.voiceIndex[base + '_ex']) || this.voiceIndex[base];
+                if (this.voiceVolume <= 0 || typeof cue !== 'string' || !/^[a-z0-9_-]+$/i.test(cue)) {
+                    this.stopCurrentAudio();
+                    this.clearQuotePlayback();
+                    return;
+                }
+                const card = activeCard || document.querySelector(`.quote-card[data-motion="${base}"]`);
+                this.playAudioSource(`./assets/${this.currentCharFolder}/sounds/${cue}.ogg`, card);
+            }
+    });
+}
