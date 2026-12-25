@@ -3,6 +3,7 @@ reports/resource-audit.json
 reports/resource-audit.md
 reports/voice-routing-audit.json
 reports/voice-routing-audit.md
+reports/voice-recovery-manifest.json
 node_modules/
 dist/
 js/viewer-runtime/
