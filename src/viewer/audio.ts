@@ -40,6 +40,7 @@ export function installAudioMethods(ViewerClass) {
                     this.currentAudio = null;
                     this.renderSubtitle('');
                     if (rejected) {
+                        this.recordResourceRuntimeError?.({ action: 'voice-playback', resourcePath: source, stage: audio.error ? 'decode-or-load' : 'playback', errorCode: audio.error?.code || 'play-rejected' });
                         if (onRejected) onRejected(audio.error?.code || null);
                         else {
                             const status = document.getElementById('viewerQuoteStatus');

@@ -371,6 +371,7 @@ export function installCatalogMethods(ViewerClass) {
                     image.removeAttribute('src');
                     image.alt = 'Portrait unavailable';
                     visual.dataset.portraitUnavailable = 'true';
+                    this.recordResourceRuntimeError?.({ action: 'dock-portrait', resourcePath: candidates[candidates.length - 1] || '', stage: 'image-load', errorCode: 'image-error' });
                     this.recordMissingDockPortrait(image.dataset.shipId, image.dataset.skinId, image.dataset.displayName || displayName);
                 };
                 if (candidates.length) image.src = './' + candidates[0];
@@ -378,6 +379,7 @@ export function installCatalogMethods(ViewerClass) {
                     image.removeAttribute('src');
                     image.alt = 'Portrait unavailable';
                     visual.dataset.portraitUnavailable = 'true';
+                    this.recordResourceRuntimeError?.({ action: 'dock-portrait', resourcePath: '', stage: 'mapping', errorCode: 'missing-path' });
                 }
             },
 

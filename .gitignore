@@ -1,4 +1,6 @@
 assets/
+reports/resource-audit.json
+reports/resource-audit.md
 node_modules/
 dist/
 js/viewer-runtime/

@@ -7,6 +7,7 @@ import { installAudioMethods } from './audio.js';
 import { installInteractionMethods } from './interaction.js';
 import { installAnimationMethods } from './animation.js';
 import { charData } from './foundation.js';
+import { RuntimeResourceDiagnostics } from './resource-diagnostics.js';
 
 export class Viewer {
     constructor() {
@@ -16,6 +17,7 @@ export class Viewer {
             this.currentSubtitles = {};
             this.currentCharFolder = "";
             this.dockCatalog = [];
+            this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics();
             this.dockNames = {};
             this.dockDecorations = null;
             this.fullDockDecorations = {};
@@ -69,6 +71,22 @@ export class Viewer {
                 const savedChar = localStorage.getItem('selectedCharacter');
                 // Dock is the initial screen. A model loads only after a ship is selected.
             }
+        }
+
+    recordResourceRuntimeError(event) {
+            this.resourceRuntimeDiagnostics ||= new RuntimeResourceDiagnostics();
+            const context = this.currentStaticSkin
+                ? { shipId: String(this.currentStaticShipId || ''), skinId: String(this.currentStaticSkin.skinId || ''), mode: 'static' }
+                : { shipId: String(this.currentViewerShipId || ''), skinId: String(this.currentUnifiedSkinId || ''), mode: this.localVoiceMode ? 'local-voice' : 'dynamic' };
+            this.resourceRuntimeDiagnostics.record(context, event);
+        }
+
+    exportResourceDiagnostics() {
+            const payload = { schemaVersion: 1, exportedAt: new Date().toISOString(), source: 'viewer-runtime', resourceRuntimeErrors: this.resourceRuntimeDiagnostics.export() };
+            const link = document.createElement('a');
+            link.href = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
+            link.download = 'viewer-resource-diagnostics.json';
+            link.click();
         }
 
     applyModelTransform() {
@@ -166,6 +184,7 @@ export class Viewer {
             document.getElementById('qaCancelReportButton')?.addEventListener('click', () => this.toggleQaReportForm(false));
             document.getElementById('qaSaveReportButton')?.addEventListener('click', () => this.saveQaReport());
             document.getElementById('qaExportReportsButton')?.addEventListener('click', () => this.exportQaReports());
+            document.getElementById('exportResourceDiagnosticsButton')?.addEventListener('click', () => this.exportResourceDiagnostics());
             document.getElementById('qaCopyShipId')?.addEventListener('click', () => this.copyQaValue('shipId'));
             document.getElementById('qaCopySkinId')?.addEventListener('click', () => this.copyQaValue('skinId'));
             document.getElementById('qaCopyReference')?.addEventListener('click', () => this.copyQaValue('reference'));

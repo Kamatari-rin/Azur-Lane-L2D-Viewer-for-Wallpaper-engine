@@ -52,6 +52,17 @@ async function main() {
                 selectedCharacter: localStorage.getItem('selectedCharacter'),
             };
         });
+        const diagnosticsLink = await page.evaluate(() => {
+            window.__diagnosticsLink = null;
+            const nativeClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download === 'viewer-resource-diagnostics.json') window.__diagnosticsLink = { href: this.href, download: this.download };
+                return nativeClick.call(this);
+            };
+            return true;
+        });
+        await page.evaluate(() => document.getElementById('exportResourceDiagnosticsButton').click());
+        const diagnosticsExport = await page.evaluate(() => window.__diagnosticsLink);
         const modePage = await browser.newPage();
         await modePage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await modePage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
@@ -86,10 +97,12 @@ async function main() {
             dualFormAvailable: Boolean(window.viewerInstance.domainRepository?.resolvePresentation({ shipId: '50301', skinId: '503012' })),
             dockGridPresent: Boolean(document.getElementById('dockGrid')),
             viewerScript: Array.from(document.scripts).some(script => script.src.endsWith('/js/viewer-runtime.js')),
+            diagnosticsExport: window.__diagnosticsLink?.download,
+            diagnosticsExportDataUri: window.__diagnosticsLink?.href.startsWith('data:application/json'),
         }));
         if (pageErrors.length) throw new Error(`Browser errors: ${pageErrors.join(' | ')}`);
         if (!result.viewer || !result.app || !result.legacyEntrypoints || !result.domainRepository || result.domainShipCount < 900 ||
-            result.dockCardCount < 400 || !result.dualFormAvailable || !result.dockGridPresent || !result.viewerScript) {
+            result.dockCardCount < 400 || !result.dualFormAvailable || !result.dockGridPresent || !result.viewerScript || result.diagnosticsExport !== 'viewer-resource-diagnostics.json' || !result.diagnosticsExportDataUri) {
             throw new Error(`Viewer startup checks failed: ${JSON.stringify({ result, workflow, pageErrors, resourceErrors, failedRequests, catalogResponses })}`);
         }
         if (!dualForm || dualForm.sourceSkinIds.length !== 2 || dualForm.currentMode !== 'static' ||

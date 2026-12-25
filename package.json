@@ -9,6 +9,7 @@
     "build": "npm run build:domain && npm run build:viewer",
     "build:domain": "tsc -p tsconfig.domain.json",
     "test:domain": "npm run build:domain && node --test tests/domain-catalogs.test.cjs",
+    "audit:resources": "npm run build:domain && node tools/audit-resource-catalogs.cjs",
     "test:domain:clean": "node tools/test-domain-clean-checkout.cjs",
     "test:domain:local": "npm run build:domain && node --test tests/domain-catalogs.local.test.cjs",
     "test:viewer": "npm run build && node --test tests/*.test.cjs",

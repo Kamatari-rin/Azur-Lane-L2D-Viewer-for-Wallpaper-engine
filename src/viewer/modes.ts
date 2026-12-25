@@ -439,6 +439,7 @@ export function installModesMethods(ViewerClass) {
                 const full = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === String(shipId));
                 painting.onerror = () => {
                     if (this.currentStaticSkin !== skin) return;
+                    this.recordResourceRuntimeError?.({ action: 'static-painting', resourcePath: skin.imagePath || '', stage: 'image-load', errorCode: 'image-error' });
                     painting.removeAttribute('src');
                     painting.alt = '';
                     painting.hidden = true;

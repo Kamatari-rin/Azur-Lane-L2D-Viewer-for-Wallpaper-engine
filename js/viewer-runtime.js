@@ -652,6 +652,17 @@
     });
   }
 
+  // src/domain/resource-audit.ts
+  var RESOURCE_REQUIREMENTS = Object.freeze({
+    dockPortrait: "required",
+    staticPainting: "required",
+    effectiveJpVoice: "required",
+    cubism: "optional",
+    spine: "optional",
+    extraAnimations: "optional",
+    expressions: "optional"
+  });
+
   // src/viewer/domain-repository.ts
   function usableStaticCatalog(input) {
     if (!input || typeof input !== "object" || !Array.isArray(input.ships)) return input;
@@ -1136,6 +1147,7 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: candidates[candidates.length - 1] || "", stage: "image-load", errorCode: "image-error" });
           this.recordMissingDockPortrait(image.dataset.shipId, image.dataset.skinId, image.dataset.displayName || displayName);
         };
         if (candidates.length) image.src = "./" + candidates[0];
@@ -1143,6 +1155,7 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: "", stage: "mapping", errorCode: "missing-path" });
         }
       },
       setDockDensity(density) {
@@ -2041,6 +2054,7 @@
         const full = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === String(shipId2));
         painting.onerror = () => {
           if (this.currentStaticSkin !== skin) return;
+          this.recordResourceRuntimeError?.({ action: "static-painting", resourcePath: skin.imagePath || "", stage: "image-load", errorCode: "image-error" });
           painting.removeAttribute("src");
           painting.alt = "";
           painting.hidden = true;
@@ -2421,6 +2435,7 @@
           this.currentAudio = null;
           this.renderSubtitle("");
           if (rejected) {
+            this.recordResourceRuntimeError?.({ action: "voice-playback", resourcePath: source, stage: audio.error ? "decode-or-load" : "playback", errorCode: audio.error?.code || "play-rejected" });
             if (onRejected) onRejected(audio.error?.code || null);
             else {
               const status = document.getElementById("viewerQuoteStatus");
@@ -3157,6 +3172,42 @@
     });
   }
 
+  // src/viewer/resource-diagnostics.ts
+  function safeResourcePath(value) {
+    const path = String(value || "").replaceAll("\\", "/");
+    const match = path.match(/(?:^|\/)(assets\/[^?#]+)/i);
+    return match ? match[1] : "";
+  }
+  var RuntimeResourceDiagnostics = class {
+    constructor() {
+      __publicField(this, "entries", []);
+      __publicField(this, "keys", /* @__PURE__ */ new Set());
+    }
+    record(context, event) {
+      const entry = {
+        shipId: String(context.shipId || ""),
+        skinId: String(context.skinId || ""),
+        mode: String(context.mode || ""),
+        action: String(event.action || "load"),
+        resourcePath: safeResourcePath(event.resourcePath),
+        stage: String(event.stage || "load"),
+        errorCode: event.errorCode == null ? "unknown" : String(event.errorCode),
+        timestamp: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const key = JSON.stringify([entry.shipId, entry.skinId, entry.action, entry.resourcePath, entry.stage, entry.errorCode]);
+      if (this.keys.has(key)) return;
+      this.keys.add(key);
+      this.entries.push(entry);
+      if (this.entries.length > 100) {
+        const removed = this.entries.shift();
+        this.keys.delete(JSON.stringify([removed.shipId, removed.skinId, removed.action, removed.resourcePath, removed.stage, removed.errorCode]));
+      }
+    }
+    export() {
+      return [...this.entries];
+    }
+  };
+
   // src/viewer/viewer.ts
   var Viewer = class {
     constructor() {
@@ -3166,6 +3217,7 @@
       this.currentSubtitles = {};
       this.currentCharFolder = "";
       this.dockCatalog = [];
+      this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics();
       this.dockNames = {};
       this.dockDecorations = null;
       this.fullDockDecorations = {};
@@ -3213,6 +3265,18 @@
         const charValues = Object.values(charData);
         const savedChar = localStorage.getItem("selectedCharacter");
       }
+    }
+    recordResourceRuntimeError(event) {
+      this.resourceRuntimeDiagnostics || (this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics());
+      const context = this.currentStaticSkin ? { shipId: String(this.currentStaticShipId || ""), skinId: String(this.currentStaticSkin.skinId || ""), mode: "static" } : { shipId: String(this.currentViewerShipId || ""), skinId: String(this.currentUnifiedSkinId || ""), mode: this.localVoiceMode ? "local-voice" : "dynamic" };
+      this.resourceRuntimeDiagnostics.record(context, event);
+    }
+    exportResourceDiagnostics() {
+      const payload = { schemaVersion: 1, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), source: "viewer-runtime", resourceRuntimeErrors: this.resourceRuntimeDiagnostics.export() };
+      const link = document.createElement("a");
+      link.href = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
+      link.download = "viewer-resource-diagnostics.json";
+      link.click();
     }
     applyModelTransform() {
       if (!this.model) return;
@@ -3291,6 +3355,7 @@
       document.getElementById("qaCancelReportButton")?.addEventListener("click", () => this.toggleQaReportForm(false));
       document.getElementById("qaSaveReportButton")?.addEventListener("click", () => this.saveQaReport());
       document.getElementById("qaExportReportsButton")?.addEventListener("click", () => this.exportQaReports());
+      document.getElementById("exportResourceDiagnosticsButton")?.addEventListener("click", () => this.exportResourceDiagnostics());
       document.getElementById("qaCopyShipId")?.addEventListener("click", () => this.copyQaValue("shipId"));
       document.getElementById("qaCopySkinId")?.addEventListener("click", () => this.copyQaValue("skinId"));
       document.getElementById("qaCopyReference")?.addEventListener("click", () => this.copyQaValue("reference"));
