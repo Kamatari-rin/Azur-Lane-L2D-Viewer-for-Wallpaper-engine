@@ -1619,11 +1619,29 @@ class Viewer {
             document.getElementById('staticViewerPainting').hidden = true;
             document.getElementById('staticViewerNotice').hidden = true;
             document.querySelector('.Canvas').style.visibility = 'visible';
-            Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
-                if (this.modeIntentRevision === revision && this.currentUnifiedSkinId === skin.skinId && this.currentDualFormMode === mode) {
-                    this.showSpineAnimationControl('', 'Static / Live2D / Spine');
-                }
-            });
+            const isCurrent = () => this.modeIntentRevision === revision &&
+                this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId &&
+                this.currentDualFormMode === mode;
+            const fallbackToStatic = () => {
+                if (!isCurrent()) return;
+                this.currentDualFormMode = 'static';
+                localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, 'static');
+                const currentSelect = document.getElementById('dualFormModeSelect');
+                if (currentSelect) currentSelect.value = 'static';
+                this.setDualFormLegacyCheckboxHidden(true);
+                this.loadStaticShipSkin(id, skin);
+                this.showSpineAnimationControl('Live2D unavailable. Showing Static.', 'Static / Live2D / Spine');
+            };
+            let loadResult;
+            try {
+                loadResult = this.loadCharacter(skin.folder);
+            } catch (_) {
+                fallbackToStatic();
+                return true;
+            }
+            Promise.resolve(loadResult).then(() => {
+                if (isCurrent()) this.showSpineAnimationControl('', 'Static / Live2D / Spine');
+            }).catch(() => fallbackToStatic());
             return true;
         }
         this.loadStaticShipSkin(id, skin);
@@ -1638,9 +1656,18 @@ class Viewer {
         const control = document.getElementById('spineAnimationControl');
         const status = document.getElementById('spineAnimationStatus');
         const labelNode = document.getElementById('spineAnimationLabel');
+        const legacyToggle = document.getElementById('spineAnimationLegacyToggle');
         if (control) control.hidden = false;
         if (status) status.textContent = message;
         if (labelNode) labelNode.textContent = label;
+        if (legacyToggle) legacyToggle.hidden = this.currentDualFormMode !== null && this.currentDualFormMode !== undefined;
+    }
+
+    setDualFormLegacyCheckboxHidden(hidden) {
+        const legacyToggle = document.getElementById('spineAnimationLegacyToggle');
+        const checkbox = document.getElementById('spineAnimationCheckbox');
+        if (legacyToggle) legacyToggle.hidden = Boolean(hidden);
+        if (hidden && checkbox) checkbox.checked = false;
     }
 
     stopSpinePainting() {
@@ -1651,6 +1678,7 @@ class Viewer {
         this.spinePaintingEnabled = false;
         const checkbox = document.getElementById('spineAnimationCheckbox');
         if (checkbox) checkbox.checked = false;
+        this.setDualFormLegacyCheckboxHidden(this.currentDualFormMode !== null && this.currentDualFormMode !== undefined);
         const canvas = this.app?.view;
         if (canvas) canvas.style.visibility = '';
         const control = document.getElementById('spineAnimationControl');
@@ -1684,7 +1712,7 @@ class Viewer {
             return;
         }
         const on = Boolean(enabled);
-        if (checkbox) checkbox.checked = on;
+        if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
         if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
         const controlLabel = isDualFormSpine ? 'Static / Live2D / Spine' :
             (isStaticDynamic ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation'));

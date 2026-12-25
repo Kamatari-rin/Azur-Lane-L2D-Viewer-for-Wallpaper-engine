@@ -23,6 +23,8 @@ Viewer объединяет только явно заданные Issue #131 pa
 
 The mode selector uses the existing Viewer lifecycle. Static calls `loadStaticShipSkin()`, Live2D calls `loadCharacter()`, and Spine reuses the existing Spine adapter through `setSpineAnimationEnabled()`. A `dualFormMode_<shipId>_<canonicalSkinId>` preference stores the selected mode.
 
+For unified rows the legacy Animation checkbox is hidden in all three modes. The mode selector is the only user-facing control. If Live2D loading rejects or throws, the guarded current revision falls back to Static, updates the selector, stores `dualFormMode=static`, and shows the static painting. A stale rejection after a newer Static selection is ignored.
+
 Old defaults and source preferences remain compatible. `viewerDefaultSkin_<shipId>` accepts either source skinId and resolves to the canonical row. A prior `spineAnimationEnabled_<spineSkinId>` value selects Spine on first resolution. Canonical Dynamic preference remains under the Cubism skinId. QA references and saved reports include both source skinIds for unified rows.
 
 ## Race protection and regressions

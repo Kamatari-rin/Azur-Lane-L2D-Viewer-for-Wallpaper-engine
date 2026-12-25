@@ -7,8 +7,12 @@ const DockCatalog = require('../js/dock-catalog.js');
 function makeViewer(storage = new Map()) {
     const nodes = new Map([
         ['spineAnimationControl', { hidden: true }],
+        ['spineAnimationLegacyToggle', { hidden: false }],
         ['spineAnimationCheckbox', { checked: false }],
         ['spineAnimationStatus', { textContent: '' }],
+        ['spineAnimationLabel', { textContent: '' }],
+        ['dualFormModeControl', { hidden: true }],
+        ['dualFormModeSelect', { value: '' }],
     ]);
     const document = {
         getElementById: id => nodes.get(id) || { hidden: true, style: {} },
@@ -25,6 +29,7 @@ function makeViewer(storage = new Map()) {
     Object.assign(viewer, {
         dockCatalog: [],
         viewerGeneration: 0,
+        modeIntentRevision: 0,
         staticSkinCatalog: [{
             shipId: '10117',
             skins: [
@@ -40,6 +45,7 @@ function makeViewer(storage = new Map()) {
         showSpineAnimationControl(message) {
             nodes.get('spineAnimationControl').hidden = false;
             nodes.get('spineAnimationStatus').textContent = message;
+            nodes.get('spineAnimationLegacyToggle').hidden = this.currentDualFormMode !== null && this.currentDualFormMode !== undefined;
         },
         stopSpinePainting() {},
         setSpineAnimationEnabled(enabled) { this.startedWith = enabled; },
@@ -247,7 +253,7 @@ test('DualForm mode selection accepts an old source skin ID and preserves the ca
     assert.equal(viewer.selectUnifiedSkin('50301', '503012'), true);
     assert.equal(viewer.currentUnifiedSkinId, '503011');
     viewer.selectDualFormMode('static');
-    viewer.selectDualFormMode('live2d');
+    assert.equal(viewer.selectDualFormMode('live2d'), true);
     viewer.selectDualFormMode('spine');
     await Promise.resolve();
     assert.deepEqual(transitions, [
@@ -255,6 +261,78 @@ test('DualForm mode selection accepts an old source skin ID and preserves the ca
     ]);
     assert.equal(storage.get('dualFormMode_50301_503011'), 'spine');
     assert.equal(viewer.currentUnifiedSkinId, '503011');
+});
+
+test('DualForm selector is the only mode control across Static, Live2D, Spine and Static', () => {
+    const { viewer, nodes } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    viewer.loadStaticShipSkin = () => {};
+    viewer.loadCharacter = () => Promise.resolve();
+    viewer.setSpineAnimationEnabled = () => {};
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    for (const mode of ['static', 'live2d', 'spine', 'static']) {
+        viewer.selectDualFormMode(mode);
+        assert.equal(nodes.get('dualFormModeSelect').value, mode);
+        assert.equal(nodes.get('spineAnimationLegacyToggle').hidden, true, mode);
+        assert.equal(nodes.get('spineAnimationCheckbox').checked, false);
+    }
+});
+
+test('DualForm Live2D failure falls back to Static and synchronizes preference', async () => {
+    const { viewer, nodes, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    const transitions = [];
+    viewer.loadCharacter = () => Promise.reject(new Error('missing model'));
+    viewer.loadStaticShipSkin = (_ship, skin) => transitions.push(['static', skin.skinId]);
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    assert.equal(viewer.selectDualFormMode('live2d'), true);
+    await Promise.resolve(); await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(viewer.currentDualFormMode, 'static');
+    assert.equal(storage.get('dualFormMode_50301_503011'), 'static');
+    assert.equal(nodes.get('dualFormModeSelect').value, 'static');
+    assert.deepEqual(transitions, [['static', '503011']]);
+});
+
+test('stale Live2D failure cannot override a newer Static selection', async () => {
+    const { viewer, storage } = makeViewer();
+    viewer.staticSkinCatalog = [{ shipId: '50301', skins: [
+        { skinId: '503011', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503011.png', voices: [] },
+        { skinId: '503012', name: 'DualForm', imageAvailable: true, imagePath: 'assets/503012.png', voices: [] },
+    ] }];
+    viewer.dockCatalog = [
+        { shipId: '50301', skinId: '503011', displayName: 'Cubism', folder: 'chien_wu' },
+        { shipId: '50301', skinId: '503012', displayName: 'Spine', folder: 'spine-painting/jianwu_3', mode: 'spine', prefab: 'jianwu_3' },
+    ];
+    viewer.stopSpinePainting = () => {};
+    let rejectLive2d;
+    const transitions = [];
+    viewer.loadCharacter = () => new Promise((_resolve, reject) => { rejectLive2d = reject; });
+    viewer.loadStaticShipSkin = (_ship, skin) => transitions.push(['static', skin.skinId]);
+    viewer.currentViewerShipId = '50301'; viewer.currentUnifiedSkinId = '503011';
+    viewer.selectDualFormMode('live2d');
+    viewer.selectDualFormMode('static');
+    rejectLive2d(new Error('late failure'));
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(viewer.currentDualFormMode, 'static');
+    assert.equal(storage.get('dualFormMode_50301_503011'), 'static');
+    assert.deepEqual(transitions, [['static', '503011']]);
 });
 
 test('a rapid Dynamic to Static switch invalidates the stale Dynamic completion', async () => {
