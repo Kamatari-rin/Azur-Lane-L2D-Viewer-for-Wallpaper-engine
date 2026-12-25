@@ -14,6 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LUA = ROOT / "assets" / "alr076-current-jp-ship-skin-template.lua"
 DEFAULT_PAINTING_MANIFEST = ROOT / "assets" / "alr071-hashes-painting.csv"
+STATIC_FALLBACK_SKIN_IDS = {
+    "101170", "201210", "301050", "301160", "312010", "317020", "401230",
+}
 
 
 def _field(block: str, name: str):
@@ -131,6 +134,7 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
         source_available = bool(painting and (local_painting or painting.casefold() in manifest))
         http_result = http_results.get(painting, {"checked": False, "available": False, "status": None}) if painting else {"checked": False, "available": False, "status": None}
         dynamic = bool(base_id and (base_id in dynamic_ids or (static_row and static_row.get("kind") not in {None, "static"})))
+        static_fallback = bool(base_id in STATIC_FALLBACK_SKIN_IDS and static_row and local_painting)
         category, category_reason = classify_ship(metadata.get(ship_id), [r for r in rows if str(r.get("ship_group")) == ship_id])
         if not base or len(matches) != 1:
             status = "unknown"
@@ -138,7 +142,7 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
         elif not static_row:
             status = "missing_base_skin_record"
             status_reason = "single confirmed JP base row is absent from static catalog"
-        elif dynamic and static_row.get("kind") != "static":
+        elif dynamic and static_row.get("kind") != "static" and not static_fallback:
             status = "dynamic_without_static"
             status_reason = "confirmed base row is registered with Dynamic kind"
         elif not local_painting:
@@ -146,7 +150,9 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
             status_reason = "confirmed base row and static row exist but local painting is absent"
         else:
             status = "fully_prepared"
-            status_reason = "single confirmed JP base row, static row and local painting are present"
+            status_reason = ("single confirmed JP base row, Dynamic row and Static fallback painting are present"
+                             if static_fallback else
+                             "single confirmed JP base row, static row and local painting are present")
         records.append({
             "shipId": ship_id, "dockSkinId": str(dock_row.get("skinId")),
             "dockTemplateId": str(metadata.get(ship_id, {}).get("templateId", dock_row.get("skinId"))),
@@ -158,6 +164,7 @@ def audit(*, lua_path: Path = DEFAULT_LUA, static_path: Path = ROOT / "assets/st
             "jpPaintingHttpStatus": http_result.get("status"), "jpPaintingSourceAvailable": bool(http_result["available"]),
             "jpPaintingSourceUrl": f"https://azlassets.nagami.moe/JP/painting/{painting}.png" if painting else None,
             "dynamicModelAvailable": dynamic, "category": category, "categoryEvidence": category_reason,
+            "staticFallbackAvailable": static_fallback,
             "status": status, "statusReason": status_reason,
         })
     statuses = Counter(row["status"] for row in records)
