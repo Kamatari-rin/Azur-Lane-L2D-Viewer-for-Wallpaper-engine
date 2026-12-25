@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { adaptStaticSkinCatalog, adaptDockCatalog, adaptSpineCatalog, createShipSkinRepository, auditSkinResources } = require('../dist/domain/index.js');
+const { auditVoiceRouting, writeReports: writeVoiceRoutingReports } = require('./voice-routing-audit.cjs');
 
 const root = path.resolve(__dirname, '..');
 const assets = path.join(root, 'assets');
@@ -24,6 +25,8 @@ const report = auditSkinResources(repository, (value) => {
     if (!fs.existsSync(full)) return 'missing';
     return fs.statSync(full).isFile() && fs.statSync(full).size > 0 ? 'present' : 'invalid';
 }, safePath);
+const voiceRouting = auditVoiceRouting(repository, inputs.static, inputs.dock, root);
+const voiceRoutingOutputs = writeVoiceRoutingReports(voiceRouting, root);
 const counts = report.issues.reduce((result, item) => {
     const key = `${item.severity}:${item.status}`;
     result[key] = (result[key] || 0) + 1;
@@ -45,6 +48,13 @@ const output = {
         requiredResourceVerificationComplete: missingCatalogs.length === 0 && unknownRequiredResourceFindings === 0,
     },
     coverage: { skinsAudited: report.skinsAudited, issues: report.issues.length, counts },
+    voiceRouting: {
+        auditVersion: voiceRouting.auditVersion,
+        scope: voiceRouting.scope,
+        counts: voiceRouting.counts,
+        groups: voiceRouting.groups,
+    },
+    voiceRoutingReports: Object.fromEntries(Object.entries(voiceRoutingOutputs).map(([key, value]) => [key, path.relative(root, value).replaceAll('\\', '/') ])),
     rules: { ...require('../dist/domain/resource-audit.js').RESOURCE_REQUIREMENTS, expressionsFutureRequired: true },
     issues: report.issues,
     catalogDiagnostics: repository.diagnostics,
@@ -61,6 +71,9 @@ const lines = [
     ...(report.issues.length ? report.issues.map(item => `- **${item.severity.toUpperCase()} ${item.code}** Ship ${item.shipId} / Skin ${item.skinId} — ${item.message}${item.location ? ` (${item.location})` : ''}`) : ['No policy findings.']), '',
     'Expressions are optional in policy v1 and absent expressions do not create errors. Future policy version will require expressions after support and extraction are implemented.',
     'Voice catalog entries with unknown availability are warnings. Catalog availability flags alone do not prove a file exists.',
+    '', '## Voice routing', '',
+    `Package indexes present ${voiceRouting.counts.packageIndexesValid}/${voiceRouting.counts.packageIndexesValid + voiceRouting.counts.packageIndexesMissing + voiceRouting.counts.packageIndexesInvalid}. Indexed OGG paths verified ${voiceRouting.counts.indexedActionsVerified}/${voiceRouting.counts.indexedActions}. Static fallback verified for ${voiceRouting.counts.staticFallbackSkinsVerified} Skins. ${voiceRouting.counts.noConfirmedVoiceSources} Skins have no confirmed voice source and ${voiceRouting.counts.unknownVoiceSources} have unknown voice coverage.`,
+    `Detailed per-action report: ${path.relative(root, voiceRoutingOutputs.markdownPath).replaceAll('\\', '/')}.`,
 ];
 fs.writeFileSync(outputMarkdown, `${lines.join('\n')}\n`);
 console.log(JSON.stringify({ json: path.relative(root, outputJson), markdown: path.relative(root, outputMarkdown), skinsAudited: report.skinsAudited, issueCount: report.issues.length, missingCatalogs }, null, 2));
