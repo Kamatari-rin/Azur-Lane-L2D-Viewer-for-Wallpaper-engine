@@ -145,6 +145,23 @@ def atomic_write(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def cumulative_recovery_counts(previous: dict, catalog: dict, root: Path = ROOT) -> dict:
+    outputs = [item for item in previous.get("outputs", []) if item.get("cue") and item.get("path")]
+    retained = [item for item in outputs if (root / item["path"]).is_file() and hashlib.sha256((root / item["path"]).read_bytes()).hexdigest() == item.get("sha256")]
+    banks = previous.get("bankOperations", [])
+    catalog_records = sum(
+        1 for ship in catalog.get("ships", []) for skin in ship.get("skins", [])
+        for voice in skin.get("voices", [])
+        if voice.get("recoverySource", {}).get("kind") == "installed-mumu-jp-voice-bank"
+    )
+    return {
+        "verifiedBanks": sum(item.get("status") in ("matched", "partial") for item in banks),
+        "recoveredUniqueCues": len(retained),
+        "verifiedExistingOutputs": len(retained),
+        "updatedCatalogVoiceRecords": catalog_records,
+    }
+
+
 def recover(adb: str, serial: str | None, cli: str) -> dict:
     catalog = json.loads(STATIC_CATALOG.read_text(encoding="utf-8"))
     audit = json.loads(AUDIT_REPORT.read_text(encoding="utf-8"))
@@ -157,28 +174,22 @@ def recover(adb: str, serial: str | None, cli: str) -> dict:
     previous_output_by_cue = {item["cue"]: item for item in previous.get("outputs", []) if item.get("cue") and item.get("path")}
     cues = indexed_missing_cues(audit, catalog)
     if not cues and previous_output_by_cue:
-        retained = [item for item in previous_output_by_cue.values()
-                    if (ROOT / item["path"]).is_file() and hashlib.sha256((ROOT / item["path"]).read_bytes()).hexdigest() == item.get("sha256")]
         bank_operations = previous.get("bankOperations", [])
-        recovered_records = sum(
-            1 for ship in catalog.get("ships", []) for skin in ship.get("skins", [])
-            for voice in skin.get("voices", [])
-            if voice.get("recoverySource", {}).get("kind") == "installed-mumu-jp-voice-bank"
-        )
+        cumulative = cumulative_recovery_counts(previous, catalog)
         result = {
             "schemaVersion": 1,
             "source": previous.get("source", {"kind": "installed-mumu-jp", "manifest": "hashes-cv.csv", "package": "com.YoStarJP.AzurLane"}),
             "requestedUniqueCues": 0,
-            "verifiedBanks": sum(item.get("status") in ("matched", "partial") for item in bank_operations),
+            "verifiedBanks": cumulative["verifiedBanks"],
             "verifiedBanksThisRun": 0,
-            "recoveredUniqueCues": len(retained),
+            "recoveredUniqueCues": cumulative["recoveredUniqueCues"],
             "newlyRecoveredUniqueCues": 0,
-            "verifiedExistingOutputs": len(retained),
-            "updatedCatalogVoiceRecords": recovered_records,
+            "verifiedExistingOutputs": cumulative["verifiedExistingOutputs"],
+            "updatedCatalogVoiceRecords": cumulative["updatedCatalogVoiceRecords"],
             "newlyUpdatedCatalogVoiceRecords": 0,
             "bankOperations": bank_operations,
             "cueFailures": [],
-            "outputs": retained,
+            "outputs": [item for item in previous.get("outputs", []) if item.get("cue") and item.get("path") and (ROOT / item["path"]).is_file()],
         }
         EXTRACTION_REPORT.parent.mkdir(parents=True, exist_ok=True)
         EXTRACTION_REPORT.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

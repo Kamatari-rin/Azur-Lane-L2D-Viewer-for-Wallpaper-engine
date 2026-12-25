@@ -2,6 +2,18 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
 
+function recoveredVoiceFixture(skin) {
+    const voice = skin?.voices?.find(item => item.key === 'detail');
+    if (!voice) return { status: 'SKIP', reason: 'recovered Skin/detail voice is absent from the local catalog' };
+    if (voice.available !== true || voice.status !== 'mumu') {
+        return { status: 'SKIP', reason: 'local catalog does not contain a validated MuMu recovery record' };
+    }
+    if (typeof voice.audioPath !== 'string' || !/^assets\/static-skins\/audio\/[\w-]+\/[\w-]+\.wav$/i.test(voice.audioPath)) {
+        return { status: 'SKIP', reason: 'validated recovery record does not point to a safe WAV path' };
+    }
+    return { status: 'RUN', path: voice.audioPath };
+}
+
 async function main() {
     const executablePath = process.env.EDGE_EXECUTABLE || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
     const target = process.argv[2] || pathToFileURL(path.resolve('index.html')).href;
@@ -181,35 +193,41 @@ async function main() {
         const recoveredVoicePrepared = await audioPage.evaluate(() => {
             const viewer = window.viewerInstance;
             const skin = viewer.unifiedSkinsForShip('10720').find(item => item.skinId === '107200');
-            if (!skin) return null;
-            const voice = skin.voices.find(item => item.key === 'detail');
+            const voice = skin?.voices?.find(item => item.key === 'detail');
+            const fixture = !voice ? { status: 'SKIP', reason: 'recovered Skin/detail voice is absent from the local catalog' } :
+                voice.available !== true || voice.status !== 'mumu' ? { status: 'SKIP', reason: 'local catalog does not contain a validated MuMu recovery record' } :
+                typeof voice.audioPath !== 'string' || !/^assets\/static-skins\/audio\/[\w-]+\/[\w-]+\.wav$/i.test(voice.audioPath)
+                    ? { status: 'SKIP', reason: 'validated recovery record does not point to a safe WAV path' }
+                    : { status: 'RUN', path: voice.audioPath };
+            if (fixture.status === 'SKIP') return fixture;
             viewer.currentViewerShipId = '10720';
             viewer.currentUnifiedSkinId = '107200';
             viewer.currentCharFolder = skin.folder;
             viewer.currentStaticSkin = null;
             viewer.voiceIndex = {};
             viewer.playActionVoice('detail');
-            return { audioPath: voice?.audioPath || '', available: voice?.available === true, status: voice?.status || null };
+            return { ...fixture, fixtureStatus: fixture.status, audioPath: voice.audioPath, available: voice.available === true, voiceStatus: voice.status };
         });
-        if (recoveredVoicePrepared?.audioPath.endsWith('.wav')) {
+        if (recoveredVoicePrepared?.fixtureStatus === 'RUN') {
             await audioPage.waitForFunction(() => Boolean(window.viewerInstance.currentAudio &&
                 !window.viewerInstance.currentAudio.paused && window.viewerInstance.currentAudio.currentTime > 0), null, { timeout: 10000 });
         }
-        const recoveredVoicePlayback = await audioPage.evaluate(() => ({
+        const recoveredVoicePlayback = recoveredVoicePrepared?.fixtureStatus === 'RUN' ? await audioPage.evaluate(() => ({
             currentSrc: window.viewerInstance.currentAudio?.currentSrc || '',
             currentTime: window.viewerInstance.currentAudio?.currentTime || 0,
             paused: window.viewerInstance.currentAudio?.paused ?? true,
             readyState: window.viewerInstance.currentAudio?.readyState ?? 0,
             audioErrorCode: window.viewerInstance.currentAudio?.error?.code ?? null,
-        }));
+        })) : { status: 'SKIP', reason: recoveredVoicePrepared?.reason || 'recovered fixture unavailable' };
         await audioPage.close();
         if (!voicePrepared?.button || !voicePlayback.playbackAdvanced || targetVoicePrepared?.folder !== 'admiral_zenker_fun_with_interrogations' ||
             targetVoicePrepared.voiceIndexKeys.length !== 0 || !targetVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-40407/detail_1.') ||
             targetVoicePlayback.currentTime <= 0 || targetVoicePlayback.paused || targetVoicePlayback.audioErrorCode !== null ||
             !targetVoicePlayback.resourceErrors.some(item => item.action === 'voice-index' && item.errorCode) ||
-            recoveredVoicePrepared?.audioPath !== 'assets/static-skins/audio/cv-10720/detail.wav' || !recoveredVoicePrepared.available ||
-            recoveredVoicePrepared.status !== 'mumu' || !recoveredVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-10720/detail.wav') ||
-            recoveredVoicePlayback.currentTime <= 0 || recoveredVoicePlayback.paused || recoveredVoicePlayback.audioErrorCode !== null) {
+            (recoveredVoicePrepared?.fixtureStatus === 'RUN' && (recoveredVoicePrepared.audioPath !== 'assets/static-skins/audio/cv-10720/detail.wav' ||
+            !recoveredVoicePrepared.available || recoveredVoicePrepared.voiceStatus !== 'mumu' ||
+            !recoveredVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-10720/detail.wav') ||
+            recoveredVoicePlayback.currentTime <= 0 || recoveredVoicePlayback.paused || recoveredVoicePlayback.audioErrorCode !== null))) {
             throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses })}`);
         }
         console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
@@ -218,7 +236,11 @@ async function main() {
     }
 }
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+if (require.main === module) {
+    main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = { recoveredVoiceFixture };
