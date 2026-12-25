@@ -28,7 +28,7 @@ Viewer identity использует `(shipId, skinId)`. Похожие имен
 
 Точные записи, включая все shipId/skinId, находятся в `issues` машинного JSON.
 
-### P1. Отдельный missing Dynamic resource
+### P2. Отдельный missing Dynamic resource
 
 - `31702 / 317020` — JP metadata и static painting существуют, но нет Dynamic Dock mapping и локального Cubism/Spine package. Static viewer работает, Dynamic toggle недоступен. Это отдельный follow-up, поскольку resource package отсутствует целиком.
 
