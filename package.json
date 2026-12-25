@@ -4,6 +4,8 @@
   },
   "scripts": {
     "build:domain": "tsc -p tsconfig.domain.json",
-    "test:domain": "npm run build:domain && node --test tests/domain-catalogs.test.cjs"
+    "test:domain": "npm run build:domain && node --test tests/domain-catalogs.test.cjs",
+    "test:domain:clean": "node tools/test-domain-clean-checkout.cjs",
+    "test:domain:local": "node --test tests/domain-catalogs.local.test.cjs"
   }
 }

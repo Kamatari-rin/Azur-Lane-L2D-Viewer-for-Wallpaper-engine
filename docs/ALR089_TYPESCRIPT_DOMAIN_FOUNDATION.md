@@ -8,9 +8,11 @@ ALR-089 adds an isolated, read-only TypeScript layer. The existing Viewer entry 
 - `src/domain/legacy-catalogs.ts` exports pure adapters for the existing static skin, Dock, and Spine catalog formats. Static input maps to `Ship[]`, Dock and Spine rows map to `Skin[]` with resource variants. Known fields are mapped, unknown fields are ignored, and the input is not modified.
 - `src/domain/index.ts` is the module export surface.
 - `tsconfig.domain.json` compiles only these modules to ignored `dist/domain/` CommonJS files. Generated code is development/test output and is not loaded by Viewer runtime.
-- `tests/domain-catalogs.test.cjs` exercises identity, immutable results, partial/missing resources, multiple source skin IDs, shared prefabs, malformed inputs, unknown fields, and read-only compatibility against local catalogs.
+- `tests/domain-catalogs.test.cjs` contains required synthetic tests for identity, immutable results, partial/missing resources, multiple source skin IDs, shared prefabs, malformed inputs, and unknown fields.
+- `tests/domain-catalogs.local.test.cjs` is an optional compatibility check for ignored local catalogs. It skips clearly when those files are unavailable and verifies that the files remain unchanged.
+- `tools/test-domain-clean-checkout.cjs` copies only tracked domain inputs and synthetic tests to a temporary directory without `assets/`, then runs the default domain command there.
 
-Run `npm ci`, `npm run build:domain`, and `npm run test:domain` from the repository root. The focused test script builds the TypeScript modules and runs their Node tests. Existing viewer launch commands do not use npm or TypeScript.
+Run `npm ci`, `npm run build:domain`, and `npm run test:domain` from the repository root. The required test command builds the TypeScript modules and runs only self-contained synthetic tests. Run `npm run test:domain:clean` to verify this command in a temporary clean-checkout-shaped directory with no `assets/`. Run `npm run test:domain:local` separately when the ignored local catalogs are available. Existing Viewer launch commands do not use npm or TypeScript.
 
 ## Legacy mapping notes
 
@@ -22,4 +24,8 @@ The adapters validate structure and required identity fields. They do not verify
 
 ## Next integration boundary
 
-The compiled contracts and adapters are not imported by `js/main.js`. A later task can compare adapter output with current selectors using parity tests before any runtime integration is proposed.
+The current `tsconfig.domain.json` emits Node16/CommonJS modules for isolated Node tests. It is not a browser bundle and is not imported by `js/main.js`.
+
+For a future browser integration, add a separate TypeScript configuration with `target: ES2022`, `module: ES2022`, `moduleResolution: Bundler`, and an output directory for browser ESM. Keep the domain package dependency-free, build it before packaging, and have a deliberate integration PR connect its generated ESM entry through the existing local launcher/static-file path. The integration should first add selector parity tests, then wire a small consumer. Do not load TypeScript source in the browser, add a network dependency, or change the existing entry point as part of this foundation.
+
+`immutable()` is scoped to acyclic JSON-compatible trees made from primitives, arrays, and plain objects. It recursively freezes such values. Callers must not pass cyclic graphs or class instances, Maps, Sets, Dates, or other mutable built-ins.
