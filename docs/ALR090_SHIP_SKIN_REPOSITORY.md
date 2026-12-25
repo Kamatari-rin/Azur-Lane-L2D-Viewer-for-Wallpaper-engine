@@ -29,11 +29,11 @@ All identity lookups use the composite `(shipId, skinId)`. Missing catalog input
 ## Merge and ordering rules
 
 1. Static, Dock, and Spine Skin rows with the same composite identity form one immutable Skin snapshot. The same `skinId` under different `shipId` values remains separate.
-2. Metadata name precedence is Static, then Dock, then Spine. Missing names do not override present names. Conflicting non-empty names produce `metadata-conflict` and the preferred value is retained.
+2. Metadata name precedence is Static, then Dock, then Spine. Empty and whitespace-only names count as absent and do not override a non-empty name. Conflicting non-empty names produce `metadata-conflict` and the preferred value is retained. If every available name is empty, the merged Skin omits its name.
 3. Every resource variant is retained. Painting, animation prefab, Dock folder, voice cue, and Spine/model prefab remain namespaced source IDs. Provenance arrays from source rows are retained.
-4. Resource results sort by type, role, location, locale, availability, namespaced source IDs, and provenance. Identical resource mappings are retained and produce `duplicate-resource-mapping` diagnostics.
+4. Resource results sort by a canonical serialization of every ResourceVariant field, including capabilities and full provenance. Provenance and capabilities are normalized into deterministic order. Identical resource mappings are retained and produce `duplicate-resource-mapping` diagnostics.
 5. Conflicting IDs in the same resource type/role/source namespace produce `resource-claim-conflict`; no claim is discarded.
-6. Ships and skins sort lexically by their string IDs. Diagnostics sort by path, code, and message. Rebuilding from the same inputs yields the same snapshot and diagnostics.
+6. Ships and skins sort lexically by their string IDs. Diagnostics sort by path, code, and message. Input records are cloned before snapshot freezing, so ordinary mutable caller-owned records and nested arrays/objects remain unchanged and unfrozen. Reordering equivalent catalog, resource, alias-reference, or provenance entries yields the same serialized snapshot and diagnostics.
 
 The repository does not resolve whether a resource is present on disk or renderable. It preserves availability reported by adapters and keeps `unknown` when legacy data cannot establish availability.
 

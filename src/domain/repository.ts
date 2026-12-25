@@ -64,16 +64,69 @@ function compareSkin(left: Skin, right: Skin): number {
     return compareText(left.shipId, right.shipId) || compareText(left.skinId, right.skinId);
 }
 
+function canonicalValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonicalValue);
+    if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(Object.keys(record).sort(compareText).map(key => [key, canonicalValue(record[key])]));
+    }
+    return value;
+}
+
+function canonicalJson(value: unknown): string {
+    return JSON.stringify(canonicalValue(value));
+}
+
+function cloneJsonTree<T>(value: T): T {
+    if (Array.isArray(value)) return value.map(item => cloneJsonTree(item)) as T;
+    if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, cloneJsonTree(item)])) as T;
+    }
+    return value;
+}
+
+function cloneProvenance(records: readonly Skin["provenance"][number][]): Skin["provenance"] {
+    return records
+        .map(record => cloneJsonTree(record))
+        .sort((left, right) => compareText(canonicalJson(left), canonicalJson(right)));
+}
+
+function cloneResource(resource: ResourceVariant): ResourceVariant {
+    return {
+        type: resource.type,
+        role: resource.role,
+        availability: resource.availability,
+        ...(resource.location !== undefined ? { location: resource.location } : {}),
+        ...(resource.locale !== undefined ? { locale: resource.locale } : {}),
+        capabilities: [...resource.capabilities].sort(compareText),
+        sourceIds: Object.fromEntries(Object.entries(resource.sourceIds).sort(([left], [right]) => compareText(left, right))),
+        provenance: cloneProvenance(resource.provenance),
+    };
+}
+
+function cloneSkin(skin: Skin): Skin {
+    return {
+        shipId: skin.shipId,
+        skinId: skin.skinId,
+        ...(skin.name !== undefined ? { name: skin.name } : {}),
+        sourceIdentities: skin.sourceIdentities.map(identity => cloneJsonTree(identity)),
+        resources: skin.resources.map(cloneResource),
+        provenance: cloneProvenance(skin.provenance),
+    };
+}
+
+function cloneShip(ship: Ship): Ship {
+    return {
+        id: ship.id,
+        ...(ship.name !== undefined ? { name: ship.name } : {}),
+        skins: ship.skins.map(cloneSkin),
+        provenance: cloneProvenance(ship.provenance),
+    };
+}
+
 function resourceSortKey(resource: ResourceVariant): string {
-    return JSON.stringify([
-        resource.type,
-        resource.role,
-        resource.location || "",
-        resource.locale || "",
-        resource.availability,
-        Object.entries(resource.sourceIds).sort(([a], [b]) => compareText(a, b)),
-        resource.provenance.map(item => [item.sourceSystem, item.sourceRecordId || "", item.sourceRevision || ""]),
-    ]);
+    return canonicalJson(resource);
 }
 
 function dedupeSourceIdentities(records: readonly SourceSkinIdentity[]): readonly SourceSkinIdentity[] {
@@ -101,16 +154,16 @@ function aliasKey(ref: SkinRef): string | undefined {
 export function createShipSkinRepository(input: RepositoryInput): ShipSkinRepository {
     const diagnostics: CatalogDiagnostic[] = [];
     const candidates: Skin[] = [];
-    const sourceShips = input.staticShips || [];
+    const sourceShips = (input.staticShips || []).map(cloneShip);
 
     for (const ship of sourceShips) {
         for (const skin of ship.skins) candidates.push(skin);
     }
-    candidates.push(...(input.dockSkins || []), ...(input.spineMappings || []));
+    candidates.push(...(input.dockSkins || []).map(cloneSkin), ...(input.spineMappings || []).map(cloneSkin));
     candidates.sort((left, right) =>
         compareSkin(left, right) ||
         sourceRank(left) - sourceRank(right) ||
-        compareText(JSON.stringify(left), JSON.stringify(right)));
+        compareText(canonicalJson(left), canonicalJson(right)));
 
     const grouped = new Map<string, Skin[]>();
     for (const skin of candidates) {
@@ -125,9 +178,9 @@ export function createShipSkinRepository(input: RepositoryInput): ShipSkinReposi
         const orderedRows = [...rows].sort((left, right) =>
             sourceRank(left) - sourceRank(right) ||
             compareText(left.name || "", right.name || "") ||
-            compareText(JSON.stringify(left), JSON.stringify(right)));
+            compareText(canonicalJson(left), canonicalJson(right)));
         const identity = orderedRows[0];
-        const namedRows = orderedRows.filter(row => row.name !== undefined);
+        const namedRows = orderedRows.filter(row => row.name !== undefined && row.name.trim().length > 0);
         const preferredName = namedRows[0]?.name;
         const distinctNames = Array.from(new Set(namedRows.map(row => row.name)));
         if (distinctNames.length > 1) {
@@ -200,7 +253,8 @@ export function createShipSkinRepository(input: RepositoryInput): ShipSkinReposi
         skinsByShip.set(skin.shipId, rows);
     }
 
-    for (const sourceShip of [...sourceShips].sort((left, right) => compareText(left.id, right.id))) {
+    for (const sourceShip of [...sourceShips].sort((left, right) =>
+        compareText(left.id, right.id) || compareText(canonicalJson(left), canonicalJson(right)))) {
         const existing = shipsById.get(sourceShip.id);
         if (existing && existing.name !== sourceShip.name && sourceShip.name !== undefined) {
             diagnostics.push({ path: `ship(${sourceShip.id}).name`, code: "metadata-conflict", message: "conflicting ship names; selected static catalog value" });
