@@ -12,6 +12,7 @@ const files = [
     'src/domain/contracts.ts',
     'src/domain/index.ts',
     'src/domain/legacy-catalogs.ts',
+    'src/domain/repository.ts',
     'tests/domain-catalogs.test.cjs',
 ];
 

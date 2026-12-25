@@ -5,6 +5,7 @@ const {
     adaptDockCatalog,
     adaptSpineCatalog,
     adaptStaticSkinCatalog,
+    createShipSkinRepository,
 } = require('../dist/domain/index.js');
 
 test('optional local catalogs adapt read-only when assets are available', t => {
@@ -25,11 +26,14 @@ test('optional local catalogs adapt read-only when assets are available', t => {
     const staticShips = adaptStaticSkinCatalog({ ...staticCatalog, futureField: true });
     const dockRows = adaptDockCatalog(dockCatalog.map(row => ({ ...row, futureField: true })));
     const spineRows = adaptSpineCatalog(spineCatalog);
+    const repository = createShipSkinRepository({ staticShips, dockSkins: dockRows, spineMappings: spineRows });
 
     assert.equal(staticShips.length, staticCatalog.ships.length);
     assert.equal(dockRows.length, dockCatalog.length);
     assert.equal(dockRows[0].resources[0].sourceIds.folder, dockCatalog[0].folder);
     assert.ok(spineRows.length >= spineCatalog.models.length);
     assert.ok(spineRows.some(row => row.prefab !== row.sourcePrefab));
+    assert.ok(repository.ships.length >= staticCatalog.ships.length);
+    assert.ok(repository.ships.every(ship => Object.isFrozen(ship.skins)));
     assert.deepEqual(before, paths.map(path => fs.readFileSync(path)));
 });
