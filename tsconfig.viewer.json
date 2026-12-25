@@ -7,9 +7,12 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "rootDir": "src",
-    "outDir": "js/viewer-runtime",
+    "outDir": "dist/viewer",
     "noEmitOnError": true,
     "noCheck": true
   },
-  "include": ["src/domain/**/*.ts", "src/viewer/**/*.ts"]
-}
+  "include": [
+    "src/domain/**/*.ts",
+    "src/viewer/**/*.ts"
+  ]
+}\n
