@@ -56,3 +56,20 @@ test('audio play rejection is surfaced and clears the active audio session', asy
     assert.equal(status.hidden, false);
     assert.match(status.textContent, /could not be played/);
 });
+
+test('delayed voice rejection keeps the Skin identity captured when playback started', async () => {
+    let rejectPlayback;
+    const pending = new Promise((resolve, reject) => { rejectPlayback = reject; });
+    const { viewer } = makeViewer(pending);
+    viewer.currentViewerShipId = 'ship-a';
+    viewer.currentUnifiedSkinId = 'skin-a';
+    viewer.playActionVoice('main_1');
+    viewer.currentViewerShipId = 'ship-b';
+    viewer.currentUnifiedSkinId = 'skin-b';
+    rejectPlayback(new Error('decode failed'));
+    await new Promise(resolve => setImmediate(resolve));
+    const [failure] = viewer.resourceRuntimeDiagnostics.export();
+    assert.equal(failure.shipId, 'ship-a');
+    assert.equal(failure.skinId, 'skin-a');
+    assert.equal(failure.action, 'voice-playback');
+});

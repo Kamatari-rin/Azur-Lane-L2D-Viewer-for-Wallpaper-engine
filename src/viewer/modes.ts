@@ -438,6 +438,9 @@ export function installModesMethods(ViewerClass) {
                 const notice = document.getElementById('staticViewerNotice');
                 const full = (this.staticSkinCatalog || []).find(ship => String(ship.shipId) === String(shipId));
                 painting.onerror = () => {
+                    this.recordResourceRuntimeError?.({ action: 'static-painting', resourcePath: skin.imagePath || '', stage: 'image-load', errorCode: 'image-error' }, {
+                        shipId: String(shipId), skinId: String(skin.skinId || ''), mode: 'static',
+                    });
                     if (this.currentStaticSkin !== skin) return;
                     painting.removeAttribute('src');
                     painting.alt = '';

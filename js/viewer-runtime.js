@@ -652,6 +652,17 @@
     });
   }
 
+  // src/domain/resource-audit.ts
+  var RESOURCE_REQUIREMENTS = Object.freeze({
+    dockPortrait: "required",
+    staticPainting: "required",
+    effectiveJpVoice: "required",
+    cubism: "optional",
+    spine: "optional",
+    extraAnimations: "optional",
+    expressions: "optional"
+  });
+
   // src/viewer/domain-repository.ts
   function usableStaticCatalog(input) {
     if (!input || typeof input !== "object" || !Array.isArray(input.ships)) return input;
@@ -1136,6 +1147,11 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: candidates[candidates.length - 1] || "", stage: "image-load", errorCode: "image-error" }, {
+            shipId: String(image.dataset.shipId || ""),
+            skinId: String(image.dataset.skinId || ""),
+            mode: "dock"
+          });
           this.recordMissingDockPortrait(image.dataset.shipId, image.dataset.skinId, image.dataset.displayName || displayName);
         };
         if (candidates.length) image.src = "./" + candidates[0];
@@ -1143,6 +1159,11 @@
           image.removeAttribute("src");
           image.alt = "Portrait unavailable";
           visual.dataset.portraitUnavailable = "true";
+          this.recordResourceRuntimeError?.({ action: "dock-portrait", resourcePath: "", stage: "mapping", errorCode: "missing-path" }, {
+            shipId: String(image.dataset.shipId || ""),
+            skinId: String(image.dataset.skinId || ""),
+            mode: "dock"
+          });
         }
       },
       setDockDensity(density) {
@@ -2040,6 +2061,11 @@
         const notice = document.getElementById("staticViewerNotice");
         const full = (this.staticSkinCatalog || []).find((ship) => String(ship.shipId) === String(shipId2));
         painting.onerror = () => {
+          this.recordResourceRuntimeError?.({ action: "static-painting", resourcePath: skin.imagePath || "", stage: "image-load", errorCode: "image-error" }, {
+            shipId: String(shipId2),
+            skinId: String(skin.skinId || ""),
+            mode: "static"
+          });
           if (this.currentStaticSkin !== skin) return;
           painting.removeAttribute("src");
           painting.alt = "";
@@ -2294,7 +2320,7 @@
               this.playAudioSource("./" + voice.audioPath, button, () => {
                 quoteStatus2.hidden = false;
                 quoteStatus2.textContent = "This Japanese voice file could not be played locally.";
-              }, voice.text);
+              }, voice.text, { shipId: String(this.currentStaticShipId || ""), skinId: String(voice.sourceSkinId || skin.skinId || ""), mode: "static" });
             });
             grid.appendChild(button);
           }
@@ -2401,7 +2427,8 @@
         audio.currentTime = 0;
         this.clearQuotePlayback();
       },
-      playAudioSource(source, activeCard, onRejected = null, transcript = "") {
+      playAudioSource(source, activeCard, onRejected = null, transcript = "", resourceContext = null) {
+        const originatingContext = resourceContext || this.resourceRuntimeContext?.() || { shipId: "", skinId: "", mode: "" };
         this.stopCurrentAudio();
         this.clearQuotePlayback();
         if (activeCard) activeCard.classList.add("playing");
@@ -2411,8 +2438,12 @@
         this.currentAudio = audio;
         let settled = false;
         const finish2 = (rejected = false) => {
-          if (settled || this.currentAudio !== audio) return;
+          if (settled) return;
           settled = true;
+          if (rejected) {
+            this.recordResourceRuntimeError?.({ action: "voice-playback", resourcePath: source, stage: audio.error ? "decode-or-load" : "playback", errorCode: audio.error?.code || "play-rejected" }, originatingContext);
+          }
+          if (this.currentAudio !== audio) return;
           if (activeCard) {
             activeCard.classList.remove("playing");
             const bar = activeCard.querySelector(".quote-progress");
@@ -3157,6 +3188,42 @@
     });
   }
 
+  // src/viewer/resource-diagnostics.ts
+  function safeResourcePath(value) {
+    const path = String(value || "").replaceAll("\\", "/");
+    const match = path.match(/(?:^|\/)(assets\/[^?#]+)/i);
+    return match ? match[1] : "";
+  }
+  var RuntimeResourceDiagnostics = class {
+    constructor() {
+      __publicField(this, "entries", []);
+      __publicField(this, "keys", /* @__PURE__ */ new Set());
+    }
+    record(context, event) {
+      const entry = {
+        shipId: String(context.shipId || ""),
+        skinId: String(context.skinId || ""),
+        mode: String(context.mode || ""),
+        action: String(event.action || "load"),
+        resourcePath: safeResourcePath(event.resourcePath),
+        stage: String(event.stage || "load"),
+        errorCode: event.errorCode == null ? "unknown" : String(event.errorCode),
+        timestamp: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const key = JSON.stringify([entry.shipId, entry.skinId, entry.action, entry.resourcePath, entry.stage, entry.errorCode]);
+      if (this.keys.has(key)) return;
+      this.keys.add(key);
+      this.entries.push(entry);
+      if (this.entries.length > 100) {
+        const removed = this.entries.shift();
+        this.keys.delete(JSON.stringify([removed.shipId, removed.skinId, removed.action, removed.resourcePath, removed.stage, removed.errorCode]));
+      }
+    }
+    export() {
+      return [...this.entries];
+    }
+  };
+
   // src/viewer/viewer.ts
   var Viewer = class {
     constructor() {
@@ -3166,6 +3233,7 @@
       this.currentSubtitles = {};
       this.currentCharFolder = "";
       this.dockCatalog = [];
+      this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics();
       this.dockNames = {};
       this.dockDecorations = null;
       this.fullDockDecorations = {};
@@ -3213,6 +3281,20 @@
         const charValues = Object.values(charData);
         const savedChar = localStorage.getItem("selectedCharacter");
       }
+    }
+    resourceRuntimeContext() {
+      return this.currentStaticSkin ? { shipId: String(this.currentStaticShipId || ""), skinId: String(this.currentStaticSkin.skinId || ""), mode: "static" } : { shipId: String(this.currentViewerShipId || ""), skinId: String(this.currentUnifiedSkinId || ""), mode: this.localVoiceMode ? "local-voice" : "dynamic" };
+    }
+    recordResourceRuntimeError(event, context = this.resourceRuntimeContext()) {
+      this.resourceRuntimeDiagnostics || (this.resourceRuntimeDiagnostics = new RuntimeResourceDiagnostics());
+      this.resourceRuntimeDiagnostics.record(context, event);
+    }
+    exportResourceDiagnostics() {
+      const payload = { schemaVersion: 1, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), source: "viewer-runtime", resourceRuntimeErrors: this.resourceRuntimeDiagnostics.export() };
+      const link = document.createElement("a");
+      link.href = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(payload, null, 2))}`;
+      link.download = "viewer-resource-diagnostics.json";
+      link.click();
     }
     applyModelTransform() {
       if (!this.model) return;
@@ -3291,6 +3373,7 @@
       document.getElementById("qaCancelReportButton")?.addEventListener("click", () => this.toggleQaReportForm(false));
       document.getElementById("qaSaveReportButton")?.addEventListener("click", () => this.saveQaReport());
       document.getElementById("qaExportReportsButton")?.addEventListener("click", () => this.exportQaReports());
+      document.getElementById("exportResourceDiagnosticsButton")?.addEventListener("click", () => this.exportResourceDiagnostics());
       document.getElementById("qaCopyShipId")?.addEventListener("click", () => this.copyQaValue("shipId"));
       document.getElementById("qaCopySkinId")?.addEventListener("click", () => this.copyQaValue("skinId"));
       document.getElementById("qaCopyReference")?.addEventListener("click", () => this.copyQaValue("reference"));
