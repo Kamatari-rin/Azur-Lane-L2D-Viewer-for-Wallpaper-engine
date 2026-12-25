@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -29,11 +31,42 @@ def _next_value(block: str, name: str):
     return match.group(1) if match else None
 
 
+def _table_section(source: str, marker: str) -> str:
+    start = source.find(marker)
+    if start < 0:
+        return ""
+    opening = source.find("{", start)
+    if opening < 0:
+        return ""
+    depth = 0
+    quoted = False
+    escaped = False
+    for index in range(opening, len(source)):
+        char = source[index]
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+            continue
+        if char == '"':
+            quoted = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[opening:index + 1]
+    return ""
+
+
 def _change_skin(block: str) -> dict:
     start = block.find("change_skin")
     if start < 0:
         return {}
-    section = block[start:]
+    section = _table_section(block[start:], "change_skin")
     result = {}
     for name in ("group", "next", "state", "index"):
         value = _next_value(section, name)
@@ -86,11 +119,11 @@ def _read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _cubism_package(folder: str | None) -> dict:
+def _cubism_package(folder: str | None, assets_root: Path = ASSETS, root: Path = ROOT) -> dict:
     if not folder:
         return {"folder": None, "directory": False, "model3": False, "referencedFiles": 0,
                 "missingFiles": [], "complete": False}
-    directory = ASSETS / folder
+    directory = assets_root / folder
     model_path = directory / f"{folder}.model3.json"
     result = {"folder": folder, "directory": directory.is_dir(), "model3": model_path.is_file(),
               "referencedFiles": 0, "missingFiles": [], "complete": False}
@@ -109,35 +142,35 @@ def _cubism_package(folder: str | None) -> dict:
                 if motion.get("File"):
                     references.append(motion["File"])
         result["referencedFiles"] = len(references)
-        result["missingFiles"] = [str((directory / name).relative_to(ROOT)).replace("\\", "/")
+        result["missingFiles"] = [str((directory / name).relative_to(root)).replace("\\", "/")
                                    for name in references if not (directory / name).is_file()]
         result["complete"] = result["directory"] and not result["missingFiles"]
     except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
-        result["missingFiles"] = [str(model_path.relative_to(ROOT)).replace("\\", "/")]
+        result["missingFiles"] = [str(model_path.relative_to(root)).replace("\\", "/")]
     return result
 
 
-def _spine_package(model: dict) -> dict:
+def _spine_package(model: dict, assets_root: Path = ASSETS, root: Path = ROOT) -> dict:
     folder = model.get("folder")
-    directory = ASSETS / folder if folder else None
+    directory = assets_root / folder if folder else None
     missing = []
     layers = model.get("layers", []) if isinstance(model.get("layers"), list) else []
     for layer in layers:
         for name in (layer.get("skeleton"), layer.get("atlas")):
             if name and directory and not (directory / name).is_file():
-                missing.append(str((directory / name).relative_to(ROOT)).replace("\\", "/"))
+                missing.append(str((directory / name).relative_to(root)).replace("\\", "/"))
     return {"folder": folder, "directory": bool(directory and directory.is_dir()),
             "layers": len(layers), "missingFiles": missing,
             "complete": bool(directory and directory.is_dir() and layers and not missing)}
 
 
-def _static_info(row: dict | None) -> dict:
+def _static_info(row: dict | None, root: Path = ROOT) -> dict:
     if not row:
         return {"mapped": False, "kind": None, "imageAvailable": False, "imageFile": False,
                 "voiceCount": 0, "voiceFiles": 0}
-    image_path = ROOT / row.get("imagePath", "") if row.get("imagePath") else None
+    image_path = root / row.get("imagePath", "") if row.get("imagePath") else None
     voices = row.get("voices", []) if isinstance(row.get("voices"), list) else []
-    voice_files = sum(bool(v.get("audioPath") and (ROOT / v["audioPath"]).is_file())
+    voice_files = sum(bool(v.get("audioPath") and (root / v["audioPath"]).is_file())
                       for v in voices if isinstance(v, dict))
     return {"mapped": True, "kind": row.get("kind"),
             "imageAvailable": row.get("imageAvailable") is True,
@@ -175,15 +208,20 @@ def _dualform_pairs(jp_rows: dict, cubism_keys: set, spine_keys: set) -> list[di
                 (key in spine_keys and other_key in cubism_keys)):
             continue
         seen.update((key, other_key))
+        voice_actors_present = row.get("voiceActor") is not None and other.get("voiceActor") is not None
         evidence = {
             "sameShipGroup": key[0] == other_key[0],
-            "sameVoiceActor": row.get("voiceActor") == other.get("voiceActor"),
+            "voiceActorEvidencePresent": voice_actors_present,
+            "sameVoiceActor": voice_actors_present and row.get("voiceActor") == other.get("voiceActor"),
             "sameName": row.get("name") == other.get("name"),
             "reciprocalChangeSkinNext": True,
             "sameChangeSkinGroup": row.get("changeSkin", {}).get("group") == other.get("changeSkin", {}).get("group") == key[0],
             "sameChangeSkinAction": row.get("changeSkin", {}).get("action") == other.get("changeSkin", {}).get("action"),
+            "changeSkinActionEvidencePresent": bool(row.get("changeSkin", {}).get("action")) and bool(other.get("changeSkin", {}).get("action")),
         }
-        confirmed = evidence["sameShipGroup"] and evidence["sameVoiceActor"] and evidence["reciprocalChangeSkinNext"] and evidence["sameChangeSkinGroup"]
+        confirmed = (evidence["sameShipGroup"] and evidence["sameVoiceActor"] and
+                     evidence["reciprocalChangeSkinNext"] and evidence["sameChangeSkinGroup"] and
+                     evidence["sameChangeSkinAction"] and evidence["changeSkinActionEvidencePresent"])
         golden = set((key[1], other_key[1])) == {"9600032", "9600033"}
         pairs.append({"shipId": key[0], "skinIds": [key[1], other_key[1]],
                       "cubismSkinId": key[1] if key in cubism_keys else other_key[1],
@@ -195,12 +233,42 @@ def _dualform_pairs(jp_rows: dict, cubism_keys: set, spine_keys: set) -> list[di
     return pairs
 
 
-def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
-    full = _read_json(ASSETS / "dock-catalog-full.json")
-    dock = _read_json(ASSETS / "dock-catalog.json")
-    static_catalog = _read_json(ASSETS / "static-skin-catalog.json")
-    spine_catalog = _read_json(ASSETS / "spine-catalog.json")
-    jp_rows = parse_jp_rows(ASSETS / "alr076-current-jp-ship-skin-template.lua")
+def _fingerprint(path: Path, root: Path) -> dict:
+    data = path.read_bytes()
+    return {"path": str(path.relative_to(root)).replace("\\", "/"),
+            "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _viewer_logic_evidence(path: Path) -> dict:
+    source = path.read_text(encoding="utf-8")
+    required = {
+        "fallbackAllowList": all(value in source for value in STATIC_FALLBACK_IDS),
+        "dualModeBranch": "live && staticFallback ? 'dual'" in source,
+        "dualSelectionBranch": "skin.mode === 'dual' && skin.folder" in source,
+        "toggleBranch": "isStaticFallback" in source and "Static / Dynamic" in source,
+    }
+    return {"sourceSha256": hashlib.sha256(source.encode("utf-8")).hexdigest(), **required,
+            "allRequiredPatternsPresent": all(required.values()),
+            "classification": "source_mirror_inferred_until_runtime_case"}
+
+
+def audit(output_path: Path = DEFAULT_OUTPUT, *, assets_root: Path = ASSETS,
+          root: Path = ROOT, viewer_path: Path | None = None,
+          full_path: Path | None = None, dock_path: Path | None = None,
+          static_path: Path | None = None, spine_path: Path | None = None,
+          jp_path: Path | None = None) -> dict:
+    full_path = full_path or assets_root / "dock-catalog-full.json"
+    dock_path = dock_path or assets_root / "dock-catalog.json"
+    static_path = static_path or assets_root / "static-skin-catalog.json"
+    spine_path = spine_path or assets_root / "spine-catalog.json"
+    jp_path = jp_path or assets_root / "alr076-current-jp-ship-skin-template.lua"
+    viewer_path = viewer_path or root / "js/main.js"
+    viewer_logic = _viewer_logic_evidence(viewer_path)
+    full = _read_json(full_path)
+    dock = _read_json(dock_path)
+    static_catalog = _read_json(static_path)
+    spine_catalog = _read_json(spine_path)
+    jp_rows = parse_jp_rows(jp_path)
     static_rows = _index([skin | {"shipId": ship.get("shipId")} for ship in static_catalog.get("ships", [])
                           for skin in ship.get("skins", [])])
     dock_rows = _index(dock)
@@ -223,15 +291,15 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
     detail_counts = Counter()
     for key in sorted(all_keys):
         ship_id, skin_id = key
-        static = _static_info(static_rows[key][0] if static_rows.get(key) else None)
+        static = _static_info(static_rows[key][0] if static_rows.get(key) else None, root)
         static["staticFallback"] = static["mapped"] and (static["staticFallback"] or skin_id in STATIC_FALLBACK_IDS)
         cubism_row = next((row for row in dock_rows.get(key, []) if row.get("mode") != "spine"), None)
         spine_row = next((row for row in dock_rows.get(key, []) if row.get("mode") == "spine"), None)
         spine_model = spine_models.get(str(spine_row.get("prefab"))) if spine_row and spine_row.get("prefab") else None
         if not spine_model and spine_rows.get(key):
             spine_model = spine_models.get(str(spine_rows[key][0].get("prefab")))
-        cubism = _cubism_package(cubism_row.get("folder") if cubism_row else None)
-        spine = _spine_package(spine_model) if spine_model else {"folder": None, "directory": False, "layers": 0, "missingFiles": [], "complete": False}
+        cubism = _cubism_package(cubism_row.get("folder") if cubism_row else None, assets_root, root)
+        spine = _spine_package(spine_model, assets_root, root) if spine_model else {"folder": None, "directory": False, "layers": 0, "missingFiles": [], "complete": False}
         dynamic_intent = bool(cubism_row or spine_row or static.get("kind") == "live2d" or jp_rows.get(key, {}).get("l2dDynamic"))
         mode, toggle = _viewer_mode(key, bool(cubism_row), bool(spine_row), static)
         row_issues = []
@@ -249,7 +317,7 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
             if prefab and not (ASSETS / prefab).is_dir():
                 row_issues.append("missing_resources")
         if cubism_row and static["mapped"] and not toggle:
-            row_issues.append("missing_toggle")
+            row_issues.append("toggle_inferred_missing")
         for source, duplicates in duplicate_sources.items():
             if key in duplicates:
                 row_issues.append("duplicate")
@@ -261,7 +329,7 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
             elif category == "missing_resources":
                 detail = "dynamic_package_missing" if not cubism_row and not spine_row else \
                     ("cubism_package_incomplete" if cubism_row else "spine_package_incomplete")
-            elif category == "missing_toggle":
+            elif category == "toggle_inferred_missing":
                 detail = "cubism_static_dynamic_toggle_missing"
             elif category == "duplicate":
                 detail = "source_catalog_duplicate"
@@ -269,12 +337,11 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
                 detail = category
             detail_counts[detail] += 1
             issues.append({"category": category, "shipId": ship_id, "skinId": skin_id,
-                           "priority": "P0" if category == "missing_resources" and skin_id == "317020" else
-                                      ("P1" if category in {"dualform_split", "missing_toggle"} else "P2"),
+                           "priority": "P1" if category == "dualform_split" else "P2",
                            "detail": detail,
                            "reason": "Dynamic record has no verified static mapping" if category == "missing_mapping" else
                                      "Dynamic package resource is missing or incomplete" if category == "missing_resources" else
-                                     "Viewer selects live2d without a Static / Dynamic toggle" if category == "missing_toggle" else
+                                     "Viewer mode logic infers no Static / Dynamic toggle for this Cubism row" if category == "toggle_inferred_missing" else
                                      "Catalog source contains duplicate identity key"})
         records.append({"shipId": ship_id, "skinId": skin_id,
                         "jpMetadata": jp_rows.get(key), "static": static,
@@ -282,7 +349,9 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
                                      "cubismPackage": cubism, "spineMapped": bool(spine_row),
                                      "spinePrefab": spine_row.get("prefab") if spine_row else None,
                                      "spinePackage": spine},
-                        "viewer": {"mode": mode, "toggleAvailable": toggle, "duplicateKey": bool(row_issues and "duplicate" in row_issues)},
+                        "viewer": {"mode": mode, "modeConfidence": "source_mirror_inferred",
+                                   "toggleAvailableInferred": toggle,
+                                   "duplicateKey": bool(row_issues and "duplicate" in row_issues)},
                         "issues": row_issues})
     pairs = _dualform_pairs(jp_rows, cubism_keys, spine_keys)
     for pair in pairs:
@@ -302,19 +371,22 @@ def audit(output_path: Path = DEFAULT_OUTPUT) -> dict:
         "spineModels": len(spine_catalog.get("models", [])),
         "cubismPackagesComplete": sum(r["dynamic"]["cubismPackage"]["complete"] for r in records if r["dynamic"]["cubismMapped"]),
         "spinePackagesComplete": sum(r["dynamic"]["spinePackage"]["complete"] for r in records if r["dynamic"]["spineMapped"]),
-        "toggleAvailable": sum(r["viewer"]["toggleAvailable"] for r in records if r["dynamic"]["cubismMapped"] or r["dynamic"]["spineMapped"]),
-        "toggleMissing": category_counts["missing_toggle"],
+        "toggleAvailableInferred": sum(r["viewer"]["toggleAvailableInferred"] for r in records if r["dynamic"]["cubismMapped"] or r["dynamic"]["spineMapped"]),
+        "toggleMissingInferred": category_counts["toggle_inferred_missing"],
         "dualformPairs": len(pairs), "dualformSplits": category_counts["dualform_split"],
         "issuesByCategory": dict(category_counts), "issuesByDetail": dict(detail_counts),
     }
     priority = Counter(item["priority"] for item in issues)
     report = {"schemaVersion": 1, "audit": "ALR-085 Dynamic / DualForm JP Dock audit",
               "readOnly": True,
-              "inputs": {"jpLua": "assets/alr076-current-jp-ship-skin-template.lua",
-                          "staticCatalog": "assets/static-skin-catalog.json",
-                          "dockCatalog": "assets/dock-catalog.json",
-                          "dockCatalogFull": "assets/dock-catalog-full.json",
-                          "spineCatalog": "assets/spine-catalog.json"},
+              "generatedAt": datetime.now(timezone.utc).isoformat(),
+              "viewerModeEvidence": viewer_logic,
+              "inputs": {"jpLua": _fingerprint(jp_path, root),
+                          "staticCatalog": _fingerprint(static_path, root),
+                          "dockCatalog": _fingerprint(dock_path, root),
+                          "dockCatalogFull": _fingerprint(full_path, root),
+                          "spineCatalog": _fingerprint(spine_path, root),
+                          "viewerSource": _fingerprint(viewer_path, root)},
               "counts": counts, "priorityCounts": dict(priority),
               "reference": {"shipId": "960003", "skinIds": ["9600032", "9600033"],
                             "rule": "explicit reciprocal change_skin, same ship group and voice actor are required for identity confirmation"},

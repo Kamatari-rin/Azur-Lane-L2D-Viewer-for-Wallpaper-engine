@@ -1,6 +1,6 @@
 # ALR-085. JP Dynamic / DualForm audit
 
-Аудит выполнен read-only от `main` после merge PR #43, commit `3201318`. Viewer, production catalogs, модели, озвучка и система эмоций не изменялись. Машинный результат записан в ignored-файл `assets/alr085-dynamic-dualform-audit.json`.
+Аудит выполнен read-only от `main` после merge PR #43, commit `3201318`. Viewer, production catalogs, модели, озвучка и система эмоций не изменялись. Машинный результат записан в ignored-файл `assets/alr085-dynamic-dualform-audit.json`. JSON содержит UTC timestamp и SHA-256/size для каждого входного файла, включая `js/main.js`.
 
 ## Источники и метод
 
@@ -18,30 +18,31 @@ Viewer identity использует `(shipId, skinId)`. Похожие имен
 - Spine Dock mappings — **215**
 - Spine catalog rows — **221** из **206** моделей
 - локально полных Spine package mappings — **215/215**
-- Viewer toggle доступен для **222** Dynamic/Spine rows
-- Cubism Static / Dynamic toggle отсутствует у **242** rows
-- подтверждённых DualForm pairs — **8**, из них Golden Hind уже обработан и **7** остаются split
+- Viewer toggle доступен для **222** Dynamic/Spine rows по source mirror
+- Static / Dynamic toggle отсутствует у **242** Cubism rows по source based inference
+- найденных reciprocal Cubism/Spine candidate pairs — **8**
+- identity-confirmed DualForm pairs — **7**, из них Golden Hind уже обработан и **6** остаются split
 - duplicate source mappings — **6**
 
 ## Проблемы и приоритеты
 
 Точные записи, включая все shipId/skinId, находятся в `issues` машинного JSON.
 
-### P0. Отдельный missing Dynamic resource
+### P1. Отдельный missing Dynamic resource
 
 - `31702 / 317020` — JP metadata и static painting существуют, но нет Dynamic Dock mapping и локального Cubism/Spine package. Static viewer работает, Dynamic toggle недоступен. Это отдельный follow-up, поскольку resource package отсутствует целиком.
 
-### P1. Missing Static / Dynamic toggle — 242 записи
+### P2. Missing Static / Dynamic toggle, inferred — 242 записи
 
-У этих rows есть полные Cubism package и static painting, но Viewer классифицирует их как `live2d` и не предоставляет переключатель на Static. Список полностью сохранён в JSON. Адресные проверки включают `503011` и `499023`.
+У этих rows есть полные Cubism package и static painting, но production Viewer source mirror классифицирует их как `live2d`, а отдельный Static / Dynamic branch для них не заявлен. Это source based inference, а не 242 отдельных runtime assertions. Список полностью сохранён в JSON. Адресные проверки включают `503011` и `499023`.
 
-`503011` имеет полную JP static запись с 28 voice files и полный Cubism package `chien_wu_dressed_for_just_tonight`, но Viewer mode `live2d`, toggle отсутствует. Его linked Spine form `503012` — отдельная Spine row. JP `change_skin` связывает их явно.
+`503011` имеет полную JP static запись с 28 voice files и полный Cubism package `chien_wu_dressed_for_just_tonight`, но source mirror Viewer mode `live2d`, Static / Dynamic branch отсутствует. Его linked Spine form `503012` — отдельная Spine row. JP `change_skin` связывает их явно.
 
-`499023` имеет полную JP static запись с 28 voice files и полный Cubism package `friedrich_der_gro_e_boudoir_s_lingering_flame`, но Viewer mode `live2d`, toggle отсутствует. Его linked Spine form `499024` — отдельная Spine row. JP `change_skin` связывает их явно.
+`499023` имеет полную JP static запись с 28 voice files и полный Cubism package `friedrich_der_gro_e_boudoir_s_lingering_flame`, но source mirror Viewer mode `live2d`, Static / Dynamic branch отсутствует. Его linked Spine form `499024` — отдельная Spine row. JP `change_skin` связывает их явно.
 
 Golden Hind `9600032` уже имеет `dual` mode и `Live2D / Dynamic` toggle. Его Spine counterpart `9600033` остаётся отдельной linked Spine row, поэтому эталон не помечен как новая проблема.
 
-### P1. DualForm split — 7 подтверждённых пар
+### P1. DualForm split — 6 подтверждённых пар
 
 Все пары имеют explicit reciprocal JP `change_skin` и одну игровую identity. Viewer пока показывает две записи, Cubism и Spine.
 
@@ -52,10 +53,11 @@ Golden Hind `9600032` уже имеет `dual` mode и `Live2D / Dynamic` toggle
 | 70502 | 705022 | 705023 |
 | 80110 | 801101 | 801102 |
 | 90107 | 901073 | 901074 |
-| 39906 | 399062 | 399063 |
 | 49902 | 499023 | 499024 |
 
-`705022 ↔ 705023` подтверждена общей ship group, voice actor, reciprocal link и `change_skin.group`. JP display names различаются, поэтому имя не использовалось как причина объединения.
+`705022 ↔ 705023` подтверждена общей ship group, non-null voice actor, reciprocal link, `change_skin.group` и общей `change_skin.action`. JP display names различаются, поэтому имя не использовалось как причина объединения.
+
+`399062 ↔ 399063` остаётся unconfirmed candidate. У обеих строк отсутствует non-null `change_skin.action`, поэтому совпадения остальных полей недостаточно для identity confirmation.
 
 ### P1. Duplicate Spine source mapping — 6 записей
 
@@ -82,15 +84,15 @@ Page errors — **0**. Browser additionally requested four optional legacy portr
 
 ## ALR-086+
 
-1. **ALR-086-A** should implement a reviewed Static / Dynamic toggle for the 242 complete Cubism rows, starting with the seven confirmed DualForm Cubism forms and the separately requested `503011` and `499023`.
-2. **ALR-086-B** should resolve the seven confirmed DualForm splits using explicit JP identity evidence and preserve one user-facing identity per pair.
+1. **ALR-086-A** should implement a reviewed Static / Dynamic toggle for the 242 complete Cubism rows, starting with the six confirmed DualForm Cubism forms and the separately requested `503011` and `499023`.
+2. **ALR-086-B** should resolve the six confirmed DualForm splits using explicit JP identity evidence and preserve one user-facing identity per pair.
 3. **ALR-086-C** should resolve six duplicate Spine source mappings by choosing one verified package per identity and recording the rejected source.
 4. **ALR-086-D** should investigate the 18 missing Dynamic mappings/resources, with `317020` first because its base row currently has no Dynamic package at all.
 5. **ALR-086-E** should add the 11 Spine-only static catalog mappings after package and metadata review.
 
 ## Test result
 
-- ALR-085 audit logic tests — **4 passed**
-- full Python suite — **119 passed**
+- ALR-085 audit logic tests — **6 passed**
+- full Python suite — **121 passed**
 - full Node suite — **66 passed**
 - `git diff --check` — **pass**
