@@ -512,7 +512,10 @@ export function installModesMethods(ViewerClass) {
         hideDock() {
                 const dock = document.getElementById('dockView');
                 const back = document.getElementById('dockBackBtn');
-                if (dock) dock.hidden = true;
+                if (dock && !dock.hidden) {
+                    this.dockScrollTop = dock.scrollTop;
+                    dock.hidden = true;
+                }
                 if (back) back.hidden = false;
                 this.updateQaControls();
             },
@@ -533,7 +536,10 @@ export function installModesMethods(ViewerClass) {
                 document.getElementById('staticViewerNotice').hidden = true;
                 const dock = document.getElementById('dockView');
                 const back = document.getElementById('dockBackBtn');
-                if (dock) dock.hidden = false;
+                if (dock) {
+                    dock.hidden = false;
+                    dock.scrollTop = this.dockScrollTop ?? 0;
+                }
                 if (back) back.hidden = true;
                 this.updateRarityBadge(null);
                 this.updateQaControls();

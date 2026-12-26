@@ -3,12 +3,61 @@
 .dock-shell { width: 100%; max-width: none; margin: 0 auto; }
 .dock-title { text-align: center; font-size: 28px; font-weight: 800; margin-bottom: 6px; }
 .dock-subtitle { color: #94a3b8; margin-bottom: 12px; text-align: center; }
-.dock-density-controls { display: flex; justify-content: center; gap: 6px; margin: 0 auto 14px; }
+.dock-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin-bottom: 14px;
+}
+.dock-search {
+    display: flex;
+    align-items: center;
+    flex: 0 1 400px;
+    min-width: 0;
+    border: 1px solid #475569;
+    border-radius: 7px;
+    background: #171f2d;
+}
+.dock-search:focus-within { border-color: #38bdf8; }
+#dockSearch {
+    min-width: 0;
+    flex: 1;
+    padding: 8px 0 8px 11px;
+    border: 0;
+    outline: none;
+    color: #f8fafc;
+    background: transparent;
+    font: 14px 'Segoe UI', sans-serif;
+}
+#dockSearch::placeholder { color: #a7b6ca; }
+#dockSearch::-webkit-search-cancel-button { display: none; }
+#dockSearchClear {
+    background: transparent;
+    color: #bae6fd;
+    border: 0;
+    cursor: pointer;
+    width: 32px;
+    font-size: 21px;
+}
+#dockSearchClear:disabled { visibility: hidden; }
+#dockMatchCount {
+    border-left: 1px solid #475569;
+    padding: 0 10px;
+    color: #bae6fd;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+#dockNoResults { text-align: center; padding: 24px 0; color: #cbd5e1; }
+.dock-density-controls { display: flex; justify-content: center; gap: 6px; }
 .dock-density-button { padding: 6px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
 .dock-density-button[aria-pressed="true"] { border-color: #38bdf8; background: #0c4a6e; color: #f8fafc; }
 .dock-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr));
+    /* Reserve empty columns so a single match keeps its density. */
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--dock-card-min, 145px)), 1fr));
     justify-content: stretch;
     align-content: start;
     gap: var(--dock-row-gap) var(--dock-column-gap);
@@ -28,7 +77,7 @@
 .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class { position: absolute; pointer-events: none; }
 @media (max-width: 560px) {
     #dockView { padding: 14px 10px 22px; }
-    .dock-density-controls { margin-bottom: 10px; }
+    .dock-toolbar { margin-bottom: 10px; }
     .dock-density-button { padding: 6px 10px; }
 }
 #dockBackBtn { position: fixed; top: 14px; left: 14px; z-index: 3001; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }
