@@ -203,6 +203,10 @@ def inspect(ids, root=ROOT, *, identities_only=False):
         add("dock", row)
     models = []
     for model in read("spine-catalog.json", {}).get("models", []):
+        for row in model.get("jpSkins", []):
+            if row.get("legacyJP"):
+                add("spineAlias", row["legacyJP"], canonicalShipId=row["shipId"],
+                    canonicalSkinId=row["skinId"], package=model.get("folder"))
         rows = [r for r in model.get("jpSkins", []) if str(r["skinId"]) in items]
         if rows:
             models.append(dict(model, jpSkins=rows))

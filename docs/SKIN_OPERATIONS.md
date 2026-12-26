@@ -87,7 +87,7 @@ gaps = metadata_batch(audit=audit)
 Для нового Skin сперва выполните [Metadata](#metadata). [Операция восстановления](../tools/voice_recovery.py) читает проверенный кеш, не обновляет его и не принимает реплики из отчёта. Нужна сборка Viewer. Без --apply команда только читает локальные данные. Для просмотра всех действий, текста, own, старых записей, наследования, кандидатов и ошибок добавьте --json.
 
 ```powershell
-python tools/skin_ops.py voice recover --skin-id 101560 900351 --plan --json
+python tools/skin_ops.py voice recover --skin-id 101560 105170 --plan --json
 python tools/skin_ops.py voice recover --ship-id 10156 --skin-id 101560 --apply
 npm run audit:voice-routing
 Copy-Item reports/voice-routing-audit.json reports/skin-ops-input.json
@@ -103,7 +103,7 @@ python tools/skin_ops.py inspect --audit reports/skin-ops-input.json --json | Se
 ```python
 from tools.skin_ops import voice_recover
 
-ids = ["101560", "900351"]
+ids = ["101560", "105170"]
 plan = voice_recover(ids)
 result = voice_recover(ids, apply=True, expected_hash=plan["summary"]["before"])
 ```
@@ -166,7 +166,78 @@ python tools/skin_ops.py portrait install --ship-id 10156 --skin-id 101561 --fil
 python tools/skin_ops.py portrait install --skin-id 101560 101561 --file .\first.png .\second.png --provenance "owner" --apply
 ```
 
-API — `portrait_install(["101561"], ["portrait.png"], provenance="owner", apply=True)`. Установка переключает ссылку Skin на файл с Ship, Skin и SHA-256 в имени. Прежний файл сохраняется. Обновите страницу и проверьте Dock. [Viewer](../src/viewer/catalog.ts) использует dockPortrait_<shipId>, затем default или первый Skin. viewerDefaultSkin_<shipId> отдельно определяет открываемый Skin. Допустим компактный портрет выбранной формы и её пакетный icon.png. Full Dock fallback применяется без выбранного Skin. Полная painting и текстура атласа исключены.
+API — `portrait_install(["101561"], ["portrait.png"], provenance="owner", apply=True)`. Установка переключает ссылку Skin на файл с Ship, Skin и SHA-256 в имени. Прежний файл сохраняется. Обновите страницу и проверьте Dock. Допустим компактный портрет выбранной формы и её пакетный icon.png. Full Dock fallback применяется без выбранного Skin. Полная painting и текстура атласа исключены.
+
+## Предпочитаемый Skin и Dock (ALR-102)
+
+В боковом списке нажмите ☆ у нужного Skin. [Viewer](../src/viewer/catalog.ts) сразу обновит одну карточку Dock и сохранит канонический Skin в `viewerDefaultSkin_<shipId>` и `dockPortrait_<shipId>`. Текущая сцена остаётся открытой до выбора строки или повторного входа. ★ снимает выбор. Без предпочтения открывается исходный default или первый доступный Skin. При отсутствии компактного портрета выбранного Skin видна заглушка. Возврат в Dock сохраняет сетку и прокрутку. После внешних изменений каталогов перезагрузите страницу.
+
+Настройки действуют в пределах профиля и origin. При чтении старых ключей приоритет имеет допустимый viewerDefaultSkin, затем dockPortrait. Оба проверяются в пределах корабля с учётом sourceSkinIds DualForm. Старые расходящиеся значения синхронизируются при следующем нажатии. Избранные папки favoriteSkins и избранный корабль сохраняются отдельно. Для подтверждённых альтернативных ID Viewer один раз переносит выбор и состояние Spine при отсутствии настроек у цели, оставляет исходные ключи и ставит migratedShip_<oldId>, чтобы сброс не отменился при перезапуске.
+
+## Диагностика и миграция Spine (ALR-102)
+
+JP ship_skin_template содержит отдельные событийные группы с Ship ID = Skin ID. При совпадении prefab или painting импорт Spine включал их в jpSkins одного пакета. Генераторы создавали карточку на каждую пару. Теперь [общие правила](../tools/spine_identities.py) применяются в prepare_spine_bulk и get_skin до публикации Dock. Исходная строка остаётся в legacyJP, старый ID в legacyShipId, данные Static в legacyStatic. Для операций записи используйте целевую пару.
+
+1. Сохраните исходные отчёты обоих аудитов. Запустите команды из корня Viewer с установленными локальными каталогами. Без флага apply операция показывает план.
+
+```powershell
+python tools/skin_ops.py inspect --skin-id 900351 105170 900001 101100 900330 305100 --json
+python -m tools.spine_identities
+```
+
+2. Сравните crossShipJP по отдельным полям с группировкой моделей shared и списком outsideFullDock. crossShipJP включает исторические ID. Для добавления правила проверьте группу и конкретный Skin по ALR-071 и актуальному шаблону ALR-076, сверяйте один пакет, оба поля, исходную и целевую пару и Full Dock. ALR-073 подтверждал связь для оформления. Одного имени, совпадения prefab или оформления недостаточно. При новом расхождении оставьте обе записи до проверки.
+
+| Исходный ID | Ship / Skin | prefab и painting |
+|---|---|---|
+| 900392 | 71801 / 718010 | kalangshitade |
+| 900422 | 20513 / 205130 | qianwei |
+| 900436 | 70104 / 701043 | tashigan_4 |
+| 900351 | 10517 / 105170 | xinzexi |
+| 900457 | 20210 / 202102 | geluosite_3 |
+| 900434 | 30508 / 305082 | tuzuo_3 |
+
+У 900001 и 101100 различаются имя и painting (kenisibao-ui и bote). У 900330 и 305100 различаются painting (wuzang_s и wuzang). Обе пары остаются раздельными. Вне Full Dock также остаются специальные корабли 990001–990003. Общие модели нескольких Skin одного корабля сохраняются.
+
+3. Закройте Viewer и остановите другие генераторы. Примените план и повторите. Команда проверяет ALR-071 и при наличии локального Lua также ALR-076. Она блокирует импорт Static и прекращает перенос при отличиях портретов, уникальной озвучке или дополнительном Skin. В assets/alr102-* сохраняются три исходных каталога, plan.json и после успеха receipt.json с SHA-256. Файлы заменяются атомарно по одному с откатом при исключении. При аварийном завершении между заменами проверьте хеши по plan.json и восстановите все три исходных JSON из одной копии перед повтором. Игровые файлы не затрагиваются.
+
+```powershell
+python -m tools.spine_identities --apply
+python -m tools.spine_identities --apply
+npm.cmd run audit:resources
+npm.cmd run audit:voice-routing
+```
+
+4. Ожидается пустой changed при повторе. Сравните все оставшиеся пары по reports/voice-routing-audit.json и наборы ошибок по Ship, Skin и code. Для старых ID проверьте folder, пути и хеши голосов и портретов у целей. На локальной базе ALR-101 все 30 реплик 900351 уже есть у 105170. Все 206 пакетов сохранены. У 2533 оставшихся пар отчёт маршрутизации совпал целиком.
+
+| Показатель | До | После |
+|---|---:|---:|
+| Корабли | 924 | 918 |
+| Пары Ship/Skin | 2539 | 2533 |
+| Подтверждённые лишние карточки | 6 | 0 |
+| Неоднозначные пары | 2 | 2 |
+| Нет компактного портрета | 26 | 26 |
+| Нет Static painting | 11 | 5 |
+| Предупреждения jp-voice-unknown | 83 | 78 |
+| Подтверждённый маршрут голоса | 2529 | 2528 |
+| Нет проверенного маршрута | 10 | 5 |
+
+5. Для этой базы после build задайте ALR101_SMOKE=1 и ALR100_SMOKE=1 и запустите `node tools/smoke-viewer-browser.cjs` для file, затем с URL локального HTTP-сервера. Проверка рассчитана на 918 кораблей и 916 видимых карточек. Она нажимает звёзды и кнопки возврата, проверяет повторный вход, перезагрузку, сброс и отдельный старый профиль.
+
+### Исключения Dock и оформление
+
+По решению владельца `HIDDEN_DOCK_ALTERNATIVES` в [catalog.ts](../src/viewer/catalog.ts) исключает 900001 и 900330 из обоих путей создания карточек. Обе исходные пары остаются в доменном каталоге, диагностике и аудите. Это правило видимости не устанавливает соответствие Skin. Для отмены достаточно изменить набор и пересобрать Viewer.
+
+При сбросе до первого открытия Viewer завершает однократный перенос старой настройки, затем удаляет оба ключа выбора. Повторное чтение должно вернуть исходный Skin (например, 202100 для 20210), сохранив настройку анимации 202102 из 900457. Регрессия проверяется тестом `reset before first alias read`.
+
+### Локальный шрифт имён
+
+В JP-клиенте поле `ui/dockyardui → ShipCardTpl/content/info/name_mask/name` использует Unity Text с размером 28 и стилем Normal. Ссылка m_FontData.m_Font (FileID 5, PathID 8396623446292707879) указывает на CAB-14f69fe4ffe52503d29a03be5738ed3a, объект ZhunYuan из font/zhunyuan. Игровое семейство — OT-PFolk ProN, полное имя OT-PFolk ProN M или OT-Pフォーク ProN M. PostScript — OT-PFolkProN-Medium. В OpenType nameID 17 указано M, usWeightClass 505. При выборе начертания ориентируйтесь на M, несмотря на старое поле nameID 2 со значением Bold.
+
+1. Проверьте [условия Morisawa](https://policies.morisawafonts.com/eula/fonts/desktop/) для своего устройства и сценария. Для локального использования войдите в Desktop Manager с действующей лицензией и активируйте [Folk ProN](https://morisawafonts.com/fonts/165/) в начертании M. Меню [каталога Morisawa](https://www.morisawa.co.jp/topic/specimenbook/mf2025-2026.pdf#page=125) — A P-OTF Folk ProN или A P-OTF フォーク ProN. В разных выпусках внутренние имена могут отличаться. Лицензия игрового издания выдана Yostar. Используйте собственную лицензированную установку. Desktop-подписка сама по себе не даёт разрешения на распространение web-шрифта.
+2. Перезапустите Viewer. Только подписи Dock проверяют локальные имена. При отсутствии шрифта используется [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp), далее Yu Gothic, Meiryo и sans-serif. Файлы шрифтов в Viewer не входят, обращений к серверу шрифтов нет.
+3. В Edge откройте Elements → Computed → Rendered Fonts для `.dock-card-name`. Проверяйте фактические глифы, одного списка CSS недостаточно. Для Compact и Large при 2560×1440 CSS px и DPR 1.5 проверьте длинные имена 40199 и 970207, края рамки, переносы, отсутствие обрезки и запросов Font в Network. Повторите при отключённой гарнитуре.
+
+Проверочные корабли для рамок — 10102, 10517, 69902 и 970404. Поля прозрачности отличаются у вариантов JP shipframe. При смене набора рамок проверьте суффиксы файлов в configureDockFrame и отступы в index.html. Значок фракции исключён только из рендера. Данные фракции доступны через decorationForShip.
 
 ## Painting
 

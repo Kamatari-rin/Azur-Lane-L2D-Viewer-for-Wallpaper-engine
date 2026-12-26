@@ -2,6 +2,15 @@
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } from './domain-repository.js';
 
+// Owner-approved visibility exceptions only. Keep both JP identities in the repository.
+const HIDDEN_DOCK_ALTERNATIVES = new Set(['900001', '900330']);
+
+function configureDockFrame(visual, frame) {
+    // JP shipframe sprite variants have different transparent margins.
+    const variant = frame?.match(/_(5_0|4_0|4_1|3_1|5)\.png$/);
+    if (variant) visual.dataset.frame = variant[1];
+}
+
 export function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
         async buildDockCatalog() {
@@ -92,6 +101,8 @@ export function installCatalogMethods(ViewerClass) {
                 const runtimeDomain = createRuntimeRepository(this.staticSkinCatalogSource, this.dockCatalog, this.spineCatalogSource);
                 this.domainRepository = runtimeDomain.repository;
                 this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+                this.shipAliases = new Map(this.dockCatalog.filter(row => row.legacyShipId)
+                    .map(row => [String(row.shipId), row]));
                 this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog);
                 this.unifiedSkinCache = new Map();
                 this.fullDockCatalog = fullCatalog;
@@ -111,7 +122,10 @@ export function installCatalogMethods(ViewerClass) {
                 }
                 grid.replaceChildren();
                 const cardContainer = document.createDocumentFragment ? document.createDocumentFragment() : grid;
+                let totalShips = 0;
                 for (const [shipId, skins] of grouped) {
+                    if (HIDDEN_DOCK_ALTERNATIVES.has(String(shipId))) continue;
+                    totalShips++;
                     const card = document.createElement('article');
                     card.className = 'dock-card';
                     card.dataset.shipId = shipId;
@@ -126,6 +140,7 @@ export function installCatalogMethods(ViewerClass) {
                     const portrait = this.dockPortraitResolution(shipId, skins, full?.portraitPath);
                     const visual = document.createElement('div');
                     visual.className = 'dock-card-visual';
+                    configureDockFrame(visual, decoration?.frame);
                     const appendDecorationImage = (path, className) => {
                         if (!path) return;
                         const layer = document.createElement('img');
@@ -154,7 +169,6 @@ export function installCatalogMethods(ViewerClass) {
                     appendDecorationImage(decoration?.frame, 'dock-layer-frame');
                     appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
                     appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
-                    appendDecorationImage(decoration?.factionIcon, 'dock-layer-faction');
                     const name = document.createElement('div');
                     name.className = 'dock-card-name';
                     name.textContent = this.dockNames[shipId] || portrait.displayName.split(' - ')[0] || portrait.displayName;
@@ -177,7 +191,8 @@ export function installCatalogMethods(ViewerClass) {
                 const installedIds = new Set(grouped.keys());
                 for (const item of fullCatalog) {
                     const shipId = String(item.shipId);
-                    if (installedIds.has(shipId)) continue;
+                    if (installedIds.has(shipId) || HIDDEN_DOCK_ALTERNATIVES.has(shipId)) continue;
+                    totalShips++;
                     const card = document.createElement('article');
                     card.className = 'dock-card dock-card-static';
                     card.dataset.shipId = shipId;
@@ -187,6 +202,7 @@ export function installCatalogMethods(ViewerClass) {
                     card.tabIndex = 0;
                     const visual = document.createElement('div');
                     visual.className = 'dock-card-visual';
+                    configureDockFrame(visual, decoration?.frame);
                     const appendStaticLayer = (path, className) => {
                         if (!path) return;
                         const layer = document.createElement('img');
@@ -215,7 +231,6 @@ export function installCatalogMethods(ViewerClass) {
                     visual.appendChild(image);
                     appendStaticLayer(decoration.frame, 'dock-layer-frame');
                     appendStaticLayer(decoration.classIcon, 'dock-layer-class');
-                    appendStaticLayer(decoration.factionIcon, 'dock-layer-faction');
                     const name = document.createElement('div');
                     name.className = 'dock-card-name';
                     name.textContent = fullNames[shipId] || item.displayName;
@@ -236,7 +251,6 @@ export function installCatalogMethods(ViewerClass) {
                     cardContainer.appendChild(card);
                 }
                 if (cardContainer !== grid) grid.appendChild(cardContainer);
-                const totalShips = fullCatalog.length || grouped.size;
                 if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
                 this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
                 this.updateQaControls();
@@ -301,12 +315,7 @@ export function installCatalogMethods(ViewerClass) {
         dockPortraitResolution(shipId, installedSkins, fallbackPath) {
                 const id = String(shipId);
                 const skins = this.unifiedSkinsForShip(id);
-                const portraitPreference = localStorage.getItem('dockPortrait_' + id);
-                const bySkinPreference = preference => skins.find(skin =>
-                    String(skin.skinId) === String(preference) ||
-                    skin.sourceSkinIds?.some(sourceId => String(sourceId) === String(preference))
-                );
-                const preferred = bySkinPreference(portraitPreference);
+                const preferred = this.preferredSkin(id, skins);
                 const selected = preferred || skins.find(skin => skin.isDefault) || skins[0];
                 const paths = this.compactPortraitPathsForSkin(selected);
                 if (!selected && this.isCompactPortraitPath(fallbackPath)) paths.push(fallbackPath);
@@ -355,11 +364,60 @@ export function installCatalogMethods(ViewerClass) {
                 return [...(this.dockPortraitDiagnostics || [])];
             },
 
+        preferredSkin(id, skins) {
+                const resolve = value => value && skins.find(skin =>
+                    skin.skinId === value || skin.sourceSkinIds?.includes(value));
+                const viewerKey = 'viewerDefaultSkin_' + id;
+                const portraitKey = 'dockPortrait_' + id;
+                const saved = localStorage.getItem(viewerKey);
+                const portrait = localStorage.getItem(portraitKey);
+                let preferred = resolve(saved) || resolve(portrait);
+                const alias = this.shipAliases?.get(String(id));
+                if (alias && resolve(alias.skinId)) {
+                    const old = alias.legacyShipId;
+                    const marker = 'migratedShip_' + old;
+                    if (!localStorage.getItem(marker)) {
+                        const animation = 'spineAnimationEnabled_';
+                        const enabled = localStorage.getItem(animation + old);
+                        if (enabled != null && localStorage.getItem(animation + alias.skinId) == null)
+                            localStorage.setItem(animation + alias.skinId, enabled);
+                        if (!preferred && (localStorage.getItem('viewerDefaultSkin_' + old) === old ||
+                                localStorage.getItem('dockPortrait_' + old) === old)) {
+                            preferred = resolve(alias.skinId);
+                            localStorage.setItem(viewerKey, preferred.skinId);
+                            localStorage.setItem(portraitKey, preferred.skinId);
+                        }
+                        localStorage.setItem(marker, '1');
+                    }
+                }
+                return preferred;
+            },
+
         setDockPortraitSkin(shipId, skinId) {
                 const id = String(shipId);
-                const skin = this.domainRepository?.getSkin({ shipId: id, skinId: String(skinId) });
-                if (!skin) return false;
-                localStorage.setItem('dockPortrait_' + id, String(skin.skinId));
+                const skins = this.unifiedSkinsForShip(id);
+                const skin = skins.find(row =>
+                    row.skinId === String(skinId) || row.sourceSkinIds?.includes(String(skinId)));
+                if (skinId !== null && !skin) return false;
+                // Finish any one-time alias import before clearing both preference keys.
+                if (skinId === null) this.preferredSkin(id, skins);
+                for (const prefix of ['viewerDefaultSkin_', 'dockPortrait_']) {
+                    if (skin) localStorage.setItem(prefix + id, skin.skinId);
+                    else localStorage.removeItem(prefix + id);
+                }
+                const old = globalThis.document?.querySelector?.('#dockGrid .dock-card-portrait[data-ship-id="' + id + '"]');
+                if (old?.parentElement) {
+                    const visual = old.parentElement;
+                    const portrait = this.dockPortraitResolution(id);
+                    const image = old.cloneNode(false);
+                    old.onerror = null;
+                    image.removeAttribute('src');
+                    image.dataset.skinId = portrait.skinId || '';
+                    image.dataset.displayName = portrait.displayName;
+                    delete visual.dataset.portraitUnavailable;
+                    old.replaceWith(image);
+                    this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
+                }
                 return true;
             },
 
@@ -467,6 +525,7 @@ export function installCatalogMethods(ViewerClass) {
                 if (!list) return;
                 list.replaceChildren();
                 const activeId = String(this.currentUnifiedSkinId || '');
+                const preferred = this.preferredSkin(shipId, skins);
                 for (const skin of skins) {
                     const row = document.createElement('div');
                     row.className = 'viewer-skin-row';
@@ -493,14 +552,13 @@ export function installCatalogMethods(ViewerClass) {
                     const setDefault = document.createElement('button');
                     setDefault.type = 'button';
                     setDefault.className = 'viewer-skin-default';
-                    const savedDefault = localStorage.getItem('viewerDefaultSkin_' + shipId);
-                    const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
+                    const isDefault = preferred?.skinId === skin.skinId;
                     setDefault.setAttribute('aria-pressed', String(isDefault));
                     setDefault.textContent = isDefault ? '★' : '☆';
-                    setDefault.title = 'Use as default for this ship · ' + skin.displayName;
+                    setDefault.title = (isDefault ? 'Reset to original skin' : 'Use for Viewer and Dock') + ' · ' + skin.displayName;
                     setDefault.setAttribute('aria-label', setDefault.title);
                     setDefault.addEventListener('click', () => {
-                        localStorage.setItem('viewerDefaultSkin_' + shipId, skin.skinId);
+                        this.setDockPortraitSkin(shipId, isDefault ? null : skin.skinId);
                         this.populateShipSkinSelect(shipId);
                         list.querySelector?.('[aria-pressed="true"]')?.focus();
                     });
@@ -519,7 +577,10 @@ export function installCatalogMethods(ViewerClass) {
                     this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
                 }
                 if (!this.repositoryDockRows) {
-                    this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog || []);
+                    const dock = this.dockCatalog || [];
+                    this.shipAliases = new Map(dock.filter(row => row.legacyShipId)
+                        .map(row => [String(row.shipId), row]));
+                    this.repositoryDockRows = repositoryDockGroups(this.domainRepository, dock);
                 }
                 const domainSkins = this.domainRepository?.listSkins(id) || [];
                 if (!domainSkins.length) return [];

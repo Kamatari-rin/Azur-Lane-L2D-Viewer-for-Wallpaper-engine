@@ -6,9 +6,7 @@ export function installModesMethods(ViewerClass) {
         openDockShip(shipId) {
                 const id = String(shipId);
                 const skins = this.unifiedSkinsForShip(id);
-                const saved = localStorage.getItem('viewerDefaultSkin_' + id);
-                const skin = skins.find(item => item.skinId === saved || item.sourceSkinIds?.includes(saved)) ||
-                    skins.find(item => item.isDefault) || skins[0];
+                const skin = this.preferredSkin(id, skins) || skins.find(item => item.isDefault) || skins[0];
                 if (skin) {
                     this.selectUnifiedSkin(id, skin.skinId);
                     return;
@@ -539,7 +537,8 @@ export function installModesMethods(ViewerClass) {
                 if (back) back.hidden = true;
                 this.updateRarityBadge(null);
                 this.updateQaControls();
-                this.buildDockCatalog();
+                // Keep the existing grid and scroll position across Viewer navigation.
+                if (!document.getElementById('dockGrid')?.childElementCount) this.buildDockCatalog();
             },
 
         updateRarityBadge(shipId) {

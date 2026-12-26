@@ -124,8 +124,7 @@ export function installQaMethods(ViewerClass) {
                 const ids = this.qaShipIds();
                 this.qaShipIndex = Math.max(0, ids.indexOf(id));
                 const skins = this.unifiedSkinsForShip(id);
-                const saved = localStorage.getItem('viewerDefaultSkin_' + id);
-                const skin = skins.find(item => item.skinId === saved) || skins.find(item => item.isDefault) || skins[0];
+                const skin = this.preferredSkin(id, skins) || skins.find(item => item.isDefault) || skins[0];
                 if (skin) this.selectUnifiedSkin(id, skin.skinId);
                 else this.loadDockPortraitFallback(id);
                 this.updateQaControls();

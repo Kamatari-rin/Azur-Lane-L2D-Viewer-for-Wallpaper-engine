@@ -18,7 +18,7 @@ async function smokeRecoveredSkin(page, shipId, skinId, mode) {
     const path = await page.evaluate(async ({ shipId, skinId, mode }) => {
         const viewer = window.viewerInstance;
         const skin = viewer.unifiedSkinsForShip(shipId).find(row => row.skinId === skinId);
-        if (skin?.mode !== mode || (mode === 'spine' && (skin.staticAvailable || skin.imagePath))) {
+        if (skin?.mode !== mode || (mode === 'spine' && (!skin.staticAvailable || !skin.imagePath))) {
             throw new Error('Unexpected recovered Skin mode ' + skinId);
         }
         if (mode === 'spine') localStorage.setItem('spineAnimationEnabled_' + skinId, 'true');
@@ -45,6 +45,7 @@ async function smokeRecoveredSkin(page, shipId, skinId, mode) {
 }
 
 async function smokeDockPortraits(page) {
+    await require('./smoke-preferred-skins.cjs')(page);
     return page.evaluate(async () => {
         const viewer = window.viewerInstance;
         const card = id => document.querySelector('#dockGrid .dock-card[data-ship-id="' + id + '"]');
@@ -61,25 +62,20 @@ async function smokeDockPortraits(page) {
             }
             return img.dataset.skinId;
         }
-        const initial = await check('10156', '101560');
-        const spine = await check('900351', '900351');
-        const missing = image('900001');
+        const spine = await check('10517', '105170');
+        const missing = image('10504');
         if (missing.hasAttribute('src') || missing.parentElement.dataset.portraitUnavailable !== 'true') {
             throw new Error('Expected compact portrait placeholder');
         }
-        localStorage.setItem('viewerDefaultSkin_10156', '101560');
-        if (!viewer.setDockPortraitSkin('10156', '101561')) throw new Error('Preference rejected');
-        await viewer.buildDockCatalog();
         const favorite = await check('10156', '101561');
         const invalid = [...document.querySelectorAll('#dockGrid .dock-card-portrait[src]')]
             .some(img => !viewer.isCompactPortraitPath(img.getAttribute('src').replace(/^\.\//, '')));
-        card('10156').click();
-        if (invalid || viewer.currentViewerShipId !== '10156' || viewer.currentUnifiedSkinId !== '101560' ||
+        if (invalid || viewer.currentViewerShipId !== '10156' || viewer.currentUnifiedSkinId !== favorite ||
                 localStorage.getItem('dockPortrait_10156') !== favorite ||
-                localStorage.getItem('viewerDefaultSkin_10156') !== initial) {
+                localStorage.getItem('viewerDefaultSkin_10156') !== favorite) {
             throw new Error('Dock selection or compact path regression');
         }
-        return { initial, spine, favorite, placeholder: '900001', openedShip: viewer.currentViewerShipId };
+        return { spine, favorite, placeholder: '10504', openedShip: viewer.currentViewerShipId };
     });
 }
 
@@ -292,7 +288,7 @@ async function main() {
         const recovery = [];
         if (process.env.ALR100_SMOKE === '1') {
             recovery.push(await smokeRecoveredSkin(audioPage, '10156', '101560', 'static'));
-            recovery.push(await smokeRecoveredSkin(audioPage, '900351', '900351', 'spine'));
+            recovery.push(await smokeRecoveredSkin(audioPage, '10517', '105170', 'spine'));
         }
         await audioPage.close();
         if (!voicePrepared?.button || !voicePlayback.playbackAdvanced || targetVoicePrepared?.folder !== 'admiral_zenker_fun_with_interrogations' ||

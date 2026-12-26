@@ -812,6 +812,8 @@ def rebuild_js_lists(catalog=None):
                 continue
             valid_prefabs.add(prefab)
         package_entries = {}
+        from tools.spine_identities import normalize_models, normalize_dock
+        confirmed = normalize_models(spine_catalog.get("models", []))
         special_entries = {}
         for model in spine_catalog.get("models", []):
             prefab = str(model.get("prefab") or "")
@@ -854,6 +856,7 @@ def rebuild_js_lists(catalog=None):
             unique.setdefault(key, entry)
         dock_catalog = sorted(unique.values(), key=lambda entry: (
             str(entry.get("displayName", "")).casefold(), str(entry.get("skinId", ""))))
+        normalize_dock(dock_catalog, confirmed)
     write_json_atomic(Path(ASSETS_DIR) / "dock-catalog.json", dock_catalog)
 
     bg_files = sorted([

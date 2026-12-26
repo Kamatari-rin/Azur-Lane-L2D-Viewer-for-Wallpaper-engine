@@ -60,6 +60,37 @@ test('legacy ship-page modal hides every other ship', () => {
 });
 
 
+test('reset before first alias read keeps the original Skin and preserves animation migration', () => {
+    const values = new Map([
+        ['viewerDefaultSkin_900457', '900457'],
+        ['dockPortrait_900457', '900457'],
+        ['spineAnimationEnabled_900457', 'false'],
+    ]);
+    const localStorage = {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+        removeItem: key => values.delete(key),
+    };
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + '\nObject.create(window.Viewer.prototype)', context);
+    viewer.shipAliases = new Map([['20210', { legacyShipId: '900457', skinId: '202102' }]]);
+    viewer.unifiedSkinsForShip = () => [
+        { skinId: '202100', isDefault: true, dockPortraitPath: 'assets/static-skins/dock-icons/base.png',
+            dockPortraitAvailable: true },
+        { skinId: '202102' },
+    ];
+    assert.equal(viewer.setDockPortraitSkin('20210', null), true);
+    for (let read = 0; read < 2; read++) {
+        assert.equal(viewer.dockPortraitResolution('20210').skinId, '202100');
+        assert.equal(values.has('viewerDefaultSkin_20210'), false);
+        assert.equal(values.has('dockPortrait_20210'), false);
+    }
+    assert.equal(values.get('migratedShip_900457'), '1');
+    assert.equal(values.get('spineAnimationEnabled_202102'), 'false');
+    assert.equal(values.get('viewerDefaultSkin_900457'), '900457');
+});
+
 test('unified skin default preference overrides base and remains per ship', () => {
     const values = new Map([['viewerDefaultSkin_1', '102']]);
     const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
@@ -112,8 +143,8 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
     values.set('viewerDefaultSkin_1', '13');
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
-    assert.equal(resolution.skinId, '11');
-    assert.deepEqual(Array.from(resolution.paths), ['assets/static-skins/dock-icons/base.png', 'assets/installed/icon.png']);
+    assert.equal(resolution.skinId, '13');
+    assert.deepEqual(Array.from(resolution.paths), ['assets/static-skins/dock-icons/l2d.png', 'assets/other/icon.png']);
     assert.equal(viewer.setDockPortraitSkin('1', '13'), true);
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
     assert.equal(resolution.skinId, '13');
@@ -816,7 +847,7 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
     assert.equal(shipA.children.length, 1);
     assert.equal(shipA.children[0].children.at(-1).className, 'dock-card-name');
     const portrait = shipA.children[0].children[0];
-    assert.equal(portrait.src, './assets/a/icon.png');
+    assert.equal(portrait.src, './assets/a2/icon.png');
     if (portrait.onerror) portrait.onerror();
     assert.equal(portrait.alt, 'Portrait unavailable');
     assert.equal(shipA.children[0].dataset.portraitUnavailable, 'true');
@@ -1000,7 +1031,7 @@ test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
     const gridRule = html.match(/\.dock-grid\s*\{([^}]*)\}/);
     assert.ok(gridRule, 'Dock grid CSS rule exists');
     assert.match(gridRule[1], /repeat\(auto-fit,/);
-    assert.match(gridRule[1], /max-width:\s*var\(--dock-grid-max/);
+    assert.match(gridRule[1], /max-width:\s*calc\(var\(--dock-grid-max/);
     assert.match(html, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
     assert.match(html, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);
     const densityValues = {};
@@ -1014,11 +1045,12 @@ test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
     }
     const gapAt = width => Math.max(6, Math.min(width * 0.0035, 10));
     const columnsAt = (width, density, viewportWidth) => {
-        const gap = gapAt(viewportWidth);
+        const gap = gapAt(viewportWidth) * 1.45;
         return Math.floor((width + gap) / (density.minimum + gap));
     };
     for (const [density, columns] of [['large', 6], ['medium', 8], ['compact', 10]]) {
-        assert.equal(columnsAt(densityValues[density].maximum, densityValues[density], 2560), columns);
+        const expandedWidth = densityValues[density].maximum + (columns - 1) * gapAt(2560) * 0.45;
+        assert.equal(columnsAt(expandedWidth, densityValues[density], 2560), columns);
     }
     assert.ok(columnsAt(densityValues.compact.maximum, densityValues.compact, 2560) <= 10, 'Compact cannot exceed ten columns at the target viewport');
     assert.equal(columnsAt(1366 - 20, densityValues.compact, 1366), 8, 'Compact reduces to eight columns at a 1366px viewport');
@@ -1084,7 +1116,7 @@ test('decorated card layers stay inside the card and missing layers are removed'
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
         'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity',
-        'dock-layer-class', 'dock-layer-faction', 'dock-card-name',
+        'dock-layer-class', 'dock-card-name',
     ]);
     const missing = decorated.children[0];
     missing.onerror();
