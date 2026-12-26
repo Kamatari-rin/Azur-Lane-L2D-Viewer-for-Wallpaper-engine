@@ -1,0 +1,129 @@
+/* Плотность: минимум карточки, базовая ширина сетки и число промежутков.
+   Ширина сетки компенсирует увеличение горизонтального промежутка. */
+#dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; --dock-gutters: 5; }
+#dockView[data-density="medium"] { --dock-card-min: 185px; --dock-grid-max: 1550px; --dock-gutters: 7; }
+#dockView[data-density="compact"] { --dock-card-min: 145px; --dock-grid-max: 1540px; --dock-gutters: 9; }
+
+#dockView {
+    --dock-base-gap: clamp(6px, 0.35vw, 10px);
+    --dock-row-gap: calc(1.45 * var(--dock-base-gap));
+    --dock-column-gap: calc(1.45 * var(--dock-base-gap));
+}
+
+/* Проценты по горизонтали считаются от ширины карточки, по вертикали от высоты.
+   Начало окна рамки служит ориентиром для нескольких слоёв.
+   Для настройки отдельного слоя меняйте его собственные параметры ниже. */
+.dock-card-decorated .dock-card-visual {
+    --window-left: 3%;
+    --window-top: 6%;
+}
+.dock-card-visual[data-frame="ultra-rare"] { --window-left: 3.8%; --window-top: 7%; }
+.dock-card-visual[data-frame="priority"] { --window-left: 6%; --window-top: 7%; }
+.dock-card-visual[data-frame="decisive"] { --window-left: 6%; --window-top: 4.6%; }
+.dock-card-visual[data-frame="meta-elite"] { --window-left: 3%; --window-top: 4%; }
+.dock-card-visual[data-frame="meta-super-rare"] { --window-left: 7.5%; --window-top: 4.3%; }
+
+/* Фон. Для каждой рамки можно задать любые из четырёх отступов.
+   Добавьте --bg-right или --bg-bottom в нужную строку для асимметрии. */
+.dock-card-visual {
+    --bg-top: 6%;
+    --bg-left: 3%;
+    --bg-right: var(--bg-left);
+    --bg-bottom: 6%;
+}
+.dock-card-visual[data-frame="normal"] { --bg-top: 6%; --bg-left: 3%; }
+.dock-card-visual[data-frame="rare"] { --bg-top: 6%; --bg-left: 3%; }
+.dock-card-visual[data-frame="elite"] { --bg-top: 6%; --bg-left: 3%; }
+.dock-card-visual[data-frame="super-rare"] { --bg-top: 6%; --bg-left: 3%; }
+.dock-card-visual[data-frame="ultra-rare"] { --bg-top: 7%; --bg-left: 3.8%; }
+.dock-card-visual[data-frame="priority"] { --bg-top: 7%; --bg-left: 6%; }
+.dock-card-visual[data-frame="decisive"] { --bg-top: 4.6%; --bg-left: 6%; }
+.dock-card-visual[data-frame="meta-elite"] { --bg-top: 4%; --bg-left: 3%; }
+.dock-card-visual[data-frame="meta-super-rare"] { --bg-top: 4.3%; --bg-left: 7.5%; }
+
+.dock-layer-background {
+    top: var(--bg-top);
+    left: var(--bg-left);
+    width: calc(100% - var(--bg-left) - var(--bg-right));
+    height: calc(100% - var(--bg-top) - var(--bg-bottom));
+    object-fit: cover;
+    z-index: 1;
+}
+
+/* Портрет. Размер задают четыре края области обрезки. */
+.dock-card-decorated .dock-card-portrait {
+    --portrait-top: var(--window-top);
+    --portrait-left: var(--window-left);
+    --portrait-right: var(--window-left);
+    --portrait-bottom: 7%;
+    top: var(--portrait-top);
+    left: var(--portrait-left);
+    width: calc(100% - var(--portrait-left) - var(--portrait-right));
+    height: calc(100% - var(--portrait-top) - var(--portrait-bottom));
+    object-fit: cover;
+}
+
+/* Рамка. Смещение и масштаб самого изображения. */
+.dock-layer-frame {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+    z-index: 3;
+}
+
+/* Верхняя полоса под значками. Последнее число цвета задаёт непрозрачность. */
+.dock-card-decorated .dock-card-visual::before {
+    content: "";
+    position: absolute;
+    top: var(--window-top);
+    left: var(--window-left);
+    right: var(--window-left);
+    height: 12.5%;
+    background: rgb(0 0 0 / 48%);
+    pointer-events: none;
+    z-index: 3;
+}
+
+/* Иконка класса. Высота владельца 10%, ширина сохраняет пропорции. */
+.dock-layer-class {
+    top: var(--window-top);
+    left: var(--window-left);
+    width: auto;
+    height: 10%;
+    z-index: 4;
+}
+
+/* Значок редкости привязан к правому верхнему углу. */
+.dock-layer-rarity {
+    top: 5%;
+    right: 5%;
+    width: 25%;
+    height: auto;
+    z-index: 4;
+}
+
+/* Имя. cqw — процент ширины карточки. Высота зависит от текста и padding. */
+@font-face {
+    font-family: "Dock Folk Medium";
+    src: local("OT-PFolkProN-Medium"), local("OT-PFolk ProN M"), local("OT-Pフォーク ProN M"),
+         local("A P-OTF Folk ProN M"), local("A P-OTF フォーク ProN M");
+    font-weight: 600;
+    font-display: swap;
+}
+.dock-card-name {
+    position: absolute;
+    left: var(--window-left, 0%);
+    right: var(--window-left, 0%);
+    bottom: 6%;
+    z-index: 5;
+    padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px);
+    background: rgba(0, 0, 0, 0.68);
+    font-family: "Dock Folk Medium", "A P-OTF Folk ProN", "A P-OTF フォーク ProN",
+                 "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
+    font-size: clamp(10px, 7cqw, 15px);
+    font-weight: 600;
+    line-height: 1.45;
+    text-align: center;
+}

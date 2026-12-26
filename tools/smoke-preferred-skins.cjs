@@ -30,14 +30,19 @@ module.exports = async function smokePreferredSkins(page) {
     });
     assert.equal(await page.locator('#dockGrid .dock-card').count(), 916);
     assert.equal(await page.locator('#dockGrid .dock-layer-faction').count(), 0);
-    const metrics = await page.evaluate(() => {
+    const frames = {
+        10103: 'normal', 10102: 'rare', 21304: 'elite', 40407: 'super-rare',
+        10517: 'ultra-rare', 19903: 'priority', 69902: 'decisive',
+        970101: 'meta-elite', 970404: 'meta-super-rare',
+    };
+    const metrics = await page.evaluate(ids => {
         const grid = document.getElementById('dockGrid');
         const style = getComputedStyle(grid);
         return {
             gap: parseFloat(style.columnGap),
             rowGap: parseFloat(style.rowGap),
             width: innerWidth,
-            cards: ['10102', '10517', '69902', '970404'].map(id => {
+            cards: ids.map(id => {
                 const visual = grid.querySelector('[data-ship-id="' + id + '"] .dock-card-visual');
                 const bounds = selector => visual.querySelector(selector).getBoundingClientRect();
                 const frame = bounds('.dock-layer-frame');
@@ -46,6 +51,8 @@ module.exports = async function smokePreferredSkins(page) {
                 const strip = getComputedStyle(visual, '::before');
                 return {
                     id,
+                    frame: visual.dataset.frame,
+                    iconRatio: icon.height / visual.getBoundingClientRect().height,
                     inset: bg.left > frame.left && bg.right < frame.right &&
                         bg.top > frame.top && bg.bottom < frame.bottom,
                     aligned: Math.abs(icon.top - frame.top - parseFloat(strip.top)) < 1,
@@ -54,10 +61,12 @@ module.exports = async function smokePreferredSkins(page) {
                 };
             }),
         };
-    });
+    }, Object.keys(frames));
     assert.equal(metrics.gap, metrics.rowGap);
     assert.ok(Math.abs(metrics.gap - 1.45 * Math.max(6, Math.min(10, metrics.width * 0.0035))) < 0.05);
     for (const card of metrics.cards) {
+        assert.equal(card.frame, frames[card.id]);
+        assert.ok(Math.abs(card.iconRatio - 0.1) < 0.001, card.id);
         assert.ok(card.inset && card.aligned, card.id);
         assert.equal(card.strip, 'rgba(0, 0, 0, 0.48)');
         assert.equal(card.fit, 'cover');

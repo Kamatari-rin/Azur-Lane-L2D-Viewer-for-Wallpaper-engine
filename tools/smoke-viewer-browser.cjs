@@ -291,10 +291,15 @@ async function main() {
             recovery.push(await smokeRecoveredSkin(audioPage, '10517', '105170', 'spine'));
         }
         await audioPage.close();
+        // run_local.py generates the missing JP index. Static HTTP and file:// exercise fallback.
+        const indexFailed = targetVoicePlayback.resourceErrors.some(item => item.action === 'voice-index' && item.errorCode);
+        const expectedVoice = process.argv.includes('--run-local')
+            ? targetVoicePrepared?.voiceIndexKeys.includes('detail') && !indexFailed &&
+                targetVoicePlayback.currentSrc.endsWith('/assets/admiral_zenker_fun_with_interrogations/sounds/detail.ogg')
+            : targetVoicePrepared?.voiceIndexKeys.length === 0 && indexFailed &&
+                targetVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-40407/detail_1.');
         if (!voicePrepared?.button || !voicePlayback.playbackAdvanced || targetVoicePrepared?.folder !== 'admiral_zenker_fun_with_interrogations' ||
-            targetVoicePrepared.voiceIndexKeys.length !== 0 || !targetVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-40407/detail_1.') ||
-            targetVoicePlayback.currentTime <= 0 || targetVoicePlayback.paused || targetVoicePlayback.audioErrorCode !== null ||
-            !targetVoicePlayback.resourceErrors.some(item => item.action === 'voice-index' && item.errorCode) ||
+            !expectedVoice || targetVoicePlayback.currentTime <= 0 || targetVoicePlayback.paused || targetVoicePlayback.audioErrorCode !== null ||
             (recoveredVoicePrepared?.fixtureStatus === 'RUN' && (recoveredVoicePrepared.audioPath !== 'assets/static-skins/audio/cv-10720/detail.wav' ||
             !recoveredVoicePrepared.available || recoveredVoicePrepared.voiceStatus !== 'mumu' ||
             !recoveredVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-10720/detail.wav') ||

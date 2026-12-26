@@ -5,10 +5,23 @@ import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } f
 // Owner-approved visibility exceptions only. Keep both JP identities in the repository.
 const HIDDEN_DOCK_ALTERNATIVES = new Set(['900001', '900330']);
 
+// Shared JP shipframe files: <hash>_<sprite>.png. Match the whole sprite key.
+const DOCK_FRAMES = new Map([
+    ['1', 'normal'],
+    ['2', 'rare'],
+    ['3', 'elite'],
+    ['4', 'super-rare'],
+    ['5', 'ultra-rare'],
+    ['4_0', 'priority'],
+    ['5_0', 'decisive'],
+    ['3_1', 'meta-elite'],
+    ['4_1', 'meta-super-rare'],
+]);
+
 function configureDockFrame(visual, frame) {
-    // JP shipframe sprite variants have different transparent margins.
-    const variant = frame?.match(/_(5_0|4_0|4_1|3_1|5)\.png$/);
-    if (variant) visual.dataset.frame = variant[1];
+    const sprite = frame?.match(/(?:^|\/)[a-f0-9]+_(\d+(?:_\d+)?)\.png$/i)?.[1];
+    const variant = DOCK_FRAMES.get(sprite);
+    if (variant) visual.dataset.frame = variant;
 }
 
 export function installCatalogMethods(ViewerClass) {
