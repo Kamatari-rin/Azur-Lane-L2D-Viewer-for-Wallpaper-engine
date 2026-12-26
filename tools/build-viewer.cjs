@@ -10,3 +10,4 @@ esbuild.buildSync({
     sourcemap: false,
     legalComments: 'none',
 });
+require('./dock-local-models.cjs')();

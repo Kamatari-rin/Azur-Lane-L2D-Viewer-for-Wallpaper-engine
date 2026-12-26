@@ -1,5 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
-import { bindDockSearch } from './dock-search.js';
+import { bindDockSearch, readLocalModels } from './dock-search.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } from './domain-repository.js';
 
@@ -137,6 +137,7 @@ export function installCatalogMethods(ViewerClass) {
                     this.domainRepository = runtimeDomain.repository;
                     this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
                 }
+                const modelAudit = await readLocalModels();
                 if (buildRevision !== this.dockBuildRevision) return;
                 const grouped = this.repositoryDockRows;
                 if (!grouped.size && !fullCatalog.length) {
@@ -275,9 +276,9 @@ export function installCatalogMethods(ViewerClass) {
                     cardContainer.appendChild(card);
                 }
                 if (cardContainer !== grid) grid.appendChild(cardContainer);
-                bindDockSearch(grid, this.domainRepository, { ...fullNames, ...this.dockNames },
-                    this.spineCatalogSource?.models ?? []);
-                if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
+                this.refreshDockPreferences = bindDockSearch(grid, this.domainRepository, { ...fullNames, ...this.dockNames },
+                    this.spineCatalogSource?.models ?? [], this.dockCatalog, modelAudit);
+                if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' catalog entries';
                 this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
                 this.updateQaControls();
             },

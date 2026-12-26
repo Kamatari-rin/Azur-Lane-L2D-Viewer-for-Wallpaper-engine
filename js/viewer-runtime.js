@@ -19,6 +19,48 @@
       return rows.filter((row) => !term || (numeric ? row.shipId === term || row.skinIds.has(term) : row.names.some((name) => name.includes(term)))).map((row) => row.shipId);
     };
   }
+  function facetValues(row, key) {
+    const value = row[key];
+    if (typeof value === "boolean") return [value ? "Yes" : "No"];
+    if (Array.isArray(value)) return value.length ? value : ["Unknown"];
+    return [String(value ?? "Unknown")];
+  }
+  function createDockQuery(rows) {
+    const search = createDockSearch(rows);
+    const jp = new Intl.Collator("ja", { numeric: true });
+    const en = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+    const indexed = rows.map((row, position) => ({ row, position }));
+    let previous = "default";
+    let reversed = false;
+    let ordered = indexed;
+    return (query) => {
+      const { sort, descending } = query;
+      if (previous !== sort || reversed !== descending) {
+        previous = sort;
+        reversed = descending;
+        const direction = descending ? -1 : 1;
+        ordered = indexed.slice().sort((a, b) => {
+          if (sort === "default") return direction * (a.position - b.position);
+          const x = sort === "id" ? Number(a.row.shipId) : a.row[sort];
+          const y = sort === "id" ? Number(b.row.shipId) : b.row[sort];
+          if (x == null || y == null) return Number(x == null) - Number(y == null);
+          const delta = typeof x === "number" && typeof y === "number" ? x - y : (sort === "jp" ? jp : en).compare(String(x), String(y));
+          return direction * delta || a.position - b.position;
+        });
+      }
+      const matches = new Set(search(query.text));
+      for (const { row } of ordered) {
+        if (!matches.has(row.shipId)) continue;
+        for (const [facet, choices] of query.filters) {
+          if (choices.size && !facetValues(row, facet).some((value) => choices.has(value))) {
+            matches.delete(row.shipId);
+            break;
+          }
+        }
+      }
+      return { ordered, matches };
+    };
+  }
 
   // src/viewer/dock-search-data.json
   var dock_search_data_default = {
@@ -937,14 +979,1021 @@
     "99902": { en: "Flandre", skins: ["999020", "999021"] }
   };
 
+  // src/viewer/dock-facets.json
+  var dock_facets_default = {
+    "10000": { category: "Ordinary", rarity: 4, faction: 98, hull: 1, types: ["Static"] },
+    "10001": { category: "Ordinary", rarity: 5, faction: 98, hull: 1, types: ["Static"] },
+    "10002": { category: "Ordinary", rarity: 6, faction: 98, hull: 1, types: ["Dynamic", "Static"] },
+    "1010001": { category: "Collaboration", rarity: 4, faction: 101, hull: 2, types: ["Static"] },
+    "1010002": { category: "Collaboration", rarity: 4, faction: 101, hull: 3, types: ["Static"] },
+    "1010003": { category: "Collaboration", rarity: 4, faction: 101, hull: 1, types: ["Static"] },
+    "1010004": { category: "Collaboration", rarity: 4, faction: 101, hull: 7, types: ["Static"] },
+    "1010005": { category: "Collaboration", rarity: 5, faction: 101, hull: 2, types: ["Static"] },
+    "1010006": { category: "Collaboration", rarity: 5, faction: 101, hull: 3, types: ["Static"] },
+    "1010007": { category: "Collaboration", rarity: 5, faction: 101, hull: 1, types: ["Static"] },
+    "1010008": { category: "Collaboration", rarity: 5, faction: 101, hull: 7, types: ["Static"] },
+    "10102": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10103": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10104": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10105": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10106": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10107": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10108": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10109": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10110": { category: "Ordinary", rarity: 6, faction: 1, hull: 1, types: ["Dynamic"] },
+    "10111": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10112": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10113": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10114": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10115": { category: "Ordinary", rarity: 2, faction: 1, hull: 1, types: ["Static"] },
+    "10116": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10117": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Dynamic", "Live2D", "Static"] },
+    "10124": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10125": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10126": { category: "Ordinary", rarity: 5, faction: 1, hull: 1, types: ["Dynamic", "Live2D", "Static"] },
+    "10127": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10129": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10130": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10131": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10133": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10134": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10135": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10136": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10137": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10138": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10139": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10140": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10141": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10142": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10143": { category: "Ordinary", rarity: 3, faction: 1, hull: 1, types: ["Static"] },
+    "10144": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Live2D", "Static"] },
+    "10145": { category: "Ordinary", rarity: 5, faction: 1, hull: 1, types: ["Live2D", "Static"] },
+    "10146": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10147": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Dynamic", "Static"] },
+    "10148": { category: "Ordinary", rarity: 5, faction: 1, hull: 1, types: ["Static"] },
+    "10149": { category: "Ordinary", rarity: 5, faction: 1, hull: 1, types: ["Static"] },
+    "10150": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10151": { category: "Ordinary", rarity: 6, faction: 1, hull: 1, types: ["Live2D", "Static"] },
+    "10152": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10153": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10155": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10156": { category: "Ordinary", rarity: 5, faction: 1, hull: 1, types: ["Static"] },
+    "10157": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10158": { category: "Ordinary", rarity: 4, faction: 1, hull: 1, types: ["Static"] },
+    "10201": { category: "Ordinary", rarity: 2, faction: 1, hull: 2, types: ["Static"] },
+    "10202": { category: "Ordinary", rarity: 2, faction: 1, hull: 2, types: ["Static"] },
+    "10203": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10204": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10205": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "10206": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10207": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10208": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Dynamic", "Static"] },
+    "10209": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Live2D", "Static"] },
+    "10210": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10211": { category: "Ordinary", rarity: 2, faction: 1, hull: 2, types: ["Static"] },
+    "10212": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Live2D", "Static"] },
+    "10213": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Live2D", "Static"] },
+    "10214": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Static"] },
+    "10215": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10216": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10218": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10219": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10220": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10221": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10222": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Static"] },
+    "10223": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10224": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10225": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10226": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Live2D", "Static"] },
+    "10227": { category: "Ordinary", rarity: 3, faction: 1, hull: 2, types: ["Dynamic", "Static"] },
+    "10229": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Live2D", "Static"] },
+    "10231": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Static"] },
+    "10232": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Static"] },
+    "10233": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Dynamic", "Static"] },
+    "10234": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Static"] },
+    "10235": { category: "Ordinary", rarity: 4, faction: 1, hull: 2, types: ["Dynamic", "Static"] },
+    "10236": { category: "Ordinary", rarity: 5, faction: 1, hull: 2, types: ["Dynamic", "Static"] },
+    "1030001": { category: "Collaboration", rarity: 5, faction: 103, hull: 3, types: ["Static"] },
+    "1030002": { category: "Collaboration", rarity: 5, faction: 103, hull: 1, types: ["Static"] },
+    "1030003": { category: "Collaboration", rarity: 5, faction: 103, hull: 2, types: ["Static"] },
+    "1030004": { category: "Collaboration", rarity: 4, faction: 103, hull: 6, types: ["Static"] },
+    "1030005": { category: "Collaboration", rarity: 4, faction: 103, hull: 6, types: ["Static"] },
+    "1030006": { category: "Collaboration", rarity: 4, faction: 103, hull: 7, types: ["Static"] },
+    "10301": { category: "Ordinary", rarity: 2, faction: 1, hull: 3, types: ["Static"] },
+    "10302": { category: "Ordinary", rarity: 2, faction: 1, hull: 3, types: ["Static"] },
+    "10303": { category: "Ordinary", rarity: 3, faction: 1, hull: 3, types: ["Static"] },
+    "10304": { category: "Ordinary", rarity: 3, faction: 1, hull: 3, types: ["Static"] },
+    "10305": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10306": { category: "Ordinary", rarity: 3, faction: 1, hull: 3, types: ["Static"] },
+    "10307": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10308": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10309": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10310": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10311": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10312": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Dynamic", "Static"] },
+    "10313": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Static"] },
+    "10314": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Static"] },
+    "10316": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Live2D", "Static"] },
+    "10324": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "10325": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "10326": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Live2D", "Static"] },
+    "10327": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Dynamic", "Static"] },
+    "10328": { category: "Ordinary", rarity: 5, faction: 1, hull: 3, types: ["Live2D", "Static"] },
+    "10329": { category: "Ordinary", rarity: 4, faction: 1, hull: 3, types: ["Static"] },
+    "1040001": { category: "Collaboration", rarity: 4, faction: 104, hull: 1, types: ["Static"] },
+    "1040002": { category: "Collaboration", rarity: 5, faction: 104, hull: 3, types: ["Static"] },
+    "1040003": { category: "Collaboration", rarity: 5, faction: 104, hull: 7, types: ["Static"] },
+    "1040004": { category: "Collaboration", rarity: 5, faction: 104, hull: 5, types: ["Static"] },
+    "10401": { category: "Ordinary", rarity: 5, faction: 1, hull: 4, types: ["Dynamic", "Static"] },
+    "1050001": { category: "Collaboration", rarity: 5, faction: 105, hull: 1, types: ["Static"] },
+    "1050002": { category: "Collaboration", rarity: 5, faction: 105, hull: 7, types: ["Static"] },
+    "1050003": { category: "Collaboration", rarity: 5, faction: 105, hull: 8, types: ["Static"] },
+    "1050004": { category: "Collaboration", rarity: 4, faction: 105, hull: 1, types: ["Static"] },
+    "1050005": { category: "Collaboration", rarity: 4, faction: 105, hull: 3, types: ["Static"] },
+    "1050006": { category: "Collaboration", rarity: 4, faction: 105, hull: 6, types: ["Static"] },
+    "1050007": { category: "Collaboration", rarity: 4, faction: 105, hull: 7, types: ["Static"] },
+    "10501": { category: "Ordinary", rarity: 2, faction: 1, hull: 5, types: ["Static"] },
+    "10502": { category: "Ordinary", rarity: 2, faction: 1, hull: 5, types: ["Static"] },
+    "10503": { category: "Ordinary", rarity: 3, faction: 1, hull: 5, types: ["Static"] },
+    "10504": { category: "Ordinary", rarity: 4, faction: 1, hull: 5, types: ["Static"] },
+    "10507": { category: "Ordinary", rarity: 3, faction: 1, hull: 5, types: ["Static"] },
+    "10508": { category: "Ordinary", rarity: 3, faction: 1, hull: 5, types: ["Static"] },
+    "10509": { category: "Ordinary", rarity: 4, faction: 1, hull: 5, types: ["Static"] },
+    "10510": { category: "Ordinary", rarity: 4, faction: 1, hull: 5, types: ["Static"] },
+    "10511": { category: "Ordinary", rarity: 4, faction: 1, hull: 5, types: ["Static"] },
+    "10512": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "10513": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Dynamic", "Static"] },
+    "10514": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Static"] },
+    "10515": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Dynamic", "Static"] },
+    "10517": { category: "Ordinary", rarity: 6, faction: 1, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "10519": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Static"] },
+    "10520": { category: "Ordinary", rarity: 5, faction: 1, hull: 5, types: ["Dynamic", "Static"] },
+    "1060001": { category: "Collaboration", rarity: 5, faction: 106, hull: 1, types: ["Live2D", "Static"] },
+    "1060002": { category: "Collaboration", rarity: 5, faction: 106, hull: 5, types: ["Static"] },
+    "1060003": { category: "Collaboration", rarity: 5, faction: 106, hull: 3, types: ["Static"] },
+    "1060004": { category: "Collaboration", rarity: 5, faction: 106, hull: 2, types: ["Static"] },
+    "1060005": { category: "Collaboration", rarity: 4, faction: 106, hull: 5, types: ["Static"] },
+    "1060006": { category: "Collaboration", rarity: 4, faction: 106, hull: 7, types: ["Static"] },
+    "1060007": { category: "Collaboration", rarity: 4, faction: 106, hull: 2, types: ["Static"] },
+    "1060008": { category: "Collaboration", rarity: 5, faction: 106, hull: 6, types: ["Dynamic", "Static"] },
+    "1060009": { category: "Collaboration", rarity: 5, faction: 106, hull: 4, types: ["Static"] },
+    "1060010": { category: "Collaboration", rarity: 5, faction: 106, hull: 7, types: ["Static"] },
+    "1060011": { category: "Collaboration", rarity: 5, faction: 106, hull: 5, types: ["Static"] },
+    "1060012": { category: "Collaboration", rarity: 5, faction: 106, hull: 3, types: ["Static"] },
+    "1060013": { category: "Collaboration", rarity: 5, faction: 106, hull: 1, types: ["Static"] },
+    "1060014": { category: "Collaboration", rarity: 5, faction: 106, hull: 8, types: ["Static"] },
+    "1060015": { category: "Collaboration", rarity: 5, faction: 106, hull: 2, types: ["Static"] },
+    "10601": { category: "Ordinary", rarity: 3, faction: 1, hull: 6, types: ["Static"] },
+    "10602": { category: "Ordinary", rarity: 2, faction: 1, hull: 6, types: ["Static"] },
+    "10655": { category: "Ordinary", rarity: 3, faction: 1, hull: 6, types: ["Static"] },
+    "1070001": { category: "Collaboration", rarity: 5, faction: 107, hull: 2, types: ["Static"] },
+    "1070002": { category: "Collaboration", rarity: 5, faction: 107, hull: 7, types: ["Static"] },
+    "1070003": { category: "Collaboration", rarity: 5, faction: 107, hull: 5, types: ["Static"] },
+    "1070004": { category: "Collaboration", rarity: 5, faction: 107, hull: 3, types: ["Static"] },
+    "1070005": { category: "Collaboration", rarity: 4, faction: 107, hull: 19, types: ["Static"] },
+    "1070006": { category: "Collaboration", rarity: 4, faction: 107, hull: 8, types: ["Static"] },
+    "1070007": { category: "Collaboration", rarity: 4, faction: 107, hull: 8, types: ["Static"] },
+    "10701": { category: "Ordinary", rarity: 2, faction: 1, hull: 6, types: ["Static"] },
+    "10702": { category: "Ordinary", rarity: 4, faction: 1, hull: 7, types: ["Static"] },
+    "10703": { category: "Ordinary", rarity: 4, faction: 1, hull: 7, types: ["Static"] },
+    "10704": { category: "Ordinary", rarity: 2, faction: 1, hull: 6, types: ["Static"] },
+    "10705": { category: "Ordinary", rarity: 4, faction: 1, hull: 7, types: ["Static"] },
+    "10706": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Live2D", "Static"] },
+    "10707": { category: "Ordinary", rarity: 4, faction: 1, hull: 7, types: ["Static"] },
+    "10708": { category: "Ordinary", rarity: 3, faction: 1, hull: 7, types: ["Static"] },
+    "10709": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "10710": { category: "Ordinary", rarity: 6, faction: 1, hull: 7, types: ["Live2D", "Static"] },
+    "10711": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Static"] },
+    "10712": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Static"] },
+    "10713": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Dynamic", "Static"] },
+    "10714": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Static"] },
+    "10716": { category: "Ordinary", rarity: 6, faction: 1, hull: 7, types: ["Live2D", "Static"] },
+    "10717": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Static"] },
+    "10720": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Live2D", "Static"] },
+    "10722": { category: "Ordinary", rarity: 4, faction: 1, hull: 6, types: ["Static"] },
+    "10723": { category: "Ordinary", rarity: 4, faction: 1, hull: 6, types: ["Static"] },
+    "10725": { category: "Ordinary", rarity: 5, faction: 1, hull: 6, types: ["Live2D", "Static"] },
+    "10727": { category: "Ordinary", rarity: 4, faction: 1, hull: 6, types: ["Static"] },
+    "10729": { category: "Ordinary", rarity: 4, faction: 1, hull: 6, types: ["Static"] },
+    "10730": { category: "Ordinary", rarity: 4, faction: 1, hull: 6, types: ["Static"] },
+    "10738": { category: "Ordinary", rarity: 5, faction: 1, hull: 7, types: ["Static"] },
+    "10799": { category: "Ordinary", rarity: 4, faction: 1, hull: 7, types: ["Static"] },
+    "1080001": { category: "Collaboration", rarity: 5, faction: 108, hull: 2, types: ["Static"] },
+    "1080002": { category: "Collaboration", rarity: 5, faction: 108, hull: 5, types: ["Static"] },
+    "1080003": { category: "Collaboration", rarity: 4, faction: 108, hull: 2, types: ["Static"] },
+    "1080004": { category: "Collaboration", rarity: 4, faction: 108, hull: 3, types: ["Static"] },
+    "1080005": { category: "Collaboration", rarity: 5, faction: 108, hull: 3, types: ["Static"] },
+    "1080006": { category: "Collaboration", rarity: 5, faction: 108, hull: 7, types: ["Static"] },
+    "1080007": { category: "Collaboration", rarity: 4, faction: 108, hull: 5, types: ["Static"] },
+    "1080008": { category: "Collaboration", rarity: 5, faction: 108, hull: 10, types: ["Static"] },
+    "1080009": { category: "Collaboration", rarity: 5, faction: 108, hull: 19, types: ["Static"] },
+    "10801": { category: "Ordinary", rarity: 4, faction: 1, hull: 8, types: ["Static"] },
+    "10802": { category: "Ordinary", rarity: 5, faction: 1, hull: 8, types: ["Static"] },
+    "10803": { category: "Ordinary", rarity: 5, faction: 1, hull: 8, types: ["Static"] },
+    "10804": { category: "Ordinary", rarity: 4, faction: 1, hull: 8, types: ["Static"] },
+    "10805": { category: "Ordinary", rarity: 4, faction: 1, hull: 8, types: ["Static"] },
+    "10806": { category: "Ordinary", rarity: 5, faction: 1, hull: 8, types: ["Static"] },
+    "10807": { category: "Ordinary", rarity: 4, faction: 1, hull: 8, types: ["Static"] },
+    "10808": { category: "Ordinary", rarity: 5, faction: 1, hull: 8, types: ["Static"] },
+    "10809": { category: "Ordinary", rarity: 4, faction: 1, hull: 8, types: ["Static"] },
+    "1090001": { category: "Collaboration", rarity: 5, faction: 109, hull: 2, types: ["Dynamic", "Static"] },
+    "1090002": { category: "Collaboration", rarity: 5, faction: 109, hull: 6, types: ["Static"] },
+    "1090003": { category: "Collaboration", rarity: 5, faction: 109, hull: 5, types: ["Static"] },
+    "1090004": { category: "Collaboration", rarity: 4, faction: 109, hull: 3, types: ["Static"] },
+    "1090005": { category: "Collaboration", rarity: 4, faction: 109, hull: 7, types: ["Static"] },
+    "1090006": { category: "Collaboration", rarity: 5, faction: 109, hull: 18, types: ["Dynamic", "Static"] },
+    "1100001": { category: "Collaboration", rarity: 5, faction: 110, hull: 2, types: ["Static"] },
+    "1100002": { category: "Collaboration", rarity: 5, faction: 110, hull: 3, types: ["Static"] },
+    "1100003": { category: "Collaboration", rarity: 5, faction: 110, hull: 8, types: ["Static"] },
+    "1100004": { category: "Collaboration", rarity: 5, faction: 110, hull: 7, types: ["Static"] },
+    "1100005": { category: "Collaboration", rarity: 5, faction: 110, hull: 5, types: ["Static"] },
+    "1100006": { category: "Collaboration", rarity: 4, faction: 110, hull: 6, types: ["Static"] },
+    "1100007": { category: "Collaboration", rarity: 4, faction: 110, hull: 3, types: ["Static"] },
+    "110101": { category: "Ordinary", rarity: 4, faction: 11, hull: 1, types: ["Dynamic", "Static"] },
+    "110201": { category: "Ordinary", rarity: 5, faction: 11, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "1110001": { category: "Collaboration", rarity: 5, faction: 111, hull: 3, types: ["Static"] },
+    "1110002": { category: "Collaboration", rarity: 5, faction: 111, hull: 1, types: ["Static"] },
+    "1110003": { category: "Collaboration", rarity: 5, faction: 111, hull: 2, types: ["Static"] },
+    "1110004": { category: "Collaboration", rarity: 5, faction: 111, hull: 5, types: ["Static"] },
+    "1110005": { category: "Collaboration", rarity: 4, faction: 111, hull: 4, types: ["Static"] },
+    "1110006": { category: "Collaboration", rarity: 4, faction: 111, hull: 7, types: ["Static"] },
+    "1120001": { category: "Collaboration", rarity: 5, faction: 112, hull: 4, types: ["Dynamic", "Static"] },
+    "1120002": { category: "Collaboration", rarity: 5, faction: 112, hull: 7, types: ["Dynamic", "Static"] },
+    "11201": { category: "Ordinary", rarity: 4, faction: 1, hull: 12, types: ["Static"] },
+    "1130001": { category: "Collaboration", rarity: 5, faction: 113, hull: 6, types: ["Dynamic", "Static"] },
+    "1130002": { category: "Collaboration", rarity: 5, faction: 113, hull: 2, types: ["Dynamic", "Static"] },
+    "1130003": { category: "Collaboration", rarity: 5, faction: 113, hull: 5, types: ["Dynamic", "Static"] },
+    "1130004": { category: "Collaboration", rarity: 5, faction: 113, hull: 1, types: ["Dynamic", "Static"] },
+    "1140001": { category: "Collaboration", rarity: 5, faction: 114, hull: 12, types: ["Dynamic", "Static"] },
+    "1140002": { category: "Collaboration", rarity: 5, faction: 114, hull: 2, types: ["Dynamic", "Static"] },
+    "1150001": { category: "Collaboration", rarity: 5, faction: 115, hull: 3, types: ["Dynamic", "Static"] },
+    "1150002": { category: "Collaboration", rarity: 5, faction: 115, hull: 7, types: ["Dynamic", "Static"] },
+    "1150003": { category: "Collaboration", rarity: 5, faction: 115, hull: 5, types: ["Dynamic", "Static"] },
+    "1150004": { category: "Collaboration", rarity: 5, faction: 115, hull: 6, types: ["Dynamic", "Static"] },
+    "1150005": { category: "Collaboration", rarity: 5, faction: 115, hull: 2, types: ["Dynamic", "Static"] },
+    "1150006": { category: "Collaboration", rarity: 5, faction: 115, hull: 2, types: ["Dynamic", "Static"] },
+    "1170001": { category: "Collaboration", rarity: 5, faction: 117, hull: 3, types: ["Static"] },
+    "1170002": { category: "Collaboration", rarity: 5, faction: 117, hull: 2, types: ["Static"] },
+    "1180001": { category: "Collaboration", rarity: 5, faction: 118, hull: 6, types: ["Dynamic", "Static"] },
+    "1180002": { category: "Collaboration", rarity: 5, faction: 118, hull: 2, types: ["Dynamic", "Static"] },
+    "11802": { category: "Ordinary", rarity: 6, faction: 1, hull: 18, types: ["Dynamic", "Live2D"] },
+    "119901": { category: "Research", rarity: 6, faction: 11, hull: 3, types: ["Dynamic", "Live2D"] },
+    "129901": { category: "Research", rarity: 6, faction: 12, hull: 5, types: ["Dynamic", "Static"] },
+    "19901": { category: "Research", rarity: 5, faction: 1, hull: 2, types: ["Static"] },
+    "19902": { category: "Research", rarity: 5, faction: 1, hull: 5, types: ["Static"] },
+    "19903": { category: "Research", rarity: 5, faction: 1, hull: 3, types: ["Live2D", "Static"] },
+    "19904": { category: "Research", rarity: 6, faction: 1, hull: 10, types: ["Dynamic", "Live2D", "Static"] },
+    "19905": { category: "Research", rarity: 5, faction: 1, hull: 1, types: ["Dynamic", "Static"] },
+    "19906": { category: "Research", rarity: 5, faction: 1, hull: 5, types: ["Dynamic", "Static"] },
+    "20101": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20102": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20103": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20106": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20107": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20108": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20109": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20110": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20111": { category: "Ordinary", rarity: 2, faction: 2, hull: 1, types: ["Static"] },
+    "20112": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20113": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20114": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20115": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20116": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20119": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Live2D", "Static"] },
+    "20120": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20121": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Live2D", "Static"] },
+    "20122": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20123": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Live2D", "Static"] },
+    "20124": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20125": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20126": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20127": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20129": { category: "Ordinary", rarity: 3, faction: 2, hull: 1, types: ["Static"] },
+    "20132": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20133": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20134": { category: "Ordinary", rarity: 5, faction: 2, hull: 1, types: ["Static"] },
+    "20135": { category: "Ordinary", rarity: 5, faction: 2, hull: 1, types: ["Dynamic", "Live2D", "Static"] },
+    "20136": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20137": { category: "Ordinary", rarity: 5, faction: 2, hull: 1, types: ["Static"] },
+    "20138": { category: "Ordinary", rarity: 6, faction: 2, hull: 1, types: ["Dynamic", "Live2D"] },
+    "20139": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Dynamic", "Static"] },
+    "20140": { category: "Ordinary", rarity: 4, faction: 2, hull: 1, types: ["Static"] },
+    "20201": { category: "Ordinary", rarity: 2, faction: 2, hull: 2, types: ["Static"] },
+    "20202": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20203": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20204": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20207": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20208": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20209": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20210": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20211": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20212": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "20213": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20214": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20215": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Live2D", "Static"] },
+    "20216": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20217": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20218": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20219": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20220": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Live2D", "Static"] },
+    "20221": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20222": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20223": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Static"] },
+    "20224": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Live2D", "Static"] },
+    "20225": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20226": { category: "Ordinary", rarity: 3, faction: 2, hull: 2, types: ["Static"] },
+    "20227": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Live2D", "Static"] },
+    "20228": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Static"] },
+    "20229": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20230": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Live2D", "Static"] },
+    "20231": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20232": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20233": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20234": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Static"] },
+    "20235": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20236": { category: "Ordinary", rarity: 4, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20237": { category: "Ordinary", rarity: 5, faction: 2, hull: 2, types: ["Dynamic", "Static"] },
+    "20238": { category: "Ordinary", rarity: 6, faction: 2, hull: 2, types: ["Dynamic"] },
+    "20301": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Dynamic", "Static"] },
+    "20302": { category: "Ordinary", rarity: 3, faction: 2, hull: 3, types: ["Static"] },
+    "20303": { category: "Ordinary", rarity: 3, faction: 2, hull: 3, types: ["Static"] },
+    "20304": { category: "Ordinary", rarity: 3, faction: 2, hull: 3, types: ["Static"] },
+    "20305": { category: "Ordinary", rarity: 3, faction: 2, hull: 3, types: ["Static"] },
+    "20306": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Static"] },
+    "20307": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Static"] },
+    "20308": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Static"] },
+    "20309": { category: "Ordinary", rarity: 3, faction: 2, hull: 3, types: ["Static"] },
+    "20310": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Static"] },
+    "20313": { category: "Ordinary", rarity: 4, faction: 2, hull: 3, types: ["Live2D", "Static"] },
+    "20314": { category: "Ordinary", rarity: 5, faction: 2, hull: 3, types: ["Static"] },
+    "20401": { category: "Ordinary", rarity: 4, faction: 2, hull: 4, types: ["Static"] },
+    "20402": { category: "Ordinary", rarity: 3, faction: 2, hull: 4, types: ["Static"] },
+    "20403": { category: "Ordinary", rarity: 5, faction: 2, hull: 4, types: ["Dynamic", "Static"] },
+    "20404": { category: "Ordinary", rarity: 4, faction: 2, hull: 4, types: ["Static"] },
+    "20501": { category: "Ordinary", rarity: 4, faction: 2, hull: 5, types: ["Live2D", "Static"] },
+    "20502": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Dynamic", "Static"] },
+    "20503": { category: "Ordinary", rarity: 4, faction: 2, hull: 5, types: ["Static"] },
+    "20504": { category: "Ordinary", rarity: 4, faction: 2, hull: 5, types: ["Static"] },
+    "20505": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Static"] },
+    "20506": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Static"] },
+    "20507": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Dynamic", "Static"] },
+    "20509": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Static"] },
+    "20510": { category: "Ordinary", rarity: 4, faction: 2, hull: 5, types: ["Static"] },
+    "20511": { category: "Ordinary", rarity: 4, faction: 2, hull: 5, types: ["Static"] },
+    "20513": { category: "Ordinary", rarity: 6, faction: 2, hull: 5, types: ["Dynamic", "Live2D"] },
+    "20514": { category: "Ordinary", rarity: 5, faction: 2, hull: 5, types: ["Static"] },
+    "20516": { category: "Ordinary", rarity: 6, faction: 2, hull: 5, types: ["Dynamic", "Live2D"] },
+    "20601": { category: "Ordinary", rarity: 2, faction: 2, hull: 6, types: ["Static"] },
+    "20602": { category: "Ordinary", rarity: 4, faction: 2, hull: 6, types: ["Live2D", "Static"] },
+    "20603": { category: "Ordinary", rarity: 4, faction: 2, hull: 6, types: ["Live2D", "Static"] },
+    "20604": { category: "Ordinary", rarity: 5, faction: 2, hull: 6, types: ["Live2D", "Static"] },
+    "20605": { category: "Ordinary", rarity: 4, faction: 2, hull: 6, types: ["Static"] },
+    "20606": { category: "Ordinary", rarity: 5, faction: 2, hull: 6, types: ["Live2D", "Static"] },
+    "20607": { category: "Ordinary", rarity: 5, faction: 2, hull: 6, types: ["Dynamic", "Live2D", "Static"] },
+    "20608": { category: "Ordinary", rarity: 5, faction: 2, hull: 6, types: ["Static"] },
+    "20701": { category: "Ordinary", rarity: 4, faction: 2, hull: 7, types: ["Static"] },
+    "20702": { category: "Ordinary", rarity: 4, faction: 2, hull: 7, types: ["Live2D", "Static"] },
+    "20703": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "20704": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Static"] },
+    "20705": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "20706": { category: "Ordinary", rarity: 4, faction: 2, hull: 7, types: ["Live2D", "Static"] },
+    "20707": { category: "Ordinary", rarity: 6, faction: 2, hull: 7, types: ["Dynamic", "Live2D"] },
+    "20709": { category: "Ordinary", rarity: 4, faction: 2, hull: 7, types: ["Static"] },
+    "20711": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Static"] },
+    "20712": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Live2D", "Static"] },
+    "20713": { category: "Ordinary", rarity: 4, faction: 2, hull: 7, types: ["Static"] },
+    "20714": { category: "Ordinary", rarity: 5, faction: 2, hull: 7, types: ["Static"] },
+    "21301": { category: "Ordinary", rarity: 4, faction: 2, hull: 13, types: ["Static"] },
+    "21302": { category: "Ordinary", rarity: 4, faction: 2, hull: 13, types: ["Static"] },
+    "21304": { category: "Ordinary", rarity: 4, faction: 2, hull: 13, types: ["Live2D", "Static"] },
+    "29901": { category: "Research", rarity: 5, faction: 2, hull: 2, types: ["Static"] },
+    "29902": { category: "Research", rarity: 5, faction: 2, hull: 5, types: ["Live2D", "Static"] },
+    "29903": { category: "Research", rarity: 5, faction: 2, hull: 3, types: ["Live2D", "Static"] },
+    "29904": { category: "Research", rarity: 6, faction: 2, hull: 3, types: ["Dynamic", "Static"] },
+    "29905": { category: "Research", rarity: 6, faction: 2, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "29906": { category: "Research", rarity: 5, faction: 2, hull: 4, types: ["Static"] },
+    "30101": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Live2D", "Static"] },
+    "30102": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30104": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30105": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Live2D", "Static"] },
+    "30109": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30110": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30111": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30112": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30113": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30114": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Dynamic", "Static"] },
+    "30115": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30116": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Live2D", "Static"] },
+    "30117": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30118": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30119": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Dynamic", "Static"] },
+    "30120": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30121": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30123": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30124": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30125": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30126": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30127": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30128": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30129": { category: "Ordinary", rarity: 6, faction: 3, hull: 1, types: ["Dynamic", "Live2D", "Static"] },
+    "30130": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30131": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30132": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30133": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30135": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30137": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30138": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30139": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30141": { category: "Ordinary", rarity: 2, faction: 3, hull: 1, types: ["Static"] },
+    "30147": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30148": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30149": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Static"] },
+    "30154": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30156": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30157": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30158": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30159": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30160": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30161": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30162": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30163": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30164": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30165": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30166": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30172": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30179": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30180": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30181": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30182": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30183": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30184": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Static"] },
+    "30185": { category: "Ordinary", rarity: 3, faction: 3, hull: 1, types: ["Static"] },
+    "30186": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Dynamic", "Live2D", "Static"] },
+    "30188": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Static"] },
+    "30189": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Live2D", "Static"] },
+    "30190": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30191": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30192": { category: "Ordinary", rarity: 4, faction: 3, hull: 1, types: ["Static"] },
+    "30194": { category: "Ordinary", rarity: 5, faction: 3, hull: 1, types: ["Static"] },
+    "30201": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30204": { category: "Ordinary", rarity: 2, faction: 3, hull: 2, types: ["Static"] },
+    "30205": { category: "Ordinary", rarity: 3, faction: 3, hull: 2, types: ["Static"] },
+    "30206": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30207": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30208": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30209": { category: "Ordinary", rarity: 2, faction: 3, hull: 2, types: ["Static"] },
+    "30210": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30211": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30212": { category: "Ordinary", rarity: 3, faction: 3, hull: 2, types: ["Static"] },
+    "30213": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30214": { category: "Ordinary", rarity: 3, faction: 3, hull: 2, types: ["Static"] },
+    "30220": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30221": { category: "Ordinary", rarity: 5, faction: 3, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "30223": { category: "Ordinary", rarity: 5, faction: 3, hull: 2, types: ["Live2D", "Static"] },
+    "30224": { category: "Ordinary", rarity: 5, faction: 3, hull: 2, types: ["Static"] },
+    "30225": { category: "Ordinary", rarity: 5, faction: 3, hull: 2, types: ["Live2D", "Static"] },
+    "30226": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Dynamic", "Static"] },
+    "30227": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30228": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Static"] },
+    "30229": { category: "Ordinary", rarity: 4, faction: 3, hull: 2, types: ["Live2D", "Static"] },
+    "30301": { category: "Ordinary", rarity: 2, faction: 3, hull: 3, types: ["Static"] },
+    "30302": { category: "Ordinary", rarity: 2, faction: 3, hull: 3, types: ["Static"] },
+    "30303": { category: "Ordinary", rarity: 2, faction: 3, hull: 3, types: ["Static"] },
+    "30304": { category: "Ordinary", rarity: 2, faction: 3, hull: 3, types: ["Static"] },
+    "30306": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Static"] },
+    "30307": { category: "Ordinary", rarity: 3, faction: 3, hull: 3, types: ["Static"] },
+    "30308": { category: "Ordinary", rarity: 3, faction: 3, hull: 3, types: ["Static"] },
+    "30309": { category: "Ordinary", rarity: 4, faction: 3, hull: 3, types: ["Static"] },
+    "30310": { category: "Ordinary", rarity: 4, faction: 3, hull: 3, types: ["Static"] },
+    "30311": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "30312": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "30313": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Static"] },
+    "30314": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Dynamic", "Static"] },
+    "30317": { category: "Ordinary", rarity: 4, faction: 3, hull: 3, types: ["Static"] },
+    "30318": { category: "Ordinary", rarity: 4, faction: 3, hull: 3, types: ["Static"] },
+    "30319": { category: "Ordinary", rarity: 6, faction: 3, hull: 3, types: ["Dynamic", "Live2D"] },
+    "30320": { category: "Ordinary", rarity: 5, faction: 3, hull: 3, types: ["Live2D", "Static"] },
+    "30321": { category: "Ordinary", rarity: 4, faction: 3, hull: 3, types: ["Static"] },
+    "30401": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Dynamic", "Static"] },
+    "30402": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30403": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30404": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30405": { category: "Ordinary", rarity: 5, faction: 3, hull: 4, types: ["Live2D", "Static"] },
+    "30406": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30407": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30408": { category: "Ordinary", rarity: 4, faction: 3, hull: 4, types: ["Static"] },
+    "30409": { category: "Ordinary", rarity: 6, faction: 3, hull: 4, pair: ["304091", "304092"], types: ["DualForm", "Dynamic", "Live2D"] },
+    "30501": { category: "Ordinary", rarity: 3, faction: 3, hull: 5, types: ["Static"] },
+    "30502": { category: "Ordinary", rarity: 3, faction: 3, hull: 5, types: ["Static"] },
+    "30503": { category: "Ordinary", rarity: 3, faction: 3, hull: 5, types: ["Static"] },
+    "30504": { category: "Ordinary", rarity: 3, faction: 3, hull: 5, types: ["Static"] },
+    "30505": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Dynamic", "Static"] },
+    "30506": { category: "Ordinary", rarity: 4, faction: 3, hull: 5, types: ["Static"] },
+    "30507": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Static"] },
+    "30508": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Dynamic", "Static"] },
+    "30510": { category: "Ordinary", rarity: 6, faction: 3, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "30511": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Static"] },
+    "30512": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Static"] },
+    "30513": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "30514": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Live2D", "Static"] },
+    "30516": { category: "Ordinary", rarity: 5, faction: 3, hull: 5, types: ["Live2D", "Static"] },
+    "30517": { category: "Ordinary", rarity: 4, faction: 3, hull: 5, types: ["Static"] },
+    "30601": { category: "Ordinary", rarity: 3, faction: 3, hull: 6, types: ["Static"] },
+    "30602": { category: "Ordinary", rarity: 3, faction: 3, hull: 6, types: ["Static"] },
+    "30603": { category: "Ordinary", rarity: 4, faction: 3, hull: 6, types: ["Static"] },
+    "30604": { category: "Ordinary", rarity: 5, faction: 3, hull: 6, types: ["Static"] },
+    "30605": { category: "Ordinary", rarity: 3, faction: 3, hull: 6, types: ["Static"] },
+    "30606": { category: "Ordinary", rarity: 4, faction: 3, hull: 6, types: ["Static"] },
+    "30607": { category: "Ordinary", rarity: 5, faction: 3, hull: 6, types: ["Live2D", "Static"] },
+    "30608": { category: "Ordinary", rarity: 4, faction: 3, hull: 6, types: ["Static"] },
+    "30609": { category: "Ordinary", rarity: 4, faction: 3, hull: 6, types: ["Static"] },
+    "30701": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Live2D", "Static"] },
+    "30702": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Static"] },
+    "30703": { category: "Ordinary", rarity: 4, faction: 3, hull: 7, types: ["Static"] },
+    "30704": { category: "Ordinary", rarity: 4, faction: 3, hull: 7, types: ["Static"] },
+    "30705": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "30706": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Static"] },
+    "30707": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Live2D", "Static"] },
+    "30708": { category: "Ordinary", rarity: 6, faction: 3, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "30709": { category: "Ordinary", rarity: 4, faction: 3, hull: 7, types: ["Static"] },
+    "30710": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Static"] },
+    "30711": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Static"] },
+    "30712": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Static"] },
+    "30713": { category: "Ordinary", rarity: 4, faction: 3, hull: 7, types: ["Static"] },
+    "30714": { category: "Ordinary", rarity: 4, faction: 3, hull: 7, types: ["Static"] },
+    "30715": { category: "Ordinary", rarity: 6, faction: 3, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "30716": { category: "Ordinary", rarity: 6, faction: 3, hull: 7, types: ["Dynamic", "Live2D"] },
+    "30717": { category: "Ordinary", rarity: 5, faction: 3, hull: 7, types: ["Dynamic", "Static"] },
+    "30801": { category: "Ordinary", rarity: 5, faction: 3, hull: 8, types: ["Static"] },
+    "30802": { category: "Ordinary", rarity: 4, faction: 3, hull: 8, types: ["Static"] },
+    "30803": { category: "Ordinary", rarity: 4, faction: 3, hull: 8, types: ["Static"] },
+    "30804": { category: "Ordinary", rarity: 4, faction: 3, hull: 8, types: ["Static"] },
+    "30805": { category: "Ordinary", rarity: 4, faction: 3, hull: 8, types: ["Static"] },
+    "30806": { category: "Ordinary", rarity: 5, faction: 3, hull: 8, types: ["Static"] },
+    "31201": { category: "Ordinary", rarity: 5, faction: 3, hull: 12, types: ["Live2D", "Static"] },
+    "31701": { category: "Ordinary", rarity: 5, faction: 3, hull: 17, types: ["Static"] },
+    "31702": { category: "Ordinary", rarity: 6, faction: 3, hull: 17, types: ["Live2D", "Static"] },
+    "31703": { category: "Ordinary", rarity: 5, faction: 3, hull: 17, types: ["Dynamic", "Static"] },
+    "31901": { category: "Ordinary", rarity: 4, faction: 3, hull: 19, types: ["Dynamic", "Live2D", "Static"] },
+    "39901": { category: "Research", rarity: 5, faction: 3, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "39902": { category: "Research", rarity: 5, faction: 3, hull: 5, types: ["Dynamic", "Static"] },
+    "39903": { category: "Research", rarity: 5, faction: 3, hull: 1, types: ["Static"] },
+    "39904": { category: "Research", rarity: 6, faction: 3, hull: 18, types: ["Dynamic", "Live2D"] },
+    "39905": { category: "Research", rarity: 6, faction: 3, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "39906": { category: "Research", rarity: 5, faction: 3, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "39907": { category: "Research", rarity: 5, faction: 3, hull: 5, types: ["Dynamic", "Static"] },
+    "39908": { category: "Research", rarity: 5, faction: 3, hull: 2, types: ["Static"] },
+    "40101": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40102": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40109": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40111": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40113": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Live2D", "Static"] },
+    "40114": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40115": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Dynamic", "Static"] },
+    "40116": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40118": { category: "Ordinary", rarity: 3, faction: 4, hull: 1, types: ["Static"] },
+    "40119": { category: "Ordinary", rarity: 3, faction: 4, hull: 1, types: ["Static"] },
+    "40120": { category: "Ordinary", rarity: 2, faction: 4, hull: 1, types: ["Static"] },
+    "40121": { category: "Ordinary", rarity: 2, faction: 4, hull: 1, types: ["Static"] },
+    "40123": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Live2D", "Static"] },
+    "40124": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40125": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40126": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40128": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40135": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40136": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40143": { category: "Ordinary", rarity: 4, faction: 4, hull: 1, types: ["Static"] },
+    "40146": { category: "Ordinary", rarity: 5, faction: 4, hull: 1, types: ["Live2D", "Static"] },
+    "40147": { category: "Ordinary", rarity: 5, faction: 4, hull: 1, types: ["Static"] },
+    "40152": { category: "Ordinary", rarity: 6, faction: 4, hull: 1, types: ["Dynamic", "Static"] },
+    "40199": { category: "Ordinary", rarity: 5, faction: 4, hull: 1, types: ["Dynamic", "Static"] },
+    "40201": { category: "Ordinary", rarity: 2, faction: 4, hull: 2, types: ["Static"] },
+    "40202": { category: "Ordinary", rarity: 2, faction: 4, hull: 2, types: ["Static"] },
+    "40203": { category: "Ordinary", rarity: 2, faction: 4, hull: 2, types: ["Static"] },
+    "40204": { category: "Ordinary", rarity: 3, faction: 4, hull: 2, types: ["Static"] },
+    "40205": { category: "Ordinary", rarity: 4, faction: 4, hull: 2, types: ["Static"] },
+    "40206": { category: "Ordinary", rarity: 5, faction: 4, hull: 2, types: ["Static"] },
+    "40207": { category: "Ordinary", rarity: 5, faction: 4, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "40208": { category: "Ordinary", rarity: 4, faction: 4, hull: 2, types: ["Static"] },
+    "40210": { category: "Ordinary", rarity: 5, faction: 4, hull: 2, types: ["Live2D", "Static"] },
+    "40211": { category: "Ordinary", rarity: 5, faction: 4, hull: 2, types: ["Dynamic", "Static"] },
+    "40301": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Static"] },
+    "40302": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Static"] },
+    "40303": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "40304": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Live2D", "Static"] },
+    "40305": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Live2D", "Static"] },
+    "40307": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Static"] },
+    "40308": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Static"] },
+    "40309": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Live2D", "Static"] },
+    "40310": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "40311": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Dynamic", "Static"] },
+    "40312": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Static"] },
+    "40313": { category: "Ordinary", rarity: 4, faction: 4, hull: 3, types: ["Static"] },
+    "40314": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Live2D", "Static"] },
+    "40315": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Static"] },
+    "40316": { category: "Ordinary", rarity: 4, faction: 4, hull: 18, types: ["Static"] },
+    "40317": { category: "Ordinary", rarity: 5, faction: 4, hull: 3, types: ["Dynamic", "Static"] },
+    "40401": { category: "Ordinary", rarity: 4, faction: 4, hull: 4, types: ["Static"] },
+    "40402": { category: "Ordinary", rarity: 4, faction: 4, hull: 4, types: ["Live2D", "Static"] },
+    "40403": { category: "Ordinary", rarity: 5, faction: 4, hull: 4, types: ["Static"] },
+    "40404": { category: "Ordinary", rarity: 5, faction: 4, hull: 4, types: ["Live2D", "Static"] },
+    "40405": { category: "Ordinary", rarity: 5, faction: 4, hull: 4, types: ["Static"] },
+    "40406": { category: "Ordinary", rarity: 5, faction: 4, hull: 4, types: ["Dynamic", "Static"] },
+    "40407": { category: "Ordinary", rarity: 5, faction: 4, hull: 4, types: ["Live2D", "Static"] },
+    "40501": { category: "Ordinary", rarity: 5, faction: 4, hull: 5, types: ["Live2D", "Static"] },
+    "40502": { category: "Ordinary", rarity: 5, faction: 4, hull: 5, types: ["Live2D", "Static"] },
+    "40503": { category: "Ordinary", rarity: 6, faction: 4, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "40504": { category: "Ordinary", rarity: 4, faction: 4, hull: 5, types: ["Static"] },
+    "40505": { category: "Ordinary", rarity: 6, faction: 4, hull: 5, types: ["Dynamic"] },
+    "40506": { category: "Ordinary", rarity: 4, faction: 4, hull: 5, types: ["Static"] },
+    "40507": { category: "Ordinary", rarity: 6, faction: 4, hull: 5, types: ["Dynamic", "Live2D"] },
+    "40601": { category: "Ordinary", rarity: 4, faction: 4, hull: 6, types: ["Live2D", "Static"] },
+    "40602": { category: "Ordinary", rarity: 4, faction: 4, hull: 6, types: ["Live2D", "Static"] },
+    "40603": { category: "Ordinary", rarity: 4, faction: 4, hull: 6, types: ["Static"] },
+    "40701": { category: "Ordinary", rarity: 5, faction: 4, hull: 7, types: ["Live2D", "Static"] },
+    "40702": { category: "Ordinary", rarity: 4, faction: 4, hull: 7, types: ["Static"] },
+    "40703": { category: "Ordinary", rarity: 5, faction: 4, hull: 7, types: ["Live2D", "Static"] },
+    "40704": { category: "Ordinary", rarity: 6, faction: 4, hull: 7, types: ["Dynamic", "Live2D"] },
+    "40801": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Static"] },
+    "40802": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Static"] },
+    "40803": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40804": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40805": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40806": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Static"] },
+    "40807": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40808": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40809": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Dynamic", "Static"] },
+    "40810": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Static"] },
+    "40811": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40812": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40813": { category: "Ordinary", rarity: 4, faction: 4, hull: 8, types: ["Static"] },
+    "40814": { category: "Ordinary", rarity: 5, faction: 4, hull: 8, types: ["Static"] },
+    "40815": { category: "Ordinary", rarity: 6, faction: 4, hull: 8, types: ["Dynamic", "Live2D"] },
+    "49901": { category: "Research", rarity: 5, faction: 4, hull: 3, types: ["Live2D", "Static"] },
+    "49902": { category: "Research", rarity: 6, faction: 4, hull: 5, pair: ["499023", "499024"], types: ["DualForm", "Dynamic", "Live2D", "Static"] },
+    "49903": { category: "Research", rarity: 5, faction: 4, hull: 2, types: ["Live2D", "Static"] },
+    "49904": { category: "Research", rarity: 5, faction: 4, hull: 4, types: ["Static"] },
+    "49905": { category: "Research", rarity: 6, faction: 4, hull: 18, types: ["Dynamic", "Live2D"] },
+    "49906": { category: "Research", rarity: 5, faction: 4, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "49907": { category: "Research", rarity: 5, faction: 4, hull: 4, types: ["Live2D", "Static"] },
+    "49908": { category: "Research", rarity: 5, faction: 4, hull: 1, types: ["Static"] },
+    "49909": { category: "Research", rarity: 6, faction: 4, hull: 3, types: ["Dynamic", "Live2D"] },
+    "49910": { category: "Research", rarity: 6, faction: 4, hull: 5, types: ["Dynamic", "Live2D"] },
+    "49911": { category: "Research", rarity: 6, faction: 4, hull: 7, types: ["Dynamic", "Static"] },
+    "50101": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50102": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50103": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50104": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Live2D", "Static"] },
+    "50105": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Live2D", "Static"] },
+    "50106": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Dynamic", "Static"] },
+    "50107": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50108": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50109": { category: "Ordinary", rarity: 4, faction: 5, hull: 1, types: ["Static"] },
+    "50201": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Dynamic", "Static"] },
+    "50202": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Live2D", "Static"] },
+    "50203": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Live2D", "Static"] },
+    "50204": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "50205": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Dynamic", "Live2D", "Static"] },
+    "50207": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Static"] },
+    "50208": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Static"] },
+    "50209": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Live2D", "Static"] },
+    "50210": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Live2D", "Static"] },
+    "50212": { category: "Ordinary", rarity: 4, faction: 5, hull: 2, types: ["Dynamic", "Static"] },
+    "50301": { category: "Ordinary", rarity: 5, faction: 5, hull: 3, pair: ["503011", "503012"], types: ["DualForm", "Dynamic", "Live2D", "Static"] },
+    "50302": { category: "Ordinary", rarity: 5, faction: 5, hull: 3, types: ["Live2D", "Static"] },
+    "50401": { category: "Ordinary", rarity: 5, faction: 5, hull: 4, types: ["Dynamic", "Static"] },
+    "50601": { category: "Ordinary", rarity: 4, faction: 5, hull: 6, types: ["Static"] },
+    "50602": { category: "Ordinary", rarity: 4, faction: 5, hull: 6, types: ["Dynamic", "Static"] },
+    "51901": { category: "Ordinary", rarity: 4, faction: 5, hull: 19, types: ["Static"] },
+    "59901": { category: "Research", rarity: 5, faction: 5, hull: 2, types: ["Dynamic", "Static"] },
+    "60102": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60103": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60104": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60105": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60106": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60107": { category: "Ordinary", rarity: 5, faction: 6, hull: 1, types: ["Static"] },
+    "60108": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60109": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60110": { category: "Ordinary", rarity: 5, faction: 6, hull: 1, types: ["Static"] },
+    "60111": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60112": { category: "Ordinary", rarity: 4, faction: 6, hull: 1, types: ["Static"] },
+    "60201": { category: "Ordinary", rarity: 5, faction: 6, hull: 2, types: ["Static"] },
+    "60202": { category: "Ordinary", rarity: 5, faction: 6, hull: 2, types: ["Static"] },
+    "60203": { category: "Ordinary", rarity: 4, faction: 6, hull: 2, types: ["Static"] },
+    "60204": { category: "Ordinary", rarity: 4, faction: 6, hull: 2, types: ["Static"] },
+    "60301": { category: "Ordinary", rarity: 3, faction: 6, hull: 3, types: ["Static"] },
+    "60302": { category: "Ordinary", rarity: 5, faction: 6, hull: 3, types: ["Live2D", "Static"] },
+    "60303": { category: "Ordinary", rarity: 5, faction: 6, hull: 3, types: ["Live2D", "Static"] },
+    "60304": { category: "Ordinary", rarity: 4, faction: 6, hull: 3, types: ["Dynamic", "Static"] },
+    "60305": { category: "Ordinary", rarity: 4, faction: 6, hull: 3, types: ["Static"] },
+    "60306": { category: "Ordinary", rarity: 5, faction: 6, hull: 3, types: ["Dynamic", "Live2D", "Static"] },
+    "60501": { category: "Ordinary", rarity: 5, faction: 6, hull: 5, types: ["Live2D", "Static"] },
+    "60502": { category: "Ordinary", rarity: 5, faction: 6, hull: 5, types: ["Static"] },
+    "60503": { category: "Ordinary", rarity: 5, faction: 6, hull: 5, types: ["Live2D", "Static"] },
+    "60505": { category: "Ordinary", rarity: 3, faction: 6, hull: 5, types: ["Static"] },
+    "60506": { category: "Ordinary", rarity: 4, faction: 6, hull: 5, types: ["Static"] },
+    "60507": { category: "Ordinary", rarity: 4, faction: 6, hull: 5, types: ["Static"] },
+    "60508": { category: "Ordinary", rarity: 6, faction: 6, hull: 5, types: ["Dynamic", "Live2D"] },
+    "60509": { category: "Ordinary", rarity: 5, faction: 6, hull: 5, types: ["Dynamic", "Static"] },
+    "60701": { category: "Ordinary", rarity: 5, faction: 6, hull: 7, types: ["Static"] },
+    "60702": { category: "Ordinary", rarity: 5, faction: 6, hull: 7, types: ["Static"] },
+    "60801": { category: "Ordinary", rarity: 4, faction: 6, hull: 8, types: ["Static"] },
+    "60802": { category: "Ordinary", rarity: 5, faction: 6, hull: 8, types: ["Static"] },
+    "60803": { category: "Ordinary", rarity: 5, faction: 6, hull: 8, types: ["Dynamic", "Static"] },
+    "69901": { category: "Research", rarity: 5, faction: 6, hull: 5, types: ["Dynamic", "Static"] },
+    "69902": { category: "Research", rarity: 6, faction: 6, hull: 3, types: ["Dynamic", "Live2D"] },
+    "69903": { category: "Research", rarity: 5, faction: 6, hull: 1, types: ["Static"] },
+    "70102": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Live2D", "Static"] },
+    "70103": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70104": { category: "Ordinary", rarity: 5, faction: 7, hull: 1, types: ["Dynamic", "Static"] },
+    "70105": { category: "Ordinary", rarity: 5, faction: 7, hull: 1, types: ["Static"] },
+    "70106": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70107": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70108": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70109": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70110": { category: "Ordinary", rarity: 5, faction: 7, hull: 1, types: ["Static"] },
+    "70111": { category: "Ordinary", rarity: 5, faction: 7, hull: 1, types: ["Static"] },
+    "70112": { category: "Ordinary", rarity: 4, faction: 7, hull: 1, types: ["Static"] },
+    "70113": { category: "Ordinary", rarity: 5, faction: 7, hull: 1, types: ["Static"] },
+    "70201": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Static"] },
+    "70202": { category: "Ordinary", rarity: 4, faction: 7, hull: 2, types: ["Static"] },
+    "70203": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Static"] },
+    "70204": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Live2D", "Static"] },
+    "70205": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Static"] },
+    "70206": { category: "Ordinary", rarity: 4, faction: 7, hull: 2, types: ["Dynamic", "Static"] },
+    "70207": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Dynamic", "Static"] },
+    "70208": { category: "Ordinary", rarity: 4, faction: 7, hull: 2, types: ["Static"] },
+    "70209": { category: "Ordinary", rarity: 4, faction: 7, hull: 2, types: ["Dynamic", "Static"] },
+    "70210": { category: "Ordinary", rarity: 4, faction: 7, hull: 2, types: ["Dynamic", "Static"] },
+    "70213": { category: "Ordinary", rarity: 5, faction: 7, hull: 2, types: ["Live2D", "Static"] },
+    "70301": { category: "Ordinary", rarity: 5, faction: 7, hull: 3, types: ["Dynamic", "Static"] },
+    "70302": { category: "Ordinary", rarity: 5, faction: 7, hull: 3, types: ["Live2D", "Static"] },
+    "70303": { category: "Ordinary", rarity: 6, faction: 7, hull: 3, types: ["Dynamic"] },
+    "70501": { category: "Ordinary", rarity: 4, faction: 7, hull: 5, types: ["Static"] },
+    "70502": { category: "Ordinary", rarity: 6, faction: 7, hull: 5, pair: ["705022", "705023"], types: ["DualForm", "Dynamic", "Live2D", "Static"] },
+    "70504": { category: "Ordinary", rarity: 5, faction: 7, hull: 5, types: ["Static"] },
+    "70505": { category: "Ordinary", rarity: 5, faction: 7, hull: 5, types: ["Static"] },
+    "70506": { category: "Ordinary", rarity: 4, faction: 7, hull: 5, types: ["Dynamic", "Static"] },
+    "70507": { category: "Ordinary", rarity: 4, faction: 7, hull: 5, types: ["Static"] },
+    "70508": { category: "Ordinary", rarity: 4, faction: 7, hull: 5, types: ["Static"] },
+    "70509": { category: "Ordinary", rarity: 5, faction: 7, hull: 5, types: ["Dynamic", "Static"] },
+    "70510": { category: "Ordinary", rarity: 5, faction: 7, hull: 5, types: ["Dynamic", "Static"] },
+    "70511": { category: "Ordinary", rarity: 4, faction: 7, hull: 5, types: ["Static"] },
+    "70701": { category: "Ordinary", rarity: 5, faction: 7, hull: 7, types: ["Static"] },
+    "71801": { category: "Ordinary", rarity: 6, faction: 7, hull: 18, types: ["Dynamic", "Live2D"] },
+    "79901": { category: "Research", rarity: 5, faction: 7, hull: 7, types: ["Static"] },
+    "79902": { category: "Research", rarity: 6, faction: 7, hull: 7, types: ["Dynamic", "Live2D"] },
+    "79903": { category: "Research", rarity: 5, faction: 7, hull: 2, types: ["Static"] },
+    "80101": { category: "Ordinary", rarity: 5, faction: 8, hull: 1, types: ["Static"] },
+    "80102": { category: "Ordinary", rarity: 3, faction: 8, hull: 1, types: ["Static"] },
+    "80103": { category: "Ordinary", rarity: 4, faction: 8, hull: 1, types: ["Static"] },
+    "80104": { category: "Ordinary", rarity: 4, faction: 8, hull: 1, types: ["Static"] },
+    "80105": { category: "Ordinary", rarity: 5, faction: 8, hull: 1, types: ["Static"] },
+    "80106": { category: "Ordinary", rarity: 4, faction: 8, hull: 1, types: ["Dynamic", "Static"] },
+    "80107": { category: "Ordinary", rarity: 5, faction: 8, hull: 1, types: ["Static"] },
+    "80108": { category: "Ordinary", rarity: 4, faction: 8, hull: 1, types: ["Static"] },
+    "80109": { category: "Ordinary", rarity: 4, faction: 8, hull: 1, types: ["Static"] },
+    "80110": { category: "Ordinary", rarity: 6, faction: 8, hull: 1, pair: ["801101", "801102"], types: ["DualForm", "Dynamic", "Live2D"] },
+    "80201": { category: "Ordinary", rarity: 4, faction: 8, hull: 2, types: ["Live2D", "Static"] },
+    "80202": { category: "Ordinary", rarity: 5, faction: 8, hull: 2, types: ["Dynamic", "Static"] },
+    "80203": { category: "Ordinary", rarity: 5, faction: 8, hull: 2, types: ["Dynamic", "Static"] },
+    "80204": { category: "Ordinary", rarity: 4, faction: 8, hull: 2, types: ["Dynamic", "Static"] },
+    "80205": { category: "Ordinary", rarity: 5, faction: 8, hull: 2, types: ["Dynamic", "Static"] },
+    "80301": { category: "Ordinary", rarity: 4, faction: 8, hull: 3, types: ["Static"] },
+    "80302": { category: "Ordinary", rarity: 5, faction: 8, hull: 3, types: ["Static"] },
+    "80303": { category: "Ordinary", rarity: 4, faction: 8, hull: 3, types: ["Static"] },
+    "80401": { category: "Ordinary", rarity: 5, faction: 8, hull: 4, types: ["Live2D", "Static"] },
+    "80501": { category: "Ordinary", rarity: 5, faction: 8, hull: 5, types: ["Live2D", "Static"] },
+    "80502": { category: "Ordinary", rarity: 4, faction: 8, hull: 5, types: ["Static"] },
+    "80503": { category: "Ordinary", rarity: 6, faction: 8, hull: 5, types: ["Dynamic", "Live2D", "Static"] },
+    "80504": { category: "Ordinary", rarity: 6, faction: 8, hull: 5, types: ["Dynamic", "Live2D"] },
+    "80601": { category: "Ordinary", rarity: 5, faction: 8, hull: 6, types: ["Live2D", "Static"] },
+    "80602": { category: "Ordinary", rarity: 5, faction: 8, hull: 6, types: ["Dynamic", "Static"] },
+    "80701": { category: "Ordinary", rarity: 4, faction: 8, hull: 7, types: ["Static"] },
+    "80702": { category: "Ordinary", rarity: 5, faction: 8, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "80801": { category: "Ordinary", rarity: 4, faction: 8, hull: 8, types: ["Live2D", "Static"] },
+    "81801": { category: "Ordinary", rarity: 5, faction: 8, hull: 18, types: ["Live2D", "Static"] },
+    "89901": { category: "Research", rarity: 5, faction: 8, hull: 3, types: ["Live2D", "Static"] },
+    "89902": { category: "Research", rarity: 5, faction: 8, hull: 5, types: ["Static"] },
+    "89903": { category: "Research", rarity: 6, faction: 8, hull: 18, types: ["Dynamic", "Live2D"] },
+    "89904": { category: "Research", rarity: 5, faction: 8, hull: 2, types: ["Static"] },
+    "89905": { category: "Research", rarity: 5, faction: 8, hull: 1, types: ["Static"] },
+    "90101": { category: "Ordinary", rarity: 3, faction: 9, hull: 1, types: ["Static"] },
+    "90102": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90103": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90104": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Dynamic", "Static"] },
+    "90105": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90106": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90107": { category: "Ordinary", rarity: 6, faction: 9, hull: 1, pair: ["901073", "901074"], types: ["DualForm", "Dynamic", "Live2D"] },
+    "90111": { category: "Ordinary", rarity: 5, faction: 9, hull: 1, types: ["Live2D", "Static"] },
+    "90112": { category: "Ordinary", rarity: 5, faction: 9, hull: 1, types: ["Static"] },
+    "90113": { category: "Ordinary", rarity: 5, faction: 9, hull: 1, types: ["Static"] },
+    "90114": { category: "Ordinary", rarity: 5, faction: 9, hull: 1, types: ["Static"] },
+    "90115": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90116": { category: "Ordinary", rarity: 4, faction: 9, hull: 1, types: ["Static"] },
+    "90201": { category: "Ordinary", rarity: 4, faction: 9, hull: 2, types: ["Live2D", "Static"] },
+    "90202": { category: "Ordinary", rarity: 5, faction: 9, hull: 2, types: ["Dynamic", "Static"] },
+    "90301": { category: "Ordinary", rarity: 4, faction: 9, hull: 3, types: ["Static"] },
+    "90302": { category: "Ordinary", rarity: 5, faction: 9, hull: 3, types: ["Static"] },
+    "90303": { category: "Ordinary", rarity: 4, faction: 9, hull: 3, types: ["Static"] },
+    "90401": { category: "Ordinary", rarity: 4, faction: 9, hull: 4, types: ["Live2D", "Static"] },
+    "90402": { category: "Ordinary", rarity: 5, faction: 9, hull: 4, types: ["Live2D", "Static"] },
+    "90501": { category: "Ordinary", rarity: 5, faction: 9, hull: 5, types: ["Live2D", "Static"] },
+    "90502": { category: "Ordinary", rarity: 5, faction: 9, hull: 5, types: ["Live2D", "Static"] },
+    "90503": { category: "Ordinary", rarity: 5, faction: 9, hull: 5, types: ["Static"] },
+    "90701": { category: "Ordinary", rarity: 5, faction: 9, hull: 7, types: ["Dynamic", "Live2D", "Static"] },
+    "960001": { category: "Ordinary", rarity: 5, faction: 96, hull: 22, types: ["Dynamic", "Static"] },
+    "960002": { category: "Ordinary", rarity: 5, faction: 96, hull: 24, types: ["Static"] },
+    "960003": { category: "Ordinary", rarity: 5, faction: 96, hull: 23, pair: ["9600032", "9600033"], types: ["DualForm", "Dynamic", "Live2D", "Static"] },
+    "960004": { category: "Ordinary", rarity: 5, faction: 96, hull: 22, types: ["Static"] },
+    "960005": { category: "Ordinary", rarity: 4, faction: 96, hull: 22, types: ["Dynamic", "Static"] },
+    "960006": { category: "Ordinary", rarity: 4, faction: 96, hull: 23, types: ["Static"] },
+    "960007": { category: "Ordinary", rarity: 5, faction: 96, hull: 24, types: ["Dynamic", "Live2D", "Static"] },
+    "960008": { category: "Ordinary", rarity: 5, faction: 96, hull: 23, types: ["Static"] },
+    "960009": { category: "Ordinary", rarity: 5, faction: 96, hull: 22, types: ["Dynamic", "Static"] },
+    "960010": { category: "Ordinary", rarity: 4, faction: 96, hull: 23, types: ["Static"] },
+    "960011": { category: "Ordinary", rarity: 4, faction: 96, hull: 22, types: ["Static"] },
+    "960012": { category: "Ordinary", rarity: 5, faction: 96, hull: 24, types: ["Dynamic", "Live2D", "Static"] },
+    "960013": { category: "Ordinary", rarity: 5, faction: 96, hull: 23, types: ["Dynamic", "Static"] },
+    "960014": { category: "Ordinary", rarity: 5, faction: 96, hull: 24, types: ["Live2D", "Static"] },
+    "960015": { category: "Ordinary", rarity: 4, faction: 96, hull: 23, types: ["Static"] },
+    "960016": { category: "Ordinary", rarity: 4, faction: 96, hull: 22, types: ["Dynamic", "Static"] },
+    "960017": { category: "Ordinary", rarity: 5, faction: 96, hull: 23, types: ["Live2D", "Static"] },
+    "960018": { category: "Ordinary", rarity: 5, faction: 96, hull: 22, types: ["Dynamic", "Static"] },
+    "960019": { category: "Ordinary", rarity: 5, faction: 96, hull: 24, types: ["Live2D", "Static"] },
+    "960020": { category: "Ordinary", rarity: 4, faction: 96, hull: 23, types: ["Static"] },
+    "960021": { category: "Ordinary", rarity: 4, faction: 96, hull: 24, types: ["Static"] },
+    "970101": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970102": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970103": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970104": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970105": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970106": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970107": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970108": { category: "META", rarity: 5, faction: 97, hull: 1, types: ["Static"] },
+    "970109": { category: "META", rarity: 5, faction: 97, hull: 1, types: ["Static"] },
+    "970110": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970111": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970112": { category: "META", rarity: 5, faction: 97, hull: 1, types: ["Static"] },
+    "970113": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970114": { category: "META", rarity: 4, faction: 97, hull: 1, types: ["Static"] },
+    "970115": { category: "META", rarity: 5, faction: 97, hull: 1, types: ["Static"] },
+    "970201": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970202": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970203": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970204": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970205": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970206": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970207": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970208": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970209": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970210": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970211": { category: "META", rarity: 5, faction: 97, hull: 2, types: ["Static"] },
+    "970212": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970213": { category: "META", rarity: 4, faction: 97, hull: 2, types: ["Static"] },
+    "970301": { category: "META", rarity: 4, faction: 97, hull: 3, types: ["Static"] },
+    "970302": { category: "META", rarity: 5, faction: 97, hull: 3, types: ["Static"] },
+    "970303": { category: "META", rarity: 4, faction: 97, hull: 3, types: ["Static"] },
+    "970304": { category: "META", rarity: 5, faction: 97, hull: 3, types: ["Static"] },
+    "970305": { category: "META", rarity: 5, faction: 97, hull: 3, types: ["Static"] },
+    "970306": { category: "META", rarity: 4, faction: 97, hull: 3, types: ["Static"] },
+    "970401": { category: "META", rarity: 5, faction: 97, hull: 4, types: ["Static"] },
+    "970402": { category: "META", rarity: 5, faction: 97, hull: 4, types: ["Static"] },
+    "970403": { category: "META", rarity: 5, faction: 97, hull: 4, types: ["Static"] },
+    "970404": { category: "META", rarity: 5, faction: 97, hull: 4, types: ["Static"] },
+    "970405": { category: "META", rarity: 5, faction: 97, hull: 4, types: ["Static"] },
+    "970406": { category: "META", rarity: 4, faction: 97, hull: 4, types: ["Static"] },
+    "970501": { category: "META", rarity: 4, faction: 97, hull: 5, types: ["Static"] },
+    "970502": { category: "META", rarity: 4, faction: 97, hull: 5, types: ["Static"] },
+    "970503": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970504": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970505": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970506": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970507": { category: "META", rarity: 4, faction: 97, hull: 5, types: ["Static"] },
+    "970508": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970509": { category: "META", rarity: 4, faction: 97, hull: 5, types: ["Static"] },
+    "970510": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970511": { category: "META", rarity: 5, faction: 97, hull: 5, types: ["Static"] },
+    "970601": { category: "META", rarity: 4, faction: 97, hull: 6, types: ["Static"] },
+    "970602": { category: "META", rarity: 4, faction: 97, hull: 6, types: ["Static"] },
+    "970603": { category: "META", rarity: 4, faction: 97, hull: 6, types: ["Static"] },
+    "970604": { category: "META", rarity: 4, faction: 97, hull: 6, types: ["Static"] },
+    "970605": { category: "META", rarity: 5, faction: 97, hull: 6, types: ["Static"] },
+    "970701": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970702": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970703": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970704": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970705": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970706": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970707": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970708": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970709": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970710": { category: "META", rarity: 5, faction: 97, hull: 7, types: ["Static"] },
+    "970801": { category: "META", rarity: 5, faction: 97, hull: 8, types: ["Static"] },
+    "971201": { category: "META", rarity: 4, faction: 97, hull: 12, types: ["Static"] },
+    "971301": { category: "META", rarity: 4, faction: 97, hull: 13, types: ["Static"] },
+    "990001": { category: "Special", types: ["Dynamic"] },
+    "990002": { category: "Special", types: ["Dynamic"] },
+    "990003": { category: "Special", types: ["Dynamic"] },
+    "99901": { category: "Research", rarity: 5, faction: 9, hull: 5, types: ["Static"] },
+    "99902": { category: "Research", rarity: 5, faction: 9, hull: 5, types: ["Static"] }
+  };
+
   // src/viewer/dock-search.ts
   var snapshot = dock_search_data_default;
-  function bindDockSearch(grid, repository, names, models) {
+  var handbook = dock_facets_default;
+  var groups = {
+    rarity: "Rarity",
+    category: "Ship type",
+    faction: "Faction",
+    hull: "Ship class",
+    types: "Known skins",
+    local: "Local models",
+    favorite: "Favorites",
+    preferred: "Preferred skin"
+  };
+  var labels = {
+    rarity: { 2: "Normal", 3: "Rare", 4: "Elite", 5: "Super Rare / PR", 6: "Ultra Rare / DR" },
+    faction: {
+      1: "Eagle Union",
+      2: "Royal Navy",
+      3: "Sakura Empire",
+      4: "Iron Blood",
+      5: "Dragon Empery",
+      6: "Sardegna Empire",
+      7: "Northern Parliament",
+      8: "Iris Libre",
+      9: "Vichya Dominion",
+      11: "Tulipa",
+      12: "Liga de Pedrer\xEDa",
+      96: "Tempesta",
+      97: "META",
+      98: "Bulin",
+      101: "Neptune",
+      103: "Utawarerumono",
+      104: "Kizuna AI",
+      105: "hololive",
+      106: "Venus Vacation",
+      107: "The Idolmaster",
+      108: "SSSS",
+      109: "Atelier Ryza",
+      110: "Senran Kagura",
+      111: "To LOVE-Ru",
+      112: "BLACK\u2605ROCK SHOOTER",
+      113: "Atelier Yumia",
+      114: "DanMachi",
+      115: "Date A Live",
+      117: "NieR:Automata",
+      118: "2.5 Dimensional Seduction"
+    },
+    hull: {
+      1: "Destroyer",
+      2: "Light cruiser",
+      3: "Heavy cruiser",
+      4: "Battlecruiser",
+      5: "Battleship",
+      6: "Light carrier",
+      7: "Aircraft carrier",
+      8: "Submarine",
+      10: "Aviation battleship",
+      12: "Repair",
+      13: "Monitor",
+      17: "Aviation submarine",
+      18: "Large cruiser",
+      19: "Munition ship",
+      22: "Sailing frigate (submarine)",
+      23: "Sailing frigate (vanguard)",
+      24: "Sailing frigate (main)"
+    }
+  };
+  function favorites() {
+    try {
+      const folders = JSON.parse(localStorage.getItem("favoriteSkins") || "[]");
+      if (Array.isArray(folders)) return new Set(folders);
+    } catch {
+    }
+    return /* @__PURE__ */ new Set();
+  }
+  async function readLocalModels() {
+    if (!document.getElementById("dockFilters")) return {};
+    try {
+      const response = await fetch("./reports/dock-local-models.json", { cache: "no-store" });
+      if (response.ok) return await response.json() ?? {};
+    } catch {
+    }
+    return {};
+  }
+  function bindDockSearch(grid, repository, names, models, packages, audit) {
     const input = document.getElementById("dockSearch");
+    if (!input) return;
     const clear = document.getElementById("dockSearchClear");
     const count = document.getElementById("dockMatchCount");
     const empty = document.getElementById("dockNoResults");
-    if (!input || !clear || !count || !empty) return;
+    const toggle = document.getElementById("dockFiltersToggle");
+    const panel = document.getElementById("dockFilters");
+    const chips = document.getElementById("dockChips");
+    const sort = document.getElementById("dockSort");
+    const direction = document.getElementById("dockDirection");
     const aliases = /* @__PURE__ */ new Map();
     for (const model of models) {
       for (const row of model.jpSkins ?? []) {
@@ -952,30 +2001,131 @@
         if (id) aliases.set(row.shipId, [...aliases.get(row.shipId) ?? [], id]);
       }
     }
-    const cards = Array.from(grid.children);
-    const search = createDockSearch(cards.map((card) => {
-      const shipId2 = card.dataset.shipId;
+    const installed = /* @__PURE__ */ new Map();
+    for (const row of packages) installed.set(row.shipId, [...installed.get(row.shipId) ?? [], row]);
+    const cards = new Map(Array.from(grid.children, (el) => {
+      const card = el;
+      return [card.dataset.shipId, card];
+    }));
+    const rows = Array.from(cards, ([shipId2, card]) => {
       const ship = repository.getShip(shipId2);
       const extra = snapshot[shipId2];
+      const facts = handbook[shipId2];
+      const jp = names[shipId2] || card.querySelector(".dock-card-name")?.textContent || ship?.name;
+      const skinIds = /* @__PURE__ */ new Set([...ship?.skins.map((skin) => String(skin.skinId)) ?? [], ...extra?.skins ?? []]);
+      const local = /* @__PURE__ */ new Set();
+      const types = new Set(facts?.types);
+      const verified = /* @__PURE__ */ new Set();
+      for (const pkg of installed.get(shipId2) ?? []) {
+        const type = pkg.mode === "spine" ? "Dynamic" : "Live2D";
+        types.add(type);
+        if (audit[pkg.folder] === true) {
+          verified.add(pkg.skinId);
+          local.add(type);
+        } else if (audit[pkg.folder] !== false) local.add("Unknown");
+      }
+      if (facts?.pair?.every((id) => verified.has(id))) local.add("DualForm");
+      if (!local.size) local.add("None");
       return {
+        ...facts,
         shipId: shipId2,
-        names: [names[shipId2] || card.querySelector(".dock-card-name")?.textContent || ship?.name, extra?.en],
-        skinIds: [
-          ...ship?.skins.map((skin) => skin.skinId) ?? [],
-          ...extra?.skins ?? [],
-          ...aliases.get(shipId2) ?? []
-        ]
+        jp,
+        en: extra?.en || void 0,
+        names: [jp, extra?.en],
+        skinIds: [...skinIds, ...aliases.get(shipId2) ?? []],
+        count: skinIds.size - (facts?.pair?.every((id) => skinIds.has(id)) ? 1 : 0),
+        types: [...types],
+        local: [...local],
+        favorite: false,
+        preferred: false
       };
-    }));
+    });
+    const query = createDockQuery(rows);
+    const state = { text: "", filters: /* @__PURE__ */ new Map(), sort: "default", descending: false };
+    let lastOrder = "default";
+    let lastDirection = false;
     const apply = () => {
-      const matches = new Set(search(input.value));
-      for (const card of cards) {
-        const hidden = !matches.has(card.dataset.shipId);
+      state.text = input.value;
+      const { ordered, matches } = query(state);
+      if (lastOrder !== state.sort || lastDirection !== state.descending) {
+        const fragment = document.createDocumentFragment();
+        for (const { row } of ordered) fragment.append(cards.get(row.shipId));
+        grid.append(fragment);
+        lastOrder = state.sort;
+        lastDirection = state.descending;
+      }
+      for (const [id, card] of cards) {
+        const hidden = !matches.has(id);
         if (card.hidden !== hidden) card.hidden = hidden;
       }
-      count.textContent = matches.size + " / " + cards.length;
+      count.textContent = matches.size + " / " + cards.size;
       empty.hidden = matches.size !== 0;
       clear.disabled = !input.value;
+    };
+    const buttons = /* @__PURE__ */ new Map();
+    function updateControls() {
+      chips.replaceChildren();
+      for (const [button, [key, value]] of buttons) {
+        const active = state.filters.get(key)?.has(value) ?? false;
+        button.setAttribute("aria-pressed", String(active));
+        if (!active) continue;
+        const chip = document.createElement("button");
+        chip.textContent = groups[key] + " \xB7 " + button.textContent + " \xD7";
+        chip.onclick = () => button.click();
+        chips.append(chip);
+      }
+      toggle.textContent = "Filters (" + chips.childElementCount + ")";
+      direction.textContent = state.descending ? "\u2193" : "\u2191";
+      direction.setAttribute("aria-pressed", String(state.descending));
+      apply();
+    }
+    panel.replaceChildren();
+    for (const key of Object.keys(groups)) {
+      const line = document.createElement("div");
+      line.className = "dock-options";
+      line.setAttribute("role", "group");
+      line.setAttribute("aria-label", groups[key]);
+      const header = document.createElement("strong");
+      header.textContent = groups[key];
+      const options = document.createElement("div");
+      const values = key === "favorite" || key === "preferred" ? ["Yes", "No"] : [...new Set(rows.flatMap((row) => facetValues(row, key)))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      for (const value of values) {
+        const button = document.createElement("button");
+        button.dataset.facet = key;
+        button.dataset.value = value;
+        button.textContent = labels[key]?.[value] ?? value;
+        buttons.set(button, [key, value]);
+        button.onclick = () => {
+          const choices = state.filters.get(key) ?? /* @__PURE__ */ new Set();
+          if (!choices.delete(value)) choices.add(value);
+          if (choices.size) state.filters.set(key, choices);
+          else state.filters.delete(key);
+          updateControls();
+        };
+        options.append(button);
+      }
+      line.append(header, options);
+      panel.append(line);
+    }
+    toggle.onclick = () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    };
+    sort.onchange = () => {
+      state.sort = sort.value;
+      apply();
+    };
+    direction.onclick = () => {
+      state.descending = !state.descending;
+      updateControls();
+    };
+    document.getElementById("dockReset").onclick = () => {
+      input.value = "";
+      state.filters.clear();
+      state.sort = "default";
+      sort.value = state.sort;
+      state.descending = false;
+      updateControls();
     };
     input.disabled = false;
     input.oninput = apply;
@@ -984,7 +2134,17 @@
       apply();
       input.focus();
     };
-    apply();
+    const refresh = (initial = false) => {
+      const saved = favorites();
+      for (const row of rows) {
+        row.favorite = installed.get(row.shipId)?.some((pkg) => saved.has(pkg.folder)) ?? false;
+        row.preferred = ["viewerDefaultSkin_", "dockPortrait_"].some((prefix) => row.skinIds.includes(localStorage.getItem(prefix + row.shipId) ?? ""));
+      }
+      if (!initial && (state.filters.has("favorite") || state.filters.has("preferred"))) apply();
+    };
+    refresh(true);
+    updateControls();
+    return refresh;
   }
 
   // src/viewer/foundation.ts
@@ -1746,7 +2906,7 @@
   }
   function repositoryDockGroups(repository, displayRows) {
     const displayByKey = new Map(displayRows.map((row) => [`${row.shipId}\0${row.skinId}`, row]));
-    const groups = /* @__PURE__ */ new Map();
+    const groups2 = /* @__PURE__ */ new Map();
     const orderedRefs = displayRows.map((row) => ({ shipId: row.shipId, skinId: row.skinId }));
     for (const ship of repository.ships) {
       for (const skin of ship.skins) {
@@ -1775,11 +2935,11 @@
         prefab: projection.prefab || display?.prefab,
         mode: projection.mode || display?.mode
       };
-      const group = groups.get(row.shipId) || [];
+      const group = groups2.get(row.shipId) || [];
       group.push(row);
-      groups.set(row.shipId, group);
+      groups2.set(row.shipId, group);
     }
-    return groups;
+    return groups2;
   }
 
   // src/viewer/catalog.ts
@@ -1909,6 +3069,7 @@
           this.domainRepository = runtimeDomain2.repository;
           this.domainInputDiagnostics = runtimeDomain2.inputDiagnostics;
         }
+        const modelAudit = await readLocalModels();
         if (buildRevision !== this.dockBuildRevision) return;
         const grouped = this.repositoryDockRows;
         if (!grouped.size && !fullCatalog.length) {
@@ -2047,13 +3208,15 @@
           cardContainer.appendChild(card);
         }
         if (cardContainer !== grid) grid.appendChild(cardContainer);
-        bindDockSearch(
+        this.refreshDockPreferences = bindDockSearch(
           grid,
           this.domainRepository,
           { ...fullNames, ...this.dockNames },
-          this.spineCatalogSource?.models ?? []
+          this.spineCatalogSource?.models ?? [],
+          this.dockCatalog,
+          modelAudit
         );
-        if (summary) summary.textContent = totalShips + " JP ships \xB7 " + this.dockCatalog.length + " local Live2D skins";
+        if (summary) summary.textContent = totalShips + " JP ships \xB7 " + this.dockCatalog.length + " catalog entries";
         this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
         this.updateQaControls();
       },
@@ -3220,6 +4383,7 @@
         const dock = document.getElementById("dockView");
         const back = document.getElementById("dockBackBtn");
         if (dock) {
+          this.refreshDockPreferences?.();
           dock.hidden = false;
           dock.scrollTop = this.dockScrollTop ?? 0;
         }
@@ -3232,8 +4396,8 @@
         const badge = document.getElementById("shipRarityBadge");
         if (!badge) return;
         const rarity = this.dockShipMeta?.[String(shipId2)]?.rarity;
-        const labels = { 6: "UR", 5: "SSR", 4: "SR", 3: "R", 2: "N" };
-        const label = labels[Number(rarity)];
+        const labels2 = { 6: "UR", 5: "SSR", 4: "SR", 3: "R", 2: "N" };
+        const label = labels2[Number(rarity)];
         badge.textContent = label || "";
         badge.hidden = !label;
       }

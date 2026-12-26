@@ -88,7 +88,7 @@ async function main() {
     const resourceErrors = [];
     const failedRequests = [];
     const catalogResponses = [];
-    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('pageerror', error => pageErrors.push(error.stack || error.message));
     page.on('requestfailed', request => failedRequests.push({ url: request.url(), failure: request.failure()?.errorText }));
     page.on('response', response => {
         if (response.url().includes('static-skin-catalog') || response.url().includes('dock-catalog.json')) {

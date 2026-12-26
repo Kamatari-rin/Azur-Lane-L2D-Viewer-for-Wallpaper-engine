@@ -537,6 +537,7 @@ export function installModesMethods(ViewerClass) {
                 const dock = document.getElementById('dockView');
                 const back = document.getElementById('dockBackBtn');
                 if (dock) {
+                    this.refreshDockPreferences?.();
                     dock.hidden = false;
                     dock.scrollTop = this.dockScrollTop ?? 0;
                 }

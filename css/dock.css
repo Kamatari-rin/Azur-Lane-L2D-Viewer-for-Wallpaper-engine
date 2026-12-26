@@ -81,3 +81,59 @@
     .dock-density-button { padding: 6px 10px; }
 }
 #dockBackBtn { position: fixed; top: 14px; left: 14px; z-index: 3001; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }
+
+.dock-query-controls, #dockChips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+.dock-query-controls button, #dockSort, #dockChips button {
+    background: #1e293b;
+    border: 1px solid #475569;
+    color: #e2e8f0;
+    border-radius: 6px;
+    font: 13px 'Segoe UI', sans-serif;
+    min-height: 32px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+#dockDirection { font-size: 17px; }
+#dockFiltersToggle[aria-expanded=true], #dockChips button,
+.dock-options button[aria-pressed=true] {
+    color: #e0f2fe;
+    background: #0c4a6e;
+    border-color: #38bdf8;
+}
+#dockFilters, #dockChips { max-width: 1160px; margin: 0 auto 14px; }
+#dockChips:empty { display: none; }
+#dockFilters {
+    padding: 10px 16px;
+    background: #141c2b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+}
+.dock-options {
+    display: grid;
+    grid-template-columns: 134px 1fr;
+    align-items: start;
+    padding: 7px 0;
+}
+.dock-options + .dock-options { border-top: 1px solid #28354b; }
+.dock-options strong { color: #bae6fd; font-size: 13px; padding-top: 4px; }
+.dock-options div { display: flex; flex-wrap: wrap; gap: 5px; }
+.dock-options button {
+    font: 13px 'Segoe UI', sans-serif;
+    cursor: pointer;
+    padding: 4px 9px;
+    border-radius: 5px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #cbd5e1;
+}
+.dock-options button:hover, .dock-query-controls button:hover { border-color: #7dd3fc; }
+@media (max-width: 620px) {
+    .dock-options { grid-template-columns: 1fr; }
+    #dockFilters { padding: 4px 10px; }
+    .dock-query-controls button, #dockSort { padding-inline: 6px; }
+}

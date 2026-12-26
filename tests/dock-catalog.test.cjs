@@ -913,7 +913,7 @@ test('static full-catalog cards open the unified viewer without a second button'
     assert.equal(grid.children[2].className, 'dock-card dock-card-static dock-card-decorated');
     staticCard.listeners.click();
     assert.deepEqual(calls, ['viewer:2', 'hide']);
-    assert.equal(summary.textContent, '3 JP ships · 1 local Live2D skins');
+    assert.equal(summary.textContent, '3 JP ships · 1 catalog entries');
 });
 
 test('full JP Dock renders when installed Live2D catalog is empty', async () => {
@@ -945,7 +945,7 @@ test('full JP Dock renders when installed Live2D catalog is empty', async () => 
     assert.equal(grid.children.length, 1);
     assert.equal(grid.children[0].className, 'dock-card dock-card-static dock-card-neutral');
     assert.equal(calls.length, 0);
-    assert.equal(summary.textContent, '1 JP ships · 0 local Live2D skins');
+    assert.equal(summary.textContent, '1 JP ships · 0 catalog entries');
 });
 
 test('static JP lines use compact buttons, the existing audio player and subtitles', async () => {
