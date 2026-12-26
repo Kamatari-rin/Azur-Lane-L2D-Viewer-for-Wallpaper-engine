@@ -48,7 +48,21 @@
         .dock-layer-frame { inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 3; }
         .dock-layer-rarity { top: 5%; right: 5%; width: 25%; height: auto; z-index: 4; }
         .dock-layer-class { top: var(--rail); left: var(--side); width: auto; height: 12.5%; z-index: 4; }
-        .dock-card-name { position: absolute; left: var(--side, 0%); right: var(--side, 0%); font-family: "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 600; text-align: center; }
+        @font-face {
+            font-family: "Dock Folk Medium";
+            src: local("OT-PFolkProN-Medium"), local("OT-PFolk ProN M"), local("OT-Pフォーク ProN M"),
+                 local("A P-OTF Folk ProN M"), local("A P-OTF フォーク ProN M");
+            font-weight: 600;
+            font-display: swap;
+        }
+        .dock-card-name {
+            position: absolute; left: var(--side, 0%); right: var(--side, 0%); bottom: 6%; z-index: 5;
+            padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px);
+            background: rgba(0, 0, 0, 0.68);
+            font-family: "Dock Folk Medium", "A P-OTF Folk ProN", "A P-OTF フォーク ProN",
+                         "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
+            font-size: clamp(10px, 7cqw, 15px); font-weight: 600; text-align: center;
+        }
         .qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
         .qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
         .qa-shortcuts { margin: 3px 0 8px; color: #94a3b8; font-size: 10px; line-height: 1.4; }

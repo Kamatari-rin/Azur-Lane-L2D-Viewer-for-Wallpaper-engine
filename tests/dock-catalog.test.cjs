@@ -60,6 +60,37 @@ test('legacy ship-page modal hides every other ship', () => {
 });
 
 
+test('reset before first alias read keeps the original Skin and preserves animation migration', () => {
+    const values = new Map([
+        ['viewerDefaultSkin_900457', '900457'],
+        ['dockPortrait_900457', '900457'],
+        ['spineAnimationEnabled_900457', 'false'],
+    ]);
+    const localStorage = {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+        removeItem: key => values.delete(key),
+    };
+    const context = { window: { addEventListener() {}, DockCatalog }, localStorage, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + '\nObject.create(window.Viewer.prototype)', context);
+    viewer.shipAliases = new Map([['20210', { legacyShipId: '900457', skinId: '202102' }]]);
+    viewer.unifiedSkinsForShip = () => [
+        { skinId: '202100', isDefault: true, dockPortraitPath: 'assets/static-skins/dock-icons/base.png',
+            dockPortraitAvailable: true },
+        { skinId: '202102' },
+    ];
+    assert.equal(viewer.setDockPortraitSkin('20210', null), true);
+    for (let read = 0; read < 2; read++) {
+        assert.equal(viewer.dockPortraitResolution('20210').skinId, '202100');
+        assert.equal(values.has('viewerDefaultSkin_20210'), false);
+        assert.equal(values.has('dockPortrait_20210'), false);
+    }
+    assert.equal(values.get('migratedShip_900457'), '1');
+    assert.equal(values.get('spineAnimationEnabled_202102'), 'false');
+    assert.equal(values.get('viewerDefaultSkin_900457'), '900457');
+});
+
 test('unified skin default preference overrides base and remains per ship', () => {
     const values = new Map([['viewerDefaultSkin_1', '102']]);
     const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };

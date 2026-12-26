@@ -395,9 +395,12 @@ export function installCatalogMethods(ViewerClass) {
 
         setDockPortraitSkin(shipId, skinId) {
                 const id = String(shipId);
-                const skin = this.unifiedSkinsForShip(id).find(row =>
+                const skins = this.unifiedSkinsForShip(id);
+                const skin = skins.find(row =>
                     row.skinId === String(skinId) || row.sourceSkinIds?.includes(String(skinId)));
                 if (skinId !== null && !skin) return false;
+                // Finish any one-time alias import before clearing both preference keys.
+                if (skinId === null) this.preferredSkin(id, skins);
                 for (const prefix of ['viewerDefaultSkin_', 'dockPortrait_']) {
                     if (skin) localStorage.setItem(prefix + id, skin.skinId);
                     else localStorage.removeItem(prefix + id);

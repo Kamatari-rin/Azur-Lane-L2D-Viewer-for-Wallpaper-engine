@@ -1163,8 +1163,10 @@
       },
       setDockPortraitSkin(shipId2, skinId2) {
         const id = String(shipId2);
-        const skin = this.unifiedSkinsForShip(id).find((row) => row.skinId === String(skinId2) || row.sourceSkinIds?.includes(String(skinId2)));
+        const skins = this.unifiedSkinsForShip(id);
+        const skin = skins.find((row) => row.skinId === String(skinId2) || row.sourceSkinIds?.includes(String(skinId2)));
         if (skinId2 !== null && !skin) return false;
+        if (skinId2 === null) this.preferredSkin(id, skins);
         for (const prefix of ["viewerDefaultSkin_", "dockPortrait_"]) {
           if (skin) localStorage.setItem(prefix + id, skin.skinId);
           else localStorage.removeItem(prefix + id);
