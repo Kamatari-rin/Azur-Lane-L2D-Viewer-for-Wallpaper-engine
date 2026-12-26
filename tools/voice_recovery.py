@@ -337,11 +337,15 @@ def publish(root, path, original, catalog, items, sources):
         if not result.get("available") or sha(safe_path(root, result["audioPath"]).read_bytes()) != result["sha256"]:
             raise RuntimeError("audio drift")
     changed = any(a.get("result") in ("reused", "recovered") for i in items for a in i["actions"])
+    return publish_catalog(root, path, original, catalog, changed, CACHE)
+
+
+def publish_catalog(root, path, original, catalog, changed, cache_dir):
     data = (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode() if changed else original
     if path.read_bytes() != original:
         raise RuntimeError("catalog drift")
     if changed:
-        receipt = root / CACHE / "receipt.json"
+        receipt = root / cache_dir / "receipt.json"
         payload = json.dumps(dict(before=sha(original), after=sha(data))).encode()
         files = [(path, original), (receipt, receipt.read_bytes() if receipt.exists() else None)]
         journal = transactions.begin_transaction(receipt, files, payload)

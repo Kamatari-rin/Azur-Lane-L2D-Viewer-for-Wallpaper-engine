@@ -244,15 +244,21 @@ export function installCatalogMethods(ViewerClass) {
 
         collectDockPortraitDiagnostics(grouped, fullCatalog = []) {
                 const missing = [];
-                for (const [shipId, rows] of grouped || []) {
+                // Dock cards already populated this cache, including Static-only ships.
+                // Raw package rows lack the projected per-Skin portrait.
+                const projected = new Map(grouped);
+                for (const [shipId, skins] of this.unifiedSkinCache || []) {
+                    if (skins.length) projected.set(shipId, skins);
+                }
+                for (const [shipId, rows] of projected) {
                     for (const row of rows) {
-                        const paths = this.compactPortraitCandidates(shipId, [row], null);
+                        const paths = this.compactPortraitPathsForSkin(row);
                         if (!paths.length) missing.push({ shipId: String(shipId), skinId: String(row.skinId), displayName: row.displayName });
                     }
                 }
                 for (const row of fullCatalog || []) {
                     const shipId = String(row.shipId);
-                    if (!(grouped?.has(shipId)) && !this.compactPortraitCandidates(shipId, [], row.portraitPath).length) {
+                    if (!projected.has(shipId) && !this.compactPortraitCandidates(shipId, [], row.portraitPath).length) {
                         missing.push({ shipId, skinId: null, displayName: row.displayName || this.fullDockNames?.[shipId] || shipId });
                     }
                 }

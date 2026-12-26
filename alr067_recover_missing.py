@@ -36,7 +36,7 @@ def install(relative, data):
     return hashlib.sha256(data).hexdigest()
 
 
-def recover_image(skin, field, hashes):
+def recover_image(skin, field, hashes, *, bundle_path=None, extract_only=False):
     import UnityPy
 
     UnityPy.config.FALLBACK_UNITY_VERSION = "2022.3.62f3"
@@ -46,7 +46,12 @@ def recover_image(skin, field, hashes):
     portrait = field == "dockPortrait"
     role, folder = ("shipyardicon", "ShipYardIcon") if portrait else ("painting", "Paintings")
     base = f"{role}/{key.lower()}"
-    bundle = verified(base, hashes)
+    if bundle_path is not None:
+        if not portrait or hashlib.md5(bundle_path.read_bytes()).hexdigest() != hashes[base]:
+            raise ValueError("unexpected portrait bundle")
+        bundle = bundle_path
+    else:
+        bundle = verified(base, hashes)
     if not bundle:
         return
     if not portrait:
@@ -66,9 +71,13 @@ def recover_image(skin, field, hashes):
     image = texture.image
     if portrait:
         if image.size != (216, 288) or image.mode != "RGBA":
+            if extract_only:
+                raise ValueError(f"unsupported-portrait: {image.width}x{image.height} {image.mode}")
             return
         alpha = image.getchannel("A").histogram()
         if min(alpha[0], alpha[255]) < 216 * 288 // 100:
+            if extract_only:
+                raise ValueError("insufficient-portrait-alpha-coverage")
             return
     buf = io.BytesIO()
     image.save(buf, "PNG")
@@ -76,6 +85,8 @@ def recover_image(skin, field, hashes):
     validate = nagami.dock_icon_dimensions if portrait else nagami.valid_image
     if not validate(data):
         raise ValueError(base)
+    if extract_only:
+        return data
     directory = "dock-icons" if portrait else "images"
     relative = f"assets/static-skins/{directory}/{key}.png"
     if skin[field + "Path"] != relative:
