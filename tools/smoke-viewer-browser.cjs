@@ -63,7 +63,7 @@ async function smokeDockPortraits(page) {
             return img.dataset.skinId;
         }
         const spine = await check('10517', '105170');
-        const missing = image('900001');
+        const missing = image('10504');
         if (missing.hasAttribute('src') || missing.parentElement.dataset.portraitUnavailable !== 'true') {
             throw new Error('Expected compact portrait placeholder');
         }
@@ -75,7 +75,7 @@ async function smokeDockPortraits(page) {
                 localStorage.getItem('viewerDefaultSkin_10156') !== favorite) {
             throw new Error('Dock selection or compact path regression');
         }
-        return { spine, favorite, placeholder: '900001', openedShip: viewer.currentViewerShipId };
+        return { spine, favorite, placeholder: '10504', openedShip: viewer.currentViewerShipId };
     });
 }
 

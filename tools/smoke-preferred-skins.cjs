@@ -28,7 +28,45 @@ module.exports = async function smokePreferredSkins(page) {
         if (img.dataset.skinId !== '101560' || img.naturalWidth !== 216 || img.naturalHeight !== 288)
             throw Error('Unexpected base portrait');
     });
-    assert.equal(await page.locator('#dockGrid .dock-card').count(), 918);
+    assert.equal(await page.locator('#dockGrid .dock-card').count(), 916);
+    assert.equal(await page.locator('#dockGrid .dock-layer-faction').count(), 0);
+    const metrics = await page.evaluate(() => {
+        const grid = document.getElementById('dockGrid');
+        const style = getComputedStyle(grid);
+        return {
+            gap: parseFloat(style.columnGap),
+            rowGap: parseFloat(style.rowGap),
+            width: innerWidth,
+            cards: ['10102', '10517', '69902', '970404'].map(id => {
+                const visual = grid.querySelector('[data-ship-id="' + id + '"] .dock-card-visual');
+                const bounds = selector => visual.querySelector(selector).getBoundingClientRect();
+                const frame = bounds('.dock-layer-frame');
+                const bg = bounds('.dock-layer-background');
+                const icon = bounds('.dock-layer-class');
+                const strip = getComputedStyle(visual, '::before');
+                return {
+                    id,
+                    inset: bg.left > frame.left && bg.right < frame.right &&
+                        bg.top > frame.top && bg.bottom < frame.bottom,
+                    aligned: Math.abs(icon.top - frame.top - parseFloat(strip.top)) < 1,
+                    strip: strip.backgroundColor,
+                    fit: getComputedStyle(visual.querySelector('.dock-card-portrait')).objectFit,
+                };
+            }),
+        };
+    });
+    assert.equal(metrics.gap, metrics.rowGap);
+    assert.ok(Math.abs(metrics.gap - 1.45 * Math.max(6, Math.min(10, metrics.width * 0.0035))) < 0.05);
+    for (const card of metrics.cards) {
+        assert.ok(card.inset && card.aligned, card.id);
+        assert.equal(card.strip, 'rgba(0, 0, 0, 0.48)');
+        assert.equal(card.fit, 'cover');
+    }
+    for (const id of ['900001', '900330']) {
+        assert.equal(await card(id).count(), 0);
+        assert.ok(await page.evaluate(id => window.viewerInstance.unifiedSkinsForShip(id)
+            .some(row => row.skinId === id), id));
+    }
     for (const old of ['900392', '900422', '900436', '900351', '900457', '900434'])
         assert.equal(await card(old).count(), 0);
     const cases = [

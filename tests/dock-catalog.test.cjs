@@ -1000,7 +1000,7 @@ test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
     const gridRule = html.match(/\.dock-grid\s*\{([^}]*)\}/);
     assert.ok(gridRule, 'Dock grid CSS rule exists');
     assert.match(gridRule[1], /repeat\(auto-fit,/);
-    assert.match(gridRule[1], /max-width:\s*var\(--dock-grid-max/);
+    assert.match(gridRule[1], /max-width:\s*calc\(var\(--dock-grid-max/);
     assert.match(html, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
     assert.match(html, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);
     const densityValues = {};
@@ -1014,11 +1014,12 @@ test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
     }
     const gapAt = width => Math.max(6, Math.min(width * 0.0035, 10));
     const columnsAt = (width, density, viewportWidth) => {
-        const gap = gapAt(viewportWidth);
+        const gap = gapAt(viewportWidth) * 1.45;
         return Math.floor((width + gap) / (density.minimum + gap));
     };
     for (const [density, columns] of [['large', 6], ['medium', 8], ['compact', 10]]) {
-        assert.equal(columnsAt(densityValues[density].maximum, densityValues[density], 2560), columns);
+        const expandedWidth = densityValues[density].maximum + (columns - 1) * gapAt(2560) * 0.45;
+        assert.equal(columnsAt(expandedWidth, densityValues[density], 2560), columns);
     }
     assert.ok(columnsAt(densityValues.compact.maximum, densityValues.compact, 2560) <= 10, 'Compact cannot exceed ten columns at the target viewport');
     assert.equal(columnsAt(1366 - 20, densityValues.compact, 1366), 8, 'Compact reduces to eight columns at a 1366px viewport');
@@ -1084,7 +1085,7 @@ test('decorated card layers stay inside the card and missing layers are removed'
     const decorated = grid.children[0].children[0];
     assert.deepEqual(decorated.children.map(layer => layer.className), [
         'dock-layer-background', 'dock-card-portrait', 'dock-layer-frame', 'dock-layer-rarity',
-        'dock-layer-class', 'dock-layer-faction', 'dock-card-name',
+        'dock-layer-class', 'dock-card-name',
     ]);
     const missing = decorated.children[0];
     missing.onerror();

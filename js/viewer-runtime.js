@@ -799,6 +799,11 @@
   }
 
   // src/viewer/catalog.ts
+  var HIDDEN_DOCK_ALTERNATIVES = /* @__PURE__ */ new Set(["900001", "900330"]);
+  function configureDockFrame(visual, frame) {
+    const variant = frame?.match(/_(5_0|4_0|4_1|3_1|5)\.png$/);
+    if (variant) visual.dataset.frame = variant[1];
+  }
   function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
       async buildDockCatalog() {
@@ -909,7 +914,10 @@
         }
         grid.replaceChildren();
         const cardContainer = document.createDocumentFragment ? document.createDocumentFragment() : grid;
+        let totalShips = 0;
         for (const [shipId2, skins] of grouped) {
+          if (HIDDEN_DOCK_ALTERNATIVES.has(String(shipId2))) continue;
+          totalShips++;
           const card = document.createElement("article");
           card.className = "dock-card";
           card.dataset.shipId = shipId2;
@@ -924,6 +932,7 @@
           const portrait = this.dockPortraitResolution(shipId2, skins, full?.portraitPath);
           const visual = document.createElement("div");
           visual.className = "dock-card-visual";
+          configureDockFrame(visual, decoration?.frame);
           const appendDecorationImage = (path, className) => {
             if (!path) return;
             const layer = document.createElement("img");
@@ -952,7 +961,6 @@
           appendDecorationImage(decoration?.frame, "dock-layer-frame");
           appendDecorationImage(decoration?.rarity, "dock-layer-rarity");
           appendDecorationImage(decoration?.classIcon, "dock-layer-class");
-          appendDecorationImage(decoration?.factionIcon, "dock-layer-faction");
           const name = document.createElement("div");
           name.className = "dock-card-name";
           name.textContent = this.dockNames[shipId2] || portrait.displayName.split(" - ")[0] || portrait.displayName;
@@ -975,7 +983,8 @@
         const installedIds = new Set(grouped.keys());
         for (const item of fullCatalog) {
           const shipId2 = String(item.shipId);
-          if (installedIds.has(shipId2)) continue;
+          if (installedIds.has(shipId2) || HIDDEN_DOCK_ALTERNATIVES.has(shipId2)) continue;
+          totalShips++;
           const card = document.createElement("article");
           card.className = "dock-card dock-card-static";
           card.dataset.shipId = shipId2;
@@ -985,6 +994,7 @@
           card.tabIndex = 0;
           const visual = document.createElement("div");
           visual.className = "dock-card-visual";
+          configureDockFrame(visual, decoration?.frame);
           const appendStaticLayer = (path, className) => {
             if (!path) return;
             const layer = document.createElement("img");
@@ -1013,7 +1023,6 @@
           visual.appendChild(image);
           appendStaticLayer(decoration.frame, "dock-layer-frame");
           appendStaticLayer(decoration.classIcon, "dock-layer-class");
-          appendStaticLayer(decoration.factionIcon, "dock-layer-faction");
           const name = document.createElement("div");
           name.className = "dock-card-name";
           name.textContent = fullNames[shipId2] || item.displayName;
@@ -1034,7 +1043,6 @@
           cardContainer.appendChild(card);
         }
         if (cardContainer !== grid) grid.appendChild(cardContainer);
-        const totalShips = fullCatalog.length || grouped.size;
         if (summary) summary.textContent = totalShips + " JP ships \xB7 " + this.dockCatalog.length + " local Live2D skins";
         this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
         this.updateQaControls();
@@ -1325,8 +1333,9 @@
           this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
         }
         if (!this.repositoryDockRows) {
-          this.shipAliases = new Map(this.dockCatalog.filter((row) => row.legacyShipId).map((row) => [String(row.shipId), row]));
-          this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog || []);
+          const dock = this.dockCatalog || [];
+          this.shipAliases = new Map(dock.filter((row) => row.legacyShipId).map((row) => [String(row.shipId), row]));
+          this.repositoryDockRows = repositoryDockGroups(this.domainRepository, dock);
         }
         const domainSkins = this.domainRepository?.listSkins(id) || [];
         if (!domainSkins.length) return [];

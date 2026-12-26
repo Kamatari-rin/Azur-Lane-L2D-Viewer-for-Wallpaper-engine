@@ -19,26 +19,36 @@
         .dock-density-controls { display: flex; justify-content: center; gap: 6px; margin: 0 auto 14px; }
         .dock-density-button { padding: 6px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
         .dock-density-button[aria-pressed="true"] { border-color: #38bdf8; background: #0c4a6e; color: #f8fafc; }
-        #dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; }
-        #dockView[data-density="medium"] { --dock-card-min: 185px; --dock-grid-max: 1550px; }
-        #dockView[data-density="compact"] { --dock-card-min: 145px; --dock-grid-max: 1540px; }
-        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr)); justify-content: stretch; align-content: start; gap: clamp(6px, 0.35vw, 10px); width: 100%; max-width: var(--dock-grid-max, 1540px); margin: 0 auto; }
+        #dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; --dock-gutters: 5; }
+        #dockView[data-density="medium"] { --dock-card-min: 185px; --dock-grid-max: 1550px; --dock-gutters: 7; }
+        #dockView[data-density="compact"] { --dock-card-min: 145px; --dock-grid-max: 1540px; --dock-gutters: 9; }
+        .dock-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr)); justify-content: stretch; align-content: start; --base-gap: clamp(6px, 0.35vw, 10px); gap: calc(1.45 * var(--base-gap)); width: 100%; max-width: calc(var(--dock-grid-max, 1540px) + var(--dock-gutters, 9) * 0.45 * var(--base-gap)); margin: 0 auto; }
         .dock-card { background: #1b1f2a; border: 1px solid #2b3445; border-radius: 10px; overflow: hidden; cursor: pointer; color: #f8fafc; transition: transform 0.16s ease, border-color 0.16s ease; }
         .dock-card { container-type: inline-size; }
         .dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }
         .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
         .dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
         .dock-card-neutral .dock-card-visual { background: linear-gradient(145deg, #1b2431, #10151d); }
-        .dock-card-decorated .dock-card-portrait { inset: 4% 5% 8%; width: 90%; height: 88%; }
+        .dock-card-decorated { background: transparent; border-color: transparent; border-radius: 0; }
+        .dock-card-decorated .dock-card-visual { background: transparent; --side: 3%; --rail: 6%; }
+        .dock-card-visual[data-frame="5"] { --side: 3.8%; --rail: 7%; }
+        .dock-card-visual[data-frame="4_0"] { --side: 6%; --rail: 7%; }
+        .dock-card-visual[data-frame="5_0"] { --side: 6%; --rail: 4.6%; }
+        .dock-card-visual[data-frame="4_1"] { --side: 7.5%; --rail: 4.3%; }
+        .dock-card-visual[data-frame="3_1"] { --rail: 4%; }
+        .dock-card-decorated .dock-card-portrait { inset: var(--rail) var(--side) 7%; width: calc(100% - 2 * var(--side)); height: calc(93% - var(--rail)); }
+        .dock-card-decorated .dock-card-visual::before {
+            content: ""; position: absolute; inset: var(--rail) var(--side) auto; height: 12.5%;
+            background: rgb(0 0 0 / 48%); pointer-events: none; z-index: 3;
+        }
         .dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
         .dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
-        .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class, .dock-layer-faction { position: absolute; pointer-events: none; }
-        .dock-layer-background { inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+        .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class { position: absolute; pointer-events: none; }
+        .dock-layer-background { inset: var(--rail) var(--side) 6%; width: calc(100% - 2 * var(--side)); height: calc(94% - var(--rail)); object-fit: cover; z-index: 1; }
         .dock-layer-frame { inset: 0; width: 100%; height: 100%; object-fit: fill; z-index: 3; }
         .dock-layer-rarity { top: 5%; right: 5%; width: 25%; height: auto; z-index: 4; }
-        .dock-layer-class { top: 9%; left: 3%; max-width: 27%; height: auto; z-index: 4; }
-        .dock-layer-faction { right: 6%; bottom: 14%; max-width: 22%; max-height: 16%; height: auto; z-index: 6; }
-        .dock-card-name { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 700; text-align: center; }
+        .dock-layer-class { top: var(--rail); left: var(--side); width: auto; height: 12.5%; z-index: 4; }
+        .dock-card-name { position: absolute; left: var(--side, 0%); right: var(--side, 0%); font-family: "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; bottom: 6%; z-index: 5; padding: clamp(4px, 3.5cqw, 8px) clamp(5px, 4cqw, 10px); background: rgba(0, 0, 0, 0.68); font-size: clamp(10px, 7cqw, 15px); font-weight: 600; text-align: center; }
         .qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
         .qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
         .qa-shortcuts { margin: 3px 0 8px; color: #94a3b8; font-size: 10px; line-height: 1.4; }
