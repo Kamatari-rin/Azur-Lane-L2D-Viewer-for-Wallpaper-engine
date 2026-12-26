@@ -1036,7 +1036,7 @@ test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
     const css = viewerStyles();
     const gridRule = css.match(/\.dock-grid\s*\{([^}]*)\}/);
     assert.ok(gridRule, 'Dock grid CSS rule exists');
-    assert.match(gridRule[1], /repeat\(auto-fit,/);
+    assert.match(gridRule[1], /repeat\(auto-fill,/);
     assert.match(gridRule[1], /max-width:\s*calc\(var\(--dock-grid-max/);
     assert.match(css, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
     assert.match(css, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);

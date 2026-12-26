@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { bindDockSearch } from './dock-search.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } from './domain-repository.js';
 
@@ -22,6 +23,16 @@ function configureDockFrame(visual, frame) {
     const sprite = frame?.match(/(?:^|\/)[a-f0-9]+_(\d+(?:_\d+)?)\.png$/i)?.[1];
     const variant = DOCK_FRAMES.get(sprite);
     if (variant) visual.dataset.frame = variant;
+}
+
+// Keep the original URL (including file://) and let CSS scale the end caps uniformly.
+function appendDockFrame(visual, path, appendImage) {
+    if (!visual.dataset.frame) return appendImage(path, 'dock-layer-frame');
+    const layer = document.createElement('div');
+    layer.className = 'dock-layer-frame';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.style.borderImageSource = `url("${new URL('./' + path, document.baseURI).href}")`;
+    visual.appendChild(layer);
 }
 
 export function installCatalogMethods(ViewerClass) {
@@ -179,7 +190,7 @@ export function installCatalogMethods(ViewerClass) {
                     image.decoding = 'async';
                     this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
                     visual.appendChild(image);
-                    appendDecorationImage(decoration?.frame, 'dock-layer-frame');
+                    appendDockFrame(visual, decoration?.frame, appendDecorationImage);
                     appendDecorationImage(decoration?.rarity, 'dock-layer-rarity');
                     appendDecorationImage(decoration?.classIcon, 'dock-layer-class');
                     const name = document.createElement('div');
@@ -242,7 +253,7 @@ export function installCatalogMethods(ViewerClass) {
                     image.decoding = 'async';
                     this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
                     visual.appendChild(image);
-                    appendStaticLayer(decoration.frame, 'dock-layer-frame');
+                    appendDockFrame(visual, decoration.frame, appendStaticLayer);
                     appendStaticLayer(decoration.classIcon, 'dock-layer-class');
                     const name = document.createElement('div');
                     name.className = 'dock-card-name';
@@ -264,6 +275,8 @@ export function installCatalogMethods(ViewerClass) {
                     cardContainer.appendChild(card);
                 }
                 if (cardContainer !== grid) grid.appendChild(cardContainer);
+                bindDockSearch(grid, this.domainRepository, { ...fullNames, ...this.dockNames },
+                    this.spineCatalogSource?.models ?? []);
                 if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' local Live2D skins';
                 this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
                 this.updateQaControls();

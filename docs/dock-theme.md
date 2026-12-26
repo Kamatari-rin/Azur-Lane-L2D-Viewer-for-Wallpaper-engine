@@ -8,7 +8,7 @@
 | Плотность | В нужном `data-density` меняйте `--dock-card-min` и `--dock-grid-max`. Значение `--dock-gutters` равно числу промежутков при полной сетке. |
 | Фон | В разделе «Фон» найдите строку `data-frame`. Укажите `--bg-top`, `--bg-bottom`, `--bg-left`, `--bg-right`. По умолчанию правый отступ повторяет левый. |
 | Портрет | В `.dock-card-decorated .dock-card-portrait` меняйте четыре отступа `--portrait-*` и способ заполнения `object-fit`. |
-| Рамка | В `.dock-layer-frame` меняйте `top`, `left`, `width`, `height`. |
+| Рамка | В разделе «Геометрия рамок» найдите свой `data-frame` и настройте `--frame-x`, `--frame-y`, `--frame-width`, `--frame-height`. [Замеры и проверка](dock-geometry.md). |
 | Верхняя полоса | В `.dock-card-visual::before` задайте `top`, `left`, `right`, `height` и `background`. |
 | Класс | В `.dock-layer-class` высота `height: 10%`. Для сдвига вправо на 2 пикселя задайте `left: calc(var(--window-left) + 2px)`. |
 | Редкость | В `.dock-layer-rarity` меняйте `top`, `right` и `width`. Автоматическая высота сохраняет пропорции. |
