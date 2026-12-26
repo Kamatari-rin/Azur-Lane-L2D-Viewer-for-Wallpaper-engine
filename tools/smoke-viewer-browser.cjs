@@ -44,8 +44,8 @@ async function smokeRecoveredSkin(page, shipId, skinId, mode) {
     return { skinId, mode, path, ...audio };
 }
 
-async function smokeDockPortraits(page) {
-    await require('./smoke-preferred-skins.cjs')(page);
+async function smokeDockPortraits(page, monitor) {
+    await require('./smoke-preferred-skins.cjs')(page, monitor);
     return page.evaluate(async () => {
         const viewer = window.viewerInstance;
         const card = id => document.querySelector('#dockGrid .dock-card[data-ship-id="' + id + '"]');
@@ -88,7 +88,15 @@ async function main() {
     const resourceErrors = [];
     const failedRequests = [];
     const catalogResponses = [];
-    page.on('pageerror', error => pageErrors.push(error.message));
+    async function monitor(targetPage, phase) {
+        targetPage.on('pageerror', error => {
+            const trace = phase + ': ' + (error.stack || error.message);
+            console.error(trace);
+            pageErrors.push(trace);
+        });
+        await targetPage.addInitScript(() => { Error.stackTraceLimit = Infinity; });
+    }
+    await monitor(page, 'dock');
     page.on('requestfailed', request => failedRequests.push({ url: request.url(), failure: request.failure()?.errorText }));
     page.on('response', response => {
         if (response.url().includes('static-skin-catalog') || response.url().includes('dock-catalog.json')) {
@@ -115,7 +123,7 @@ async function main() {
             }));
             throw new Error(`Dock startup timed out: ${JSON.stringify({ state, pageErrors, resourceErrors, failedRequests, catalogResponses, error: error.message })}`);
         }
-        const portraits = process.env.ALR101_SMOKE === '1' ? await smokeDockPortraits(page) : null;
+        const portraits = process.env.ALR101_SMOKE === '1' ? await smokeDockPortraits(page, monitor) : null;
         const workflow = await page.evaluate(async () => {
             const viewer = window.viewerInstance;
             const generationBeforeRace = viewer.viewerGeneration;
@@ -146,6 +154,7 @@ async function main() {
         await page.evaluate(() => document.getElementById('exportResourceDiagnosticsButton').click());
         const diagnosticsExport = await page.evaluate(() => window.__diagnosticsLink);
         const modePage = await browser.newPage();
+        await monitor(modePage, 'mode');
         await modePage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await modePage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
             document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
@@ -195,6 +204,7 @@ async function main() {
             throw new Error(`Viewer workflow checks failed: ${JSON.stringify({ workflow, dualForm })}`);
         }
         const audioPage = await browser.newPage();
+        await monitor(audioPage, 'audio');
         await audioPage.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await audioPage.waitForFunction(() => window.viewerInstance?.domainRepository?.ships.length >= 900 &&
             document.querySelectorAll('#dockGrid .dock-card').length >= 400, null, { timeout: 30000 });
@@ -306,6 +316,7 @@ async function main() {
             recoveredVoicePlayback.currentTime <= 0 || recoveredVoicePlayback.paused || recoveredVoicePlayback.audioErrorCode !== null))) {
             throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses })}`);
         }
+        if (pageErrors.length) throw new Error(pageErrors.join('\n'));
         console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, recovery, portraits, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
     } finally {
         await browser.close();

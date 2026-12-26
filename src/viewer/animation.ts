@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { releaseLiveModel, trackMotions } from './live-model-lifetime.js';
 import { charData, smoothDamp, applyParaRangeFocus, selectBG } from './foundation.js';
 
 export function installAnimationMethods(ViewerClass) {
@@ -106,17 +107,7 @@ export function installAnimationMethods(ViewerClass) {
                     this.app.ticker.remove(this._nagamiTicker);
                     this._nagamiTicker = null;
                 }
-                if (this.nagamiController) {
-                    this.nagamiController.destroy();
-                    this.nagamiController = null;
-                }
-
-                if (this.model) {
-                    this.app.stage.removeChild(this.model);
-                    // Texture ownership can already be released by a superseded async load.
-                    try { this.model.destroy({ children: true, texture: false, baseTexture: false }); } catch (_) {}
-                    this.model = null;
-                }
+                releaseLiveModel(this);
 
                 const modelUrl = "./assets/" + value + "/" + value + ".model3.json";
                 try {
@@ -231,9 +222,10 @@ export function installAnimationMethods(ViewerClass) {
                             onIdleChange: () => {}
                         });
 
+                        trackMotions(this.nagamiController);
                         this.nagamiController.setFocusEnabled(!!document.getElementById('lookAtPointerCheckbox')?.checked);
                         this.nagamiController.beginWarmup();
-        this.nagamiController.endWarmup();
+                        this.nagamiController.endWarmup();
                         await this.nagamiController.trigger("idle", { force: true });
                         if (voiceSession !== this.voiceSession) return;
                         setTimeout(() => { if (voiceSession === this.voiceSession) this.startAnimation("login"); }, 250);

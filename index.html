@@ -44,13 +44,30 @@
                     <button id="dockSearchClear" type="button" aria-label="Clear search" disabled>&times;</button>
                     <output id="dockMatchCount" for="dockSearch" aria-label="Ships found" aria-live="polite"></output>
                 </div>
+                <div class="dock-query-controls">
+                    <button id="dockFiltersToggle" aria-expanded="false" aria-controls="dockFilters">Filters (0)</button>
+                    <select id="dockSort" aria-label="Sort ships">
+                        <option value="default">Default</option>
+                        <option value="rarity">Rarity</option>
+                        <option value="jp">JP name</option>
+                        <option value="en">EN name</option>
+                        <option value="id">Ship ID</option>
+                        <option value="faction">Faction</option>
+                        <option value="hull">Ship class</option>
+                        <option value="count">Skin count</option>
+                    </select>
+                    <button id="dockDirection" aria-label="Descending order" aria-pressed="false">&#8593;</button>
+                    <button id="dockReset">Reset all</button>
+                </div>
                 <div id="dockDensityControls" class="dock-density-controls" role="group" aria-label="Dock card density">
                     <button class="dock-density-button" type="button" data-dock-density="large" aria-pressed="false">Large</button>
                     <button class="dock-density-button" type="button" data-dock-density="medium" aria-pressed="false">Medium</button>
                     <button class="dock-density-button" type="button" data-dock-density="compact" aria-pressed="false">Compact</button>
                 </div>
             </div>
-            <p id="dockNoResults" hidden>No ships found. Try another name or an exact ID.</p>
+            <div id="dockChips" aria-label="Active filters"></div>
+            <div id="dockFilters" hidden></div>
+            <p id="dockNoResults" hidden>No ships found. Change the search or reset filters.</p>
             <div id="dockGrid" class="dock-grid"></div>
         </div>
     </section>

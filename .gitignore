@@ -20,3 +20,5 @@ reports/skin-ops*.json
 reports/skin-ops*.log
 reports/alr104/
 reports/alr105/
+reports/dock-local-models.json
+reports/alr106/
