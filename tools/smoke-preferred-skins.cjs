@@ -55,7 +55,7 @@ module.exports = async function smokePreferredSkins(page) {
                     iconRatio: icon.height / visual.getBoundingClientRect().height,
                     inset: bg.left > frame.left && bg.right < frame.right &&
                         bg.top > frame.top && bg.bottom < frame.bottom,
-                    aligned: Math.abs(icon.top - frame.top - parseFloat(strip.top)) < 1,
+                    aligned: Math.abs(icon.top - visual.getBoundingClientRect().top - parseFloat(strip.top)) < 1,
                     strip: strip.backgroundColor,
                     fit: getComputedStyle(visual.querySelector('.dock-card-portrait')).objectFit,
                 };

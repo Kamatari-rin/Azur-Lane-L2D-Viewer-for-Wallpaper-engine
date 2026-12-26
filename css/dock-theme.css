@@ -63,14 +63,65 @@
     object-fit: cover;
 }
 
-/* Рамка. Смещение и масштаб самого изображения. */
+/* Геометрия рамок
+   --frame-width задаёт ширину контура в процентах ширины карточки (cqw).
+   --frame-height задаёт высоту, --frame-x и --frame-y — положение слева и сверху.
+   Вторая строка каждого блока — замеры PNG в пикселях. Поля включают декор. */
+.dock-card-visual[data-frame="normal"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 219; --png-left: 5; --png-right: 6; --png-top: 5; --png-bottom: 6;
+}
+.dock-card-visual[data-frame="rare"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 219; --png-left: 5; --png-right: 6; --png-top: 5; --png-bottom: 7;
+}
+.dock-card-visual[data-frame="elite"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 218; --png-left: 5; --png-right: 7; --png-top: 5; --png-bottom: 6;
+}
+.dock-card-visual[data-frame="super-rare"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 219; --png-left: 5; --png-right: 6; --png-top: 5; --png-bottom: 6;
+}
+.dock-card-visual[data-frame="ultra-rare"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 219; --png-left: 7; --png-right: 6; --png-top: 8; --png-bottom: 7;
+}
+.dock-card-visual[data-frame="priority"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 221; --png-left: 6; --png-right: 5; --png-top: 6; --png-bottom: 7;
+}
+.dock-card-visual[data-frame="decisive"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 218; --png-left: 7; --png-right: 7; --png-top: 5; --png-bottom: 7;
+}
+.dock-card-visual[data-frame="meta-elite"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 218; --png-left: 5; --png-right: 5; --png-top: 3; --png-bottom: 6;
+}
+.dock-card-visual[data-frame="meta-super-rare"] .dock-layer-frame {
+    --frame-width: 94cqw; --frame-height: 95%; --frame-x: 3%; --frame-y: 3%;
+    --body-width: 228; --png-left: 13; --png-right: 13; --png-top: 3; --png-bottom: 9;
+}
+
+/* Неизвестный ресурс сохраняет исходный способ показа. */
 .dock-layer-frame {
-    top: 0;
-    left: 0;
+    inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: fill;
     z-index: 3;
+}
+
+/* Края высотой 64 и 52 пикселя масштабируются пропорционально ширине.
+   По высоте растягивается только участок между ними. */
+.dock-card-visual[data-frame] .dock-layer-frame {
+    --unit: calc(var(--frame-width) / var(--body-width));
+    left: calc(var(--frame-x) - var(--png-left) * var(--unit));
+    top: calc(var(--frame-y) - var(--png-top) * var(--unit));
+    width: calc(var(--frame-width) + (var(--png-left) + var(--png-right)) * var(--unit));
+    height: calc(var(--frame-height) + (var(--png-top) + var(--png-bottom)) * var(--unit));
+    border-image-slice: 64 0 52 fill;
+    border-image-width: calc(64 * var(--unit)) 0 calc(52 * var(--unit));
 }
 
 /* Верхняя полоса под значками. Последнее число цвета задаёт непрозрачность. */

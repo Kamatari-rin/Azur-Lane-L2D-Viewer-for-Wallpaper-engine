@@ -21,8 +21,8 @@
 .dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
 .dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
 .dock-card-neutral .dock-card-visual { background: linear-gradient(145deg, #1b2431, #10151d); }
-.dock-card-decorated { background: transparent; border-color: transparent; border-radius: 0; }
-.dock-card-decorated .dock-card-visual { background: transparent; }
+.dock-card-decorated { overflow: visible; background: transparent; border-color: transparent; border-radius: 0; }
+.dock-card-decorated .dock-card-visual { overflow: visible; background: transparent; }
 .dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
 .dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
 .dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class { position: absolute; pointer-events: none; }
