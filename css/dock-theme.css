@@ -17,11 +17,11 @@
     --window-left: 3%;
     --window-top: 6%;
 }
-.dock-card-visual[data-frame="ultra-rare"] { --window-left: 3.8%; --window-top: 7%; }
+.dock-card-visual[data-frame="ultra-rare"] { --window-left: 6%; --window-top: 7%; }
 .dock-card-visual[data-frame="priority"] { --window-left: 6%; --window-top: 7%; }
-.dock-card-visual[data-frame="decisive"] { --window-left: 6%; --window-top: 4.6%; }
-.dock-card-visual[data-frame="meta-elite"] { --window-left: 3%; --window-top: 4%; }
-.dock-card-visual[data-frame="meta-super-rare"] { --window-left: 7.5%; --window-top: 4.3%; }
+.dock-card-visual[data-frame="decisive"] { --window-left: 6%; --window-top: 7%; }
+.dock-card-visual[data-frame="meta-elite"] { --window-left: 6%; --window-top: 7%; }
+.dock-card-visual[data-frame="meta-super-rare"] { --window-left: 6%; --window-top: 7%; }
 
 /* Фон. Для каждой рамки можно задать любые из четырёх отступов.
    Добавьте --bg-right или --bg-bottom в нужную строку для асимметрии. */
@@ -32,14 +32,14 @@
     --bg-bottom: 6%;
 }
 .dock-card-visual[data-frame="normal"] { --bg-top: 6%; --bg-left: 3%; }
-.dock-card-visual[data-frame="rare"] { --bg-top: 6%; --bg-left: 3%; }
-.dock-card-visual[data-frame="elite"] { --bg-top: 6%; --bg-left: 3%; }
-.dock-card-visual[data-frame="super-rare"] { --bg-top: 6%; --bg-left: 3%; }
-.dock-card-visual[data-frame="ultra-rare"] { --bg-top: 7%; --bg-left: 3.8%; }
-.dock-card-visual[data-frame="priority"] { --bg-top: 7%; --bg-left: 6%; }
-.dock-card-visual[data-frame="decisive"] { --bg-top: 4.6%; --bg-left: 6%; }
-.dock-card-visual[data-frame="meta-elite"] { --bg-top: 4%; --bg-left: 3%; }
-.dock-card-visual[data-frame="meta-super-rare"] { --bg-top: 4.3%; --bg-left: 7.5%; }
+.dock-card-visual[data-frame="rare"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="elite"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="super-rare"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="ultra-rare"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="priority"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="decisive"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="meta-elite"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
+.dock-card-visual[data-frame="meta-super-rare"] { --bg-top: 6%; --bg-left: 5%; --bg-right: 5%;}
 
 .dock-layer-background {
     top: var(--bg-top);
