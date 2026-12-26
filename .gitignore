@@ -16,3 +16,5 @@ __pycache__/
 .tmp_json
 .tmp_json_*
 _bg_test.tmp
+reports/skin-ops*.json
+reports/skin-ops*.log

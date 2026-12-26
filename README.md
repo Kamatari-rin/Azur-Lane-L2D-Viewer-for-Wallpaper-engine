@@ -1,5 +1,7 @@
 # Azur Lane Live2D Viewer (Wallpaper Engine)
 
+**[Skin operations / Справочник операций со Skin](docs/SKIN_OPERATIONS.md)** — start here for JP lookup, voice routing, portraits, models and catalog updates. When changing an operation, update its entry in the same PR.
+
 A local interactive Live2D web wallpaper for Wallpaper Engine. This repository contains only the viewer code, offline engine sync, and asset download scripts — no copyrighted models, textures, audio files, or backgrounds are included.
 
 ## Quick Start
