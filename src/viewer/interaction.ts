@@ -13,9 +13,6 @@ export function installInteractionMethods(ViewerClass) {
                 if (!overlay) {
                     overlay = document.createElement('div');
                     overlay.id = 'l2d-hitbox-overlay';
-                    Object.assign(overlay.style, {
-                        position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '900', overflow: 'hidden'
-                    });
                     document.body.appendChild(overlay);
                 }
 
@@ -65,11 +62,8 @@ export function installInteractionMethods(ViewerClass) {
                     if (left + w < 0 || top + h < 0 || left > window.innerWidth || top > window.innerHeight) continue;
 
                     const isDrag = id.toLowerCase().startsWith('touchdrag');
-                    const color = isDrag ? '#38bdf8' : '#fbbf24';
-                    const bg = isDrag ? 'rgba(56, 189, 248, 0.14)' : 'rgba(251, 191, 36, 0.14)';
-
-                    html += `<div style="position:absolute;left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px;border:2px solid ${color};background:${bg};border-radius:4px;box-sizing:border-box;">
-                        <span style="position:absolute;top:2px;left:2px;background:${color};color:#0b131e;font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;white-space:nowrap;">${id}</span>
+                    html += `<div class="hitbox${isDrag ? ' hitbox-drag' : ''}" style="left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px">
+                        <span>${id}</span>
                     </div>`;
                 }
                 overlay.innerHTML = html;

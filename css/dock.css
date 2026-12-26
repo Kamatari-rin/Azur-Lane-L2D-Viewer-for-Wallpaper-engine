@@ -1,0 +1,34 @@
+#dockView { position: fixed; inset: 0; z-index: 3000; overflow-y: auto; padding: clamp(14px, 1.65vw, 42px); background: #0f1117; }
+#dockView[hidden] { display: none; }
+.dock-shell { width: 100%; max-width: none; margin: 0 auto; }
+.dock-title { text-align: center; font-size: 28px; font-weight: 800; margin-bottom: 6px; }
+.dock-subtitle { color: #94a3b8; margin-bottom: 12px; text-align: center; }
+.dock-density-controls { display: flex; justify-content: center; gap: 6px; margin: 0 auto 14px; }
+.dock-density-button { padding: 6px 12px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #e2e8f0; font: inherit; font-size: 13px; cursor: pointer; }
+.dock-density-button[aria-pressed="true"] { border-color: #38bdf8; background: #0c4a6e; color: #f8fafc; }
+.dock-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--dock-card-min, 145px)), 1fr));
+    justify-content: stretch;
+    align-content: start;
+    gap: var(--dock-row-gap) var(--dock-column-gap);
+    width: 100%;
+    max-width: calc(var(--dock-grid-max, 1540px) + var(--dock-gutters, 9) * (var(--dock-column-gap) - var(--dock-base-gap)));
+    margin: 0 auto;
+}
+.dock-card { background: #1b1f2a; border: 1px solid #2b3445; border-radius: 10px; overflow: hidden; cursor: pointer; color: #f8fafc; transition: transform 0.16s ease, border-color 0.16s ease; container-type: inline-size; }
+.dock-card:hover, .dock-card:focus-visible { border-color: #38bdf8; transform: translateY(-2px); outline: none; }
+.dock-card:focus-visible { box-shadow: 0 0 0 2px #0f1117, 0 0 0 4px #38bdf8; }
+.dock-card-visual { position: relative; aspect-ratio: 3 / 4; overflow: hidden; background: #131720; }
+.dock-card-neutral .dock-card-visual { background: linear-gradient(145deg, #1b2431, #10151d); }
+.dock-card-decorated { background: transparent; border-color: transparent; border-radius: 0; }
+.dock-card-decorated .dock-card-visual { background: transparent; }
+.dock-card-visual[data-portrait-unavailable="true"]::after { content: "Portrait unavailable"; display: grid; place-items: center; height: 100%; color: #94a3b8; font-size: 13px; text-align: center; }
+.dock-card-portrait { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 2; }
+.dock-layer-background, .dock-layer-frame, .dock-layer-rarity, .dock-layer-class { position: absolute; pointer-events: none; }
+@media (max-width: 560px) {
+    #dockView { padding: 14px 10px 22px; }
+    .dock-density-controls { margin-bottom: 10px; }
+    .dock-density-button { padding: 6px 10px; }
+}
+#dockBackBtn { position: fixed; top: 14px; left: 14px; z-index: 3001; padding: 9px 14px; border: 1px solid #334155; border-radius: 6px; background: #1e293b; color: #f8fafc; cursor: pointer; }

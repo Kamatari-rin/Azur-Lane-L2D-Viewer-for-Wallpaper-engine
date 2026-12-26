@@ -800,9 +800,21 @@
 
   // src/viewer/catalog.ts
   var HIDDEN_DOCK_ALTERNATIVES = /* @__PURE__ */ new Set(["900001", "900330"]);
+  var DOCK_FRAMES = /* @__PURE__ */ new Map([
+    ["1", "normal"],
+    ["2", "rare"],
+    ["3", "elite"],
+    ["4", "super-rare"],
+    ["5", "ultra-rare"],
+    ["4_0", "priority"],
+    ["5_0", "decisive"],
+    ["3_1", "meta-elite"],
+    ["4_1", "meta-super-rare"]
+  ]);
   function configureDockFrame(visual, frame) {
-    const variant = frame?.match(/_(5_0|4_0|4_1|3_1|5)\.png$/);
-    if (variant) visual.dataset.frame = variant[1];
+    const sprite = frame?.match(/(?:^|\/)[a-f0-9]+_(\d+(?:_\d+)?)\.png$/i)?.[1];
+    const variant = DOCK_FRAMES.get(sprite);
+    if (variant) visual.dataset.frame = variant;
   }
   function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
@@ -2618,13 +2630,6 @@
         if (!overlay) {
           overlay = document.createElement("div");
           overlay.id = "l2d-hitbox-overlay";
-          Object.assign(overlay.style, {
-            position: "fixed",
-            inset: "0",
-            pointerEvents: "none",
-            zIndex: "900",
-            overflow: "hidden"
-          });
           document.body.appendChild(overlay);
         }
         const internal = this.model.internalModel;
@@ -2665,10 +2670,8 @@
           const h = Math.abs(p2.y - p1.y);
           if (left + w < 0 || top + h < 0 || left > window.innerWidth || top > window.innerHeight) continue;
           const isDrag = id.toLowerCase().startsWith("touchdrag");
-          const color = isDrag ? "#38bdf8" : "#fbbf24";
-          const bg = isDrag ? "rgba(56, 189, 248, 0.14)" : "rgba(251, 191, 36, 0.14)";
-          html += `<div style="position:absolute;left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px;border:2px solid ${color};background:${bg};border-radius:4px;box-sizing:border-box;">
-                        <span style="position:absolute;top:2px;left:2px;background:${color};color:#0b131e;font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;white-space:nowrap;">${id}</span>
+          html += `<div class="hitbox${isDrag ? " hitbox-drag" : ""}" style="left:${Math.round(left)}px;top:${Math.round(top)}px;width:${Math.round(w)}px;height:${Math.round(h)}px">
+                        <span>${id}</span>
                     </div>`;
         }
         overlay.innerHTML = html;
@@ -3527,23 +3530,11 @@
         letters.forEach((char) => {
           const btn = document.createElement("button");
           btn.textContent = char;
-          Object.assign(btn.style, {
-            background: char === "ALL" ? "#26a9e0" : "#222632",
-            color: char === "ALL" ? "#0b131e" : "#e2e8f0",
-            border: "1px solid #32384a",
-            borderRadius: "4px",
-            padding: "4px 8px",
-            fontSize: "12px",
-            fontWeight: "700",
-            cursor: "pointer"
-          });
+          btn.setAttribute("aria-pressed", String(char === "ALL"));
           btn.addEventListener("click", () => {
             Array.from(alphaBar.children).forEach((b) => {
-              b.style.background = "#222632";
-              b.style.color = "#e2e8f0";
+              b.setAttribute("aria-pressed", String(b === btn));
             });
-            btn.style.background = "#26a9e0";
-            btn.style.color = "#0b131e";
             document.querySelectorAll(".selectCharacter .skin-card-wrap").forEach((cardWrap) => {
               const firstChar = (cardWrap.dataset.ship || "").trim().charAt(0).toUpperCase();
               if (char === "ALL") {

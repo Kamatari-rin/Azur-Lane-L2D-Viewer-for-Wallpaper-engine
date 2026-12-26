@@ -1,0 +1,115 @@
+/* Quotes Grid (2 Spalten mit gelbem Balken) */
+.quotes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quotes-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.quotes-legend {
+    display: flex;
+    gap: 12px;
+    font-size: 11px;
+    color: #94a3b8;
+    font-weight: 600;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.legend-bar {
+    width: 3px;
+    height: 12px;
+    border-radius: 1px;
+}
+
+.legend-bar.skin { background-color: #eab308; }
+.legend-bar.default { background-color: #64748b; }
+
+#quotesGrid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.quote-card {
+    position: relative;
+    overflow: hidden;
+    background: #ffffff0c;
+    color: #f1f5f9;
+    border: 1px solid #ffffff17;
+    border-left: 3px solid #64748b; /* Standard: Grau */
+    border-radius: 4px;
+    padding: 8px 9px;
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.quote-card.skin-specific {
+    border-left-color: #eab308; /* Skin-spezifisch: Gelb */
+}
+
+.quote-card:hover {
+    background: #282d3b;
+}
+
+.quote-card.playing {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+}
+
+.quote-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    width: 0%;
+    background: #26a9e0;
+    pointer-events: none;
+}
+
+.local-voice-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 18px 0 8px;
+}
+
+#localVoiceStatus {
+    color: #94a3b8;
+    font-size: 11px;
+    text-align: right;
+}
+
+#localVoiceGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.local-voice-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    border-left-color: #38bdf8;
+}
+
+.local-voice-card .voice-bank {
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 500;
+}
+
+.local-voice-heading[hidden],
+#localVoiceGrid[hidden] {
+    display: none;
+}

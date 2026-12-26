@@ -653,13 +653,19 @@ test('static JP quotes merge base actions once and use confirmed ownership only'
     ]);
 });
 
+function viewerStyles() {
+    const index = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+    return Array.from(index.matchAll(/href="(css\/[^"]+\.css)"/g),
+        ([, file]) => fs.readFileSync(require.resolve('../' + file), 'utf8')).join('\n');
+}
+
 test('static skin list and quote controls use compact, independent layouts', () => {
-    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-    assert.match(html, /#skinRail\s*\{[^}]*right:\s*var\(--sidebar\)/s);
-    assert.match(html, /\.viewer-skin-list\s*\{[^}]*overflow-y:\s*auto/);
-    assert.match(html, /overscroll-behavior:\s*contain/);
-    assert.match(html, /grid-template-columns:\s*repeat\(2,\s*1fr\)/);
-    assert.match(html, /\.quote-card\.skin-specific\s*\{[^}]*border-left-color:\s*#eab308/s);
+    const css = viewerStyles();
+    assert.match(css, /#skinRail\s*\{[^}]*right:\s*var\(--sidebar\)/s);
+    assert.match(css, /\.viewer-skin-list\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /overscroll-behavior:\s*contain/);
+    assert.match(css, /grid-template-columns:\s*repeat\(2,\s*1fr\)/);
+    assert.match(css, /\.quote-card\.skin-specific\s*\{[^}]*border-left-color:\s*#eab308/s);
 });
 
 test('skin transitions stop audio, and returning to Dock invalidates pending model loads', () => {
@@ -1027,16 +1033,16 @@ test('Dock density defaults to Compact and persists the selected mode', async ()
 });
 
 test('Dock CSS caps target columns and keeps narrow viewports adaptive', () => {
-    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-    const gridRule = html.match(/\.dock-grid\s*\{([^}]*)\}/);
+    const css = viewerStyles();
+    const gridRule = css.match(/\.dock-grid\s*\{([^}]*)\}/);
     assert.ok(gridRule, 'Dock grid CSS rule exists');
     assert.match(gridRule[1], /repeat\(auto-fit,/);
     assert.match(gridRule[1], /max-width:\s*calc\(var\(--dock-grid-max/);
-    assert.match(html, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
-    assert.match(html, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);
+    assert.match(css, /\.dock-card\s*\{[^}]*container-type:\s*inline-size/);
+    assert.match(css, /font-size:\s*clamp\(10px,\s*7cqw,\s*15px\)/);
     const densityValues = {};
     for (const density of ['large', 'medium', 'compact']) {
-        const rule = html.match(new RegExp(`#dockView\\[data-density="${density}"\\]\\s*\\{([^}]*)\\}`));
+        const rule = css.match(new RegExp(`#dockView\\[data-density="${density}"\\]\\s*\\{([^}]*)\\}`));
         assert.ok(rule, `${density} CSS density rule exists`);
         const minimum = rule[1].match(/--dock-card-min:\s*(\d+)px/);
         const maximum = rule[1].match(/--dock-grid-max:\s*(\d+)px/);

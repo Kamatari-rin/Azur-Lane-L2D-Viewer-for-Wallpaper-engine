@@ -1,0 +1,12 @@
+.qa-mode-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid #334155; }
+.qa-mode-status { margin: 5px 0 8px; color: #bae6fd; font-size: 12px; }
+.qa-shortcuts { margin: 3px 0 8px; color: #94a3b8; font-size: 10px; line-height: 1.4; }
+.qa-current-reference { margin: 6px 0; padding: 7px; background: #111827; border-radius: 5px; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.qa-copy-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
+.qa-copy-buttons #qaCopyReference { grid-column: 1 / -1; }
+.qa-mode-navigation { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+.qa-mode-panel textarea, .qa-mode-panel input[type="text"] { width: 100%; box-sizing: border-box; margin: 4px 0 8px; padding: 7px; border: 1px solid #475569; border-radius: 5px; background: #0f172a; color: #f8fafc; font: inherit; }
+.qa-report-list { max-height: 180px; overflow-y: auto; margin-top: 8px; font-size: 11px; }
+.qa-report-item { margin: 5px 0; padding: 6px; border: 1px solid #334155; border-radius: 5px; }
+.qa-report-item button { float: right; }
+.qa-report-validation { display: block; margin: 2px 0 7px; color: #fca5a5; font-size: 11px; }

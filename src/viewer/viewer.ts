@@ -255,23 +255,11 @@ export class Viewer {
                 letters.forEach(char => {
                     const btn = document.createElement('button');
                     btn.textContent = char;
-                    Object.assign(btn.style, {
-                        background: char === 'ALL' ? '#26a9e0' : '#222632',
-                        color: char === 'ALL' ? '#0b131e' : '#e2e8f0',
-                        border: '1px solid #32384a',
-                        borderRadius: '4px',
-                        padding: '4px 8px',
-                        fontSize: '12px',
-                        fontWeight: '700',
-                        cursor: 'pointer'
-                    });
+                    btn.setAttribute('aria-pressed', String(char === 'ALL'));
                     btn.addEventListener('click', () => {
                         Array.from(alphaBar.children).forEach(b => {
-                            b.style.background = '#222632';
-                            b.style.color = '#e2e8f0';
+                            b.setAttribute('aria-pressed', String(b === btn));
                         });
-                        btn.style.background = '#26a9e0';
-                        btn.style.color = '#0b131e';
 
                         document.querySelectorAll('.selectCharacter .skin-card-wrap').forEach(cardWrap => {
                             const firstChar = (cardWrap.dataset.ship || '').trim().charAt(0).toUpperCase();
