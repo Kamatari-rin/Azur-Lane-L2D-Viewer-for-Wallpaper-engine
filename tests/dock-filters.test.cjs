@@ -23,13 +23,19 @@ function ids(sort = 'default', descending = false, choices = {}, text = '') {
     return ordered.map(x => x.row.shipId).filter(id => matches.has(id));
 }
 test('OR within each facet, AND with other facets and exact skin search', () => {
-    const choices = { rarity: ['5', '6'], category: ['Research'], types: ['Live2D'], local: ['Dynamic'] };
+    const choices = { rarity: ['PR', 'DR'], category: ['Research'], types: ['Live2D'], local: ['Dynamic'] };
     assert.deepEqual(ids('id', false, choices), ['8', '23']);
     assert.deepEqual(ids('id', false, { ...choices, hull: ['3'] }, '２３０'), ['23']);
     assert.deepEqual(ids('id', false, { ...choices, local: ['Live2D'] }), []);
     assert.deepEqual(ids('id', false, { favorite: ['Yes'] }), ['23']);
     assert.deepEqual(ids('id', false, { faction: ['Unknown'] }), ['1']);
     assert.deepEqual(ids(), ['23', '4', '8', '1']);
+});
+test('research rarities are exclusive and META remains a category', () => {
+    for (const [value, expected] of [['SSR', ['4']], ['PR', ['23']], ['DR', ['8']], ['UR', []], ['Unknown', ['1']]]) {
+        assert.deepEqual(ids('default', false, { rarity: [value] }), expected);
+    }
+    assert.deepEqual(ids('default', false, { category: ['META'], rarity: ['SSR'] }), ['4']);
 });
 test('ties retain catalog order in either direction and unknowns stay last', () => {
     assert.deepEqual(ids('rarity', true), ['8', '23', '4', '1']);

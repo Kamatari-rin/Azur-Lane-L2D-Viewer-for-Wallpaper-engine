@@ -48,7 +48,15 @@ export interface DockQuery {
     descending: boolean;
 }
 
+export const rarityOptions = ['N', 'R', 'SR', 'SSR', 'UR', 'PR', 'DR', 'Unknown'];
+
+function rarityLabel({ category, rarity }: DockRow): string {
+    if (category === 'Research') return rarity === 5 ? 'PR' : rarity === 6 ? 'DR' : 'Unknown';
+    return ({ 2: 'N', 3: 'R', 4: 'SR', 5: 'SSR', 6: 'UR' } as Record<number, string>)[rarity ?? 0] ?? 'Unknown';
+}
+
 export function facetValues(row: DockRow, key: DockFacet): readonly string[] {
+    if (key === 'rarity') return [rarityLabel(row)];
     const value = row[key];
     if (typeof value === 'boolean') return [value ? 'Yes' : 'No'];
     if (Array.isArray(value)) return value.length ? value : ['Unknown'];

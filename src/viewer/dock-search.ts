@@ -1,4 +1,4 @@
-import { createDockQuery, facetValues, type DockFacet, type DockQuery, type DockRow, type DockSort } from '../domain/dock-search.js';
+import { createDockQuery, facetValues, rarityOptions, type DockFacet, type DockQuery, type DockRow, type DockSort } from '../domain/dock-search.js';
 import type { ShipSkinRepository } from '../domain/index.js';
 import metadata from './dock-search-data.json' with { type: 'json' };
 import facets from './dock-facets.json' with { type: 'json' };
@@ -17,7 +17,6 @@ const groups: Record<DockFacet, string> = {
     types: 'Known skins', local: 'Local models', favorite: 'Favorites', preferred: 'Preferred skin',
 };
 const labels: Partial<Record<DockFacet, Record<string, string>>> = {
-    rarity: { 2: 'Normal', 3: 'Rare', 4: 'Elite', 5: 'Super Rare / PR', 6: 'Ultra Rare / DR' },
     faction: {
         1: 'Eagle Union', 2: 'Royal Navy', 3: 'Sakura Empire', 4: 'Iron Blood', 5: 'Dragon Empery',
         6: 'Sardegna Empire', 7: 'Northern Parliament', 8: 'Iris Libre', 9: 'Vichya Dominion',
@@ -43,11 +42,20 @@ function favorites(): Set<string> {
     return new Set();
 }
 
-export async function readLocalModels(): Promise<Record<string, boolean>> {
+export async function readLocalModels(packages: Package[], models: readonly { folder: string; layers?: unknown }[]): Promise<Record<string, boolean>> {
     if (!document.getElementById('dockFilters')) return {};
     try {
         const response = await fetch('./reports/dock-local-models.json', { cache: 'no-store' });
-        if (response.ok) return await response.json() ?? {};
+        if (!response.ok) return {};
+        const report = await response.json();
+        const age = Date.now() - report.generatedAt;
+        if (report.version !== 1 || !Number.isSafeInteger(report.generatedAt) ||
+            age < 0 || age > 30 * 86400000) return {};
+        const layers = new Map(models.map(model => [model.folder, model.layers]));
+        const expected = packages.map(({ shipId, skinId, folder, mode }) =>
+            [shipId, skinId, folder, mode, layers.get(folder)]);
+        if (JSON.stringify(report.bindings) !== JSON.stringify(expected)) return {};
+        if (packages.every(pkg => typeof report.results?.[pkg.folder] === 'boolean')) return report.results;
     } catch { /* No local file audit yet. */ }
     return {};
 }
@@ -156,7 +164,7 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         const header = document.createElement('strong');
         header.textContent = groups[key];
         const options = document.createElement('div');
-        const values = key === 'favorite' || key === 'preferred'
+        const values = key === 'rarity' ? rarityOptions : key === 'favorite' || key === 'preferred'
             ? ['Yes', 'No'] : [...new Set(rows.flatMap(row => facetValues(row, key)))].sort((a, b) =>
                 a.localeCompare(b, 'en', { numeric: true }));
         for (const value of values) {
@@ -173,6 +181,11 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
                 updateControls();
             };
             options.append(button);
+        }
+        if (key === 'local' && values.includes('Unknown')) {
+            const notice = document.createElement('small');
+            notice.textContent = 'Local models unverified. Refresh with node tools/dock-local-models.cjs';
+            options.append(notice);
         }
         line.append(header, options);
         panel.append(line);

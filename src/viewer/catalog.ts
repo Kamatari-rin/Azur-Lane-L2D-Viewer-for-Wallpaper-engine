@@ -137,7 +137,7 @@ export function installCatalogMethods(ViewerClass) {
                     this.domainRepository = runtimeDomain.repository;
                     this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
                 }
-                const modelAudit = await readLocalModels();
+                const modelAudit = await readLocalModels(this.dockCatalog, this.spineCatalogSource?.models ?? []);
                 if (buildRevision !== this.dockBuildRevision) return;
                 const grouped = this.repositoryDockRows;
                 if (!grouped.size && !fullCatalog.length) {

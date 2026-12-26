@@ -560,8 +560,31 @@ test('static scene cleanup preserves shared Cubism textures and is idempotent', 
     assert.equal(destroyOptions.children, true);
     assert.equal(destroyOptions.texture, false);
     assert.equal(destroyOptions.baseTexture, false);
-    assert.match(source, /this\.model\.destroy\(\{ children: true, texture: false, baseTexture: false \}\)/);
-    assert.match(source, /model\.destroy\(\{ children: true, texture: false, baseTexture: false \}\)/);
+    assert.deepEqual(calls.map(([name]) => name), ['ticker', 'remove', 'controller', 'destroy']);
+});
+
+test('retired Live2D model waits for all trigger continuations including a rejection', async () => {
+    const { trackMotions, releaseLiveModel } = require('../dist/viewer/viewer/live-model-lifetime.js');
+    const events = [];
+    const controller = { trigger: async task => task, destroy: () => events.push('controller') };
+    trackMotions(controller);
+    const viewer = {
+        model: { destroy: () => events.push('model') }, nagamiController: controller,
+        app: { stage: { removeChild: () => events.push('detach') } },
+    };
+    let finish, fail;
+    const first = controller.trigger(new Promise(resolve => { finish = resolve; }));
+    const last = controller.trigger(new Promise((_, reject) => { fail = reject; }));
+    releaseLiveModel(viewer);
+    assert.equal(viewer.model, null);
+    assert.equal(await controller.trigger(true), false);
+    finish(true);
+    await first;
+    assert.deepEqual(events, ['detach']);
+    fail(new Error('motion failed'));
+    await assert.rejects(last, /motion failed/);
+    await Promise.resolve();
+    assert.deepEqual(events, ['detach', 'controller', 'model']);
 });
 
 test('unified skin list labels installed Live2D and stores a ship-specific default', () => {

@@ -19,7 +19,13 @@
       return rows.filter((row) => !term || (numeric ? row.shipId === term || row.skinIds.has(term) : row.names.some((name) => name.includes(term)))).map((row) => row.shipId);
     };
   }
+  var rarityOptions = ["N", "R", "SR", "SSR", "UR", "PR", "DR", "Unknown"];
+  function rarityLabel({ category, rarity }) {
+    if (category === "Research") return rarity === 5 ? "PR" : rarity === 6 ? "DR" : "Unknown";
+    return { 2: "N", 3: "R", 4: "SR", 5: "SSR", 6: "UR" }[rarity ?? 0] ?? "Unknown";
+  }
   function facetValues(row, key) {
+    if (key === "rarity") return [rarityLabel(row)];
     const value = row[key];
     if (typeof value === "boolean") return [value ? "Yes" : "No"];
     if (Array.isArray(value)) return value.length ? value : ["Unknown"];
@@ -1913,7 +1919,6 @@
     preferred: "Preferred skin"
   };
   var labels = {
-    rarity: { 2: "Normal", 3: "Rare", 4: "Elite", 5: "Super Rare / PR", 6: "Ultra Rare / DR" },
     faction: {
       1: "Eagle Union",
       2: "Royal Navy",
@@ -1974,11 +1979,18 @@
     }
     return /* @__PURE__ */ new Set();
   }
-  async function readLocalModels() {
+  async function readLocalModels(packages, models) {
     if (!document.getElementById("dockFilters")) return {};
     try {
       const response = await fetch("./reports/dock-local-models.json", { cache: "no-store" });
-      if (response.ok) return await response.json() ?? {};
+      if (!response.ok) return {};
+      const report = await response.json();
+      const age = Date.now() - report.generatedAt;
+      if (report.version !== 1 || !Number.isSafeInteger(report.generatedAt) || age < 0 || age > 30 * 864e5) return {};
+      const layers = new Map(models.map((model) => [model.folder, model.layers]));
+      const expected = packages.map(({ shipId: shipId2, skinId: skinId2, folder, mode }) => [shipId2, skinId2, folder, mode, layers.get(folder)]);
+      if (JSON.stringify(report.bindings) !== JSON.stringify(expected)) return {};
+      if (packages.every((pkg) => typeof report.results?.[pkg.folder] === "boolean")) return report.results;
     } catch {
     }
     return {};
@@ -2088,7 +2100,7 @@
       const header = document.createElement("strong");
       header.textContent = groups[key];
       const options = document.createElement("div");
-      const values = key === "favorite" || key === "preferred" ? ["Yes", "No"] : [...new Set(rows.flatMap((row) => facetValues(row, key)))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      const values = key === "rarity" ? rarityOptions : key === "favorite" || key === "preferred" ? ["Yes", "No"] : [...new Set(rows.flatMap((row) => facetValues(row, key)))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
       for (const value of values) {
         const button = document.createElement("button");
         button.dataset.facet = key;
@@ -2103,6 +2115,11 @@
           updateControls();
         };
         options.append(button);
+      }
+      if (key === "local" && values.includes("Unknown")) {
+        const notice = document.createElement("small");
+        notice.textContent = "Local models unverified. Refresh with node tools/dock-local-models.cjs";
+        options.append(notice);
       }
       line.append(header, options);
       panel.append(line);
@@ -3069,7 +3086,7 @@
           this.domainRepository = runtimeDomain2.repository;
           this.domainInputDiagnostics = runtimeDomain2.inputDiagnostics;
         }
-        const modelAudit = await readLocalModels();
+        const modelAudit = await readLocalModels(this.dockCatalog, this.spineCatalogSource?.models ?? []);
         if (buildRevision !== this.dockBuildRevision) return;
         const grouped = this.repositoryDockRows;
         if (!grouped.size && !fullCatalog.length) {
@@ -3879,6 +3896,49 @@
     });
   }
 
+  // src/viewer/live-model-lifetime.ts
+  var pending = /* @__PURE__ */ new WeakMap();
+  function trackMotions(controller) {
+    const active = /* @__PURE__ */ new Set();
+    pending.set(controller, active);
+    const trigger = controller.trigger.bind(controller);
+    controller.trigger = async (...args) => {
+      if (!pending.has(controller)) return false;
+      const motion = trigger(...args);
+      active.add(motion);
+      try {
+        return await motion;
+      } finally {
+        active.delete(motion);
+      }
+    };
+  }
+  function releaseLiveModel(viewer) {
+    const { nagamiController: controller, model } = viewer;
+    viewer.nagamiController = null;
+    viewer.model = null;
+    if (model) {
+      try {
+        viewer.app.stage.removeChild(model);
+      } catch {
+      }
+    }
+    const destroy = () => {
+      try {
+        controller?.destroy();
+      } catch {
+      }
+      try {
+        model?.destroy({ children: true, texture: false, baseTexture: false });
+      } catch {
+      }
+    };
+    const active = controller && pending.get(controller);
+    if (controller) pending.delete(controller);
+    if (active?.size) void Promise.allSettled(active).then(destroy);
+    else destroy();
+  }
+
   // src/viewer/modes.ts
   function installModesMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
@@ -4248,25 +4308,7 @@
           this.app.ticker.remove(this._nagamiTicker);
           this._nagamiTicker = null;
         }
-        if (this.nagamiController) {
-          try {
-            this.nagamiController.destroy();
-          } catch (_) {
-          }
-          this.nagamiController = null;
-        }
-        if (this.model) {
-          const model = this.model;
-          this.model = null;
-          try {
-            this.app.stage.removeChild(model);
-          } catch (_) {
-          }
-          try {
-            model.destroy({ children: true, texture: false, baseTexture: false });
-          } catch (_) {
-          }
-        }
+        releaseLiveModel(this);
       },
       loadStaticShipSkin(shipId2, skin) {
         this.modelLoadSession = {};
@@ -5081,18 +5123,7 @@
           this.app.ticker.remove(this._nagamiTicker);
           this._nagamiTicker = null;
         }
-        if (this.nagamiController) {
-          this.nagamiController.destroy();
-          this.nagamiController = null;
-        }
-        if (this.model) {
-          this.app.stage.removeChild(this.model);
-          try {
-            this.model.destroy({ children: true, texture: false, baseTexture: false });
-          } catch (_) {
-          }
-          this.model = null;
-        }
+        releaseLiveModel(this);
         const modelUrl = "./assets/" + value + "/" + value + ".model3.json";
         try {
           const model = await PIXI.live2d.Live2DModel.from(modelUrl, {
@@ -5197,6 +5228,7 @@
               onIdleChange: () => {
               }
             });
+            trackMotions(this.nagamiController);
             this.nagamiController.setFocusEnabled(!!document.getElementById("lookAtPointerCheckbox")?.checked);
             this.nagamiController.beginWarmup();
             this.nagamiController.endWarmup();

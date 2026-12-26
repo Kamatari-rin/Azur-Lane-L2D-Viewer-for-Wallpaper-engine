@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { releaseLiveModel } from './live-model-lifetime.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 
 export function installModesMethods(ViewerClass) {
@@ -405,16 +406,7 @@ export function installModesMethods(ViewerClass) {
                     this.app.ticker.remove(this._nagamiTicker);
                     this._nagamiTicker = null;
                 }
-                if (this.nagamiController) {
-                    try { this.nagamiController.destroy(); } catch (_) {}
-                    this.nagamiController = null;
-                }
-                if (this.model) {
-                    const model = this.model;
-                    this.model = null;
-                    try { this.app.stage.removeChild(model); } catch (_) {}
-                    try { model.destroy({ children: true, texture: false, baseTexture: false }); } catch (_) {}
-                }
+                releaseLiveModel(this);
             },
 
         loadStaticShipSkin(shipId, skin) {

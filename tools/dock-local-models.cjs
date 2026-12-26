@@ -9,7 +9,10 @@ function auditModels(root = process.cwd()) {
     const models = new Map((fs.existsSync(path.join(assets, 'spine-catalog.json'))
         ? read('spine-catalog.json').models : []).map(model => [model.folder, model]));
     const results = {};
-    for (const { folder, mode } of read('dock-catalog.json')) {
+    const catalog = read('dock-catalog.json');
+    const bindings = catalog.map(({ shipId, skinId, folder, mode }) =>
+        [shipId, skinId, folder, mode, models.get(folder)?.layers]);
+    for (const { folder, mode } of catalog) {
         const dir = path.resolve(assets, folder);
         const file = name => {
             const full = path.resolve(dir, name);
@@ -44,7 +47,7 @@ function auditModels(root = process.cwd()) {
         }
     }
     fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'reports/dock-local-models.json'), JSON.stringify(results));
+    fs.writeFileSync(path.join(root, 'reports/dock-local-models.json'), JSON.stringify({ version: 1, generatedAt: Date.now(), bindings, results }));
     return results;
 }
 module.exports = auditModels;

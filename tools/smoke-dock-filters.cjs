@@ -54,10 +54,23 @@ async function main() {
                 .observe(el, { subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
         });
         await toggle();
+        for (const [tier, size] of Object.entries({ N: 42, R: 110, SR: 357, SSR: 323, UR: 34, PR: 32, DR: 15 })) {
+            await pick('rarity', tier);
+            const found = await ids();
+            assert.equal(found.length, size, tier);
+            assert.ok(found.every(id => (facts[id].category === 'Research') === ['PR', 'DR'].includes(tier)));
+            await reset();
+        }
+        await pick('category', 'META');
+        await pick('rarity', 'SR');
+        assert.equal((await ids()).length, 32);
+        await pick('rarity', 'SSR');
+        assert.equal((await ids()).length, 69);
+        await reset();
         await pick('category', 'Research');
-        await pick('rarity', '6');
+        await pick('rarity', 'DR');
         assert.equal((await ids()).length, 15);
-        await pick('rarity', '5');
+        await pick('rarity', 'PR');
         assert.equal((await ids()).length, 47);
         await sort('rarity');
         await page.click('#dockDirection');
@@ -149,6 +162,34 @@ async function main() {
                 assert.equal((await ids()).length, 47);
             }
             await capture('narrow-' + width);
+        }
+        const beforeAudit = await settings();
+        for (const scenario of ['missing', 'expired', 'changed', 'incomplete', 'legacy']) {
+            await page.evaluate(async scenario => {
+                const original = window.fetch;
+                window.fetch = async (url, options) => {
+                    if (!String(url).endsWith('dock-local-models.json')) return original(url, options);
+                    if (scenario === 'missing') return new Response(null, { status: 404 });
+                    const report = await (await original(url, options)).json();
+                    if (scenario === 'expired') report.generatedAt -= 31 * 86400000;
+                    if (scenario === 'changed') report.bindings[0][1] = 'obsolete';
+                    if (scenario === 'incomplete') delete report.results[report.bindings[0][2]];
+                    return Response.json(scenario === 'legacy' ? report.results : report);
+                };
+                try { await window.viewerInstance.buildDockCatalog(); }
+                finally { window.fetch = original; }
+            }, scenario);
+            if (await page.isHidden('#dockFilters')) await toggle();
+            assert.deepEqual(await page.locator('[data-facet="local"]').allTextContents(), ['None', 'Unknown'], scenario);
+            await pick('local', 'Unknown');
+            assert.equal((await ids()).length, 279);
+            await reset();
+            await pick('types', 'Live2D');
+            assert.equal((await ids()).length, 175);
+            await page.fill('#dockSearch', '404071');
+            assert.deepEqual(await ids(), ['40407']);
+            await reset();
+            assert.deepEqual(await settings(), beforeAudit);
         }
         assert.deepEqual(errors, []);
         console.log(out, 'passed');

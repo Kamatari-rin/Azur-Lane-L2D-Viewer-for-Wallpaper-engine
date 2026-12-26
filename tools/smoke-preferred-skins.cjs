@@ -1,6 +1,31 @@
 const assert = require('node:assert/strict');
 
-module.exports = async function smokePreferredSkins(page) {
+async function returnDuringMotion(page) {
+    await page.waitForFunction(() => window.viewerInstance._nagamiTicker);
+    await page.waitForTimeout(600); // Let the scheduled login start first.
+    await page.evaluate(async () => {
+        const viewer = window.viewerInstance;
+        const model = viewer.model;
+        const motion = model.motion.bind(model);
+        let release, ready;
+        const gate = new Promise(resolve => { release = resolve; });
+        const entered = new Promise(resolve => { ready = resolve; });
+        model.motion = async (...args) => {
+            const ok = await motion(...args);
+            ready(ok);
+            await gate;
+            return ok;
+        };
+        const action = viewer.startAnimation('login');
+        const started = await Promise.race([entered, new Promise(resolve => setTimeout(() => resolve(false), 5000))]);
+        viewer.showDock();
+        release();
+        await action;
+        if (!started || viewer.model) throw Error('Expected a running login and immediate model detachment');
+    });
+}
+
+module.exports = async function smokePreferredSkins(page, monitor) {
     const card = id => page.locator('#dockGrid .dock-card[data-ship-id="' + id + '"]');
     const portrait = id => card(id).locator('.dock-card-portrait');
     const star = skin => page.locator('.viewer-skin-choice[data-skin-id="' + skin + '"] + button');
@@ -89,8 +114,8 @@ module.exports = async function smokePreferredSkins(page) {
         if (chosen === '202382') assert.equal(await portrait(id).getAttribute('src'), null);
         await back();
         await open(id, chosen);
-        if (chosen === '404071') await page.waitForFunction(() => window.viewerInstance._nagamiTicker);
-        await back();
+        if (chosen === '404071') await returnDuringMotion(page);
+        else await back();
     }
     await page.reload();
     for (const [id, original, chosen] of cases) {
@@ -112,6 +137,7 @@ module.exports = async function smokePreferredSkins(page) {
     // Isolated pre-upgrade profile. All changes to preferences under test use real UI clicks.
     const legacy = await page.context().browser().newPage();
     try {
+        await monitor(legacy, "legacy");
         await legacy.addInitScript(() => {
             if (localStorage.getItem('fixture')) return;
             Object.entries({
