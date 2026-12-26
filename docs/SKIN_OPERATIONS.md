@@ -7,7 +7,7 @@
 | Найти Skin в JP и Viewer | Готово | [inspect](#inspect) | Только чтение |
 | Проверить голос JP | Готово | [Маршрут](#voice) | inspect читает, пакетный audit пишет отчёты |
 | Получить JP voice metadata | Готово | [По skinId или аудиту](#metadata) | Кеш, при промахе сеть и атомарная запись JSON |
-| Восстановить звук | Частично | [Точный cue](#recover) | Пакетно, ADB или локальные копии, запись WAV и каталога |
+| Восстановить звук | Готово для проверенных cue | [voice recover](#recover) | План локальный. Apply пишет аудио, резервную копию и каталог |
 | Получить Dock portrait | Частично | [shipyardicon](#dock) | Кеш, сеть или извлечение из копии |
 | Установить переданный аватар | Частично | [Ручная установка](#avatar) | Изменение локального PNG и записи Skin |
 | Получить Static Painting | Готово для поддерживаемых строк | [Импорт](#painting) | Сеть, PNG, каталог, receipt |
@@ -68,7 +68,7 @@ gaps = metadata_batch(audit=audit)
 [ALR-065](../alr065_prepare_jp.py) сначала проверяет `assets/jp-library/voices/<skinId>.json`. При отсутствии, неверной структуре или refresh запрашивает только `https://data.nagami.moe/voices/JP/<skinId>.json` (2 МиБ, таймаут сокета 30 с, до трёх попыток, пауза до 30 с). Валидный JSON сохраняется атомарно. Ошибки и пустой refresh сохраняют прежний валидный кеш. Пустой валидный ответ при первом запросе кешируется. Для повторной проверки используйте refresh. HTTP 404 не кешируется. Каталоги и аудио не изменяются.
 
 * status отражает результат обращения — cached, fetched, not-found (HTTP 404 только у этого источника), http-error, network-error, malformed или io-error. Проверяйте статусы отдельных строк даже при успешном завершении пакетной команды. При ошибке refresh смотрите cacheAfter и повторите offline inspect.
-* jpVoice.status различает cue, cue2-only и no-cues. В actions остаются только явные безопасные cue и cue2 с own при его наличии. primary и alternate считаются отдельно, одно действие может иметь оба поля. Отсутствие own не устанавливает наследование.
+* jpVoice.status описывает полученный ответ (cue, cue2-only, no-cues). effectiveCache показывает валидные данные на диске после операции. Пустой refresh может сохранить старые cue. Ошибка записи нового ответа без кеша даёт ноль доступных действий. В actions остаются только явные безопасные cue и cue2 с own при его наличии. primary и alternate считаются по effectiveCache отдельно, одно действие может иметь оба поля. Отсутствие own не устанавливает наследование.
 * candidates группирует ссылки на действия по точному cue. auditFiles содержит только отмеченные present в снимке Static пути с совпадающими cue и именем файла. Проверьте их повторно перед использованием. Пустой список не исключает других локальных копий. needsStaticRegistration выделяет группу Spine-only из аудита. Этот отчёт нельзя напрямую передавать восстановлению ALR-097, которому нужны записи каталога.
 
 ### Срез ALR-099 после PR #56
@@ -83,6 +83,39 @@ gaps = metadata_batch(audit=audit)
 Маршруты не устанавливались. Подробные пары, действия и пути остаются в локальных reports.
 
 ## Recover
+
+Для нового Skin сперва выполните [Metadata](#metadata). [Операция восстановления](../tools/voice_recovery.py) читает проверенный кеш, не обновляет его и не принимает реплики из отчёта. Нужна сборка Viewer. Без --apply команда только читает локальные данные. Для просмотра всех действий, текста, own, старых записей, наследования, кандидатов и ошибок добавьте --json.
+
+```powershell
+python tools/skin_ops.py voice recover --skin-id 101560 900351 --plan --json
+python tools/skin_ops.py voice recover --ship-id 10156 --skin-id 101560 --apply
+npm run audit:voice-routing
+Copy-Item reports/voice-routing-audit.json reports/skin-ops-input.json
+python tools/skin_ops.py voice recover --audit reports/skin-ops-input.json --json | Set-Content -Encoding ascii reports/skin-ops-plan.json
+$hash = (Get-Content -Raw reports/skin-ops-plan.json | ConvertFrom-Json).summary.before
+python tools/skin_ops.py voice recover --audit reports/skin-ops-input.json --apply --expected-hash $hash --adb-path $adb --serial $serial --vgmstream $cli
+npm run audit:resources
+python tools/skin_ops.py inspect --audit reports/skin-ops-input.json --json | Set-Content -Encoding ascii reports/skin-ops-inspect.json
+```
+
+Для MuMu задайте $adb и $cli путями к adb.exe и vgmstream-cli.exe, $serial — идентификатором уже запущенного экземпляра JP. Без --adb-path нет обращения к устройству. --serial можно опустить при единственном подключении. Без --vgmstream используется vgmstream-cli из PATH. Не передавайте --online, если нужно исключить HTTP. В Python можно применить ту же операцию к списку или передать audit вместо ids.
+
+```python
+from tools.skin_ops import voice_recover
+
+ids = ["101560", "900351"]
+plan = voice_recover(ids)
+result = voice_recover(ids, apply=True, expected_hash=plan["summary"]["before"])
+```
+
+API также принимает root (Path), ship_id, adb, serial, cli и online. --audit выбирает пары из снимка по правилу inspect. Сохраните входной снимок до обновления аудита. После появления первого маршрута частично восстановленные Skin могут выпасть из свежей выборки. Для них используйте исходный снимок или явные ID. Неоднозначный ID требует --ship-id. Повторный запуск перепроверяет файлы, SHA-256 и каталог.
+
+1. Сначала проверяются точные локальные OGG/WAV, включая static-skins/audio, jp-library/media/voice и alr067/decoded. Проверки включают границы и CRC OGG, непустой PCM16, доступные хеши и сохранённые доказательства извлечения. Только --online разрешает попытку точного JP OGG Nagami для отсутствующего файла.
+2. Далее используются банки из alr067, alr097-voice-recovery или alr100-voice-recovery по hashes-cv.csv. При заданном ADB читается установленный манифест и копируются лишь недостающие банки, максимум четыре одновременно. Размер, MD5, уникальное имя потока и PCM проверяются средствами [ALR-097](../tools/recover_local_voice_gaps.py). Только явный cue2 допустим как альтернатива того же действия. Проверенный локальный вариант имеет приоритет перед извлечением.
+3. Apply блокирует импорт, сохраняет каталог в `assets/alr100-voice-recovery/static-<SHA256>.json`, проверяет дрейф и публикует каталог и receipt через журнал импортера. При прерывании повторите apply с тем же каталогом. Проверенные файлы могут остаться без регистрации до повтора. Отличающиеся файлы не перезаписываются. Для ручного отката отдельно сохраните текущее состояние, проверьте хеш резервной копии и отсутствие активных операций или незавершённых журналов. Восстановление каталога не удаляет аудио.
+4. Последний apply записывает `reports/skin-ops-recovery.json`. Сохраните его под другим именем перед повтором. verified — проверенная запись, reused — подключён локальный файл, recovered — новый файл, failed — смотрите action.error и sources по cue. metadata-missing требует отдельной проверки источника. invalid-local и preserved-conflicting-entry требуют ручной сверки. При missing-or-ambiguous-stream смотрите exactMatches. Успех процесса допускает частичные результаты. [Результаты ALR-100 и перенос](ALR100_VOICE_RECOVERY.md).
+
+### Ранее подготовленные наборы
 
 1. Обновите аудит. Если отсутствует сам файл для известных пропущенных cue, проверьте весь набор [indexed_missing_cues](../tools/recover_local_voice_gaps.py). [ALR-097](ALR097_VOICE_GAP_TRIAGE_AND_RECOVERY.md) обрабатывает набор целиком. Для уже работающего MuMu с доступным ADB команда `python tools/recover_local_voice_gaps.py --adb-path <adb> --serial <serial> --vgmstream <cli>` читает банки, сверяет hashes-cv и точное имя потока, пишет проверенные WAV, Static и локальный manifest. Повторите аудит и inspect.
 2. Для подготовленных копий в assets/alr067 см. [recover_voices](../alr067_recover_missing.py) и [ALR-067](ALR067_MUMU_MISSING_MEDIA_RECOVERY.md). Передайте Skin, JP metadata и resolver проверенного банка. Сначала cue, затем явный cue2 того же действия при совпадении текста. Специальный 9704040 допускает 27 записей только с cue2. Функция меняет запись в памяти, публикация отдельная. Не назначайте поток по номеру или сходству имени.

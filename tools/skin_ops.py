@@ -1,4 +1,4 @@
-"""Offline inspect (npm run build) and cache-first JP voice metadata."""
+"""Offline inspect, JP voice metadata and plan/apply recovery (build Viewer first)."""
 import argparse
 import csv
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from alr065_prepare_jp import lookup_metadata, parse_voice_metadata, validate_skin_id
+from alr065_prepare_jp import lookup_metadata, read_voice_cache, validate_skin_id
 from prepare_static_skin_mvp import parse_targeted_lua_rows, voice_records
 from tools.import_jp_static_incremental import plan_rows
 
@@ -21,7 +21,7 @@ def pick(row, fields):
 
 def metadata(path):
     try:
-        data = parse_voice_metadata(path.read_bytes())
+        data, _ = read_voice_cache(path)
     except FileNotFoundError:
         return {"status": "missing" if path.parent.is_dir() else "cache-absent", "actions": {}}
     except (ValueError, OSError):
@@ -49,6 +49,8 @@ def voice_metadata(skin_id, *, refresh=False, root=ROOT):
     result = lookup_metadata(skin_id, refresh=refresh, library=root / "assets/jp-library")
     if "data" in result:
         result["jpVoice"] = voice_actions(result["data"])
+    if result["cacheAfter"] == "valid":
+        result["effectiveCache"] = metadata(root / f"assets/jp-library/voices/{result['skinId']}.json")
     return result
 
 
@@ -56,7 +58,7 @@ def recovery_candidates(items, audit):
     """Group exact JP references, without assigning a stream or assuming catalog eligibility."""
     candidates = {}
     for row in items:
-        for action, value in row.get("jpVoice", {}).get("actions", {}).items():
+        for action, value in row.get("effectiveCache", {}).get("actions", {}).items():
             for field in ("cue", "cue2"):
                 if field in value:
                     entry = candidates.setdefault(value[field], {"references": [], "auditFiles": []})
@@ -95,18 +97,18 @@ def metadata_batch(ids=None, *, audit=None, refresh=False, root=ROOT):
     items = []
     for ship, sid in dict.fromkeys(pairs):
         row = dict(results[sid], shipId=ship)
-        actions = row.get("jpVoice", {}).get("actions", {})
+        actions = row.get("effectiveCache", {}).get("actions", {})
         row["primary"] = sum("cue" in v for v in actions.values())
         row["alternate"] = sum("cue2" in v for v in actions.values())
         row["needsStaticRegistration"] = (ship, sid) in spine if audit is not None else None
-        row["next"] = ("resolve-lookup" if row["status"] not in ("cached", "fetched") else
+        row["next"] = ("resolve-lookup" if row["cacheAfter"] != "valid" else
                        "verify-exact-cues" if actions else "check-metadata-source")
         items.append(row)
     summary = dict(identities=len(items), uniqueIds=len(unique),
                    cacheBefore=sum(r["cacheBefore"] == "valid" for r in results.values()),
                    cacheAfter=sum(r["cacheAfter"] == "valid" for r in results.values()),
                    statuses=Counter(r["status"] for r in items),
-                   coverage=Counter(r.get("jpVoice", {}).get("status", "unknown") for r in items),
+                   coverage=Counter(r.get("effectiveCache", {}).get("status", "unknown") for r in items),
                    primary=sum(r["primary"] for r in items), alternate=sum(r["alternate"] for r in items),
                    spineOnly=sum(bool(r["needsStaticRegistration"]) for r in items))
     report = dict(summary=summary, items=items)
@@ -242,19 +244,77 @@ def inspect(ids, root=ROOT):
     return {"sources": sources, "items": list(items.values())}
 
 
+def voice_recover(ids=None, *, audit=None, ship_id=None, root=ROOT, apply=False, adb=None,
+                  serial=None, cli="vgmstream-cli", online=False, expected_hash=None):
+    from contextlib import nullcontext
+    from tools import voice_recovery as recovery
+    root = Path(root).resolve()
+    if (ids is None) == (audit is None) or (audit is not None and ship_id is not None):
+        raise ValueError("Use ids with optional ship_id, or audit")
+    if isinstance(ids, str):
+        ids = [ids]
+    pairs = audit_pairs(audit) if audit is not None else []
+    selected = list(dict.fromkeys(validate_skin_id(s) for s in (
+        ids if audit is None else [sid for _, sid in pairs])))
+    assets = root / "assets"
+    path = assets / "static-skin-catalog.json"
+    with recovery.transactions.ProcessLock(assets / "alr-static-import.lock") if apply else nullcontext():
+        receipt = root / recovery.CACHE / "receipt.json"
+        if apply:
+            if any(assets.glob("*.json.pending")):
+                raise RuntimeError("pending Static transaction")
+            recovery.transactions.recover_pending_transaction(receipt, path)
+        before = recovery.sha(path.read_bytes())
+        if expected_hash and before != expected_hash:
+            raise RuntimeError("stale plan")
+        evidence = {i["skinId"]: i for i in inspect(selected, root)["items"]}
+        if audit is None:
+            for sid in selected:
+                matches = [r for r in evidence[sid]["viewer"]
+                           if ship_id is None or r["shipId"] == str(ship_id)]
+                if len(matches) != 1:
+                    raise ValueError(f"Unknown or ambiguous Skin {sid}, specify --ship-id")
+                pairs.append((matches[0]["shipId"], sid))
+        return recovery.run(root, pairs, evidence, before, apply=apply, adb=adb, serial=serial,
+                            cli=cli, online=online)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     offline = commands.add_parser("inspect")
-    voice = commands.add_parser("voice").add_subparsers(required=True).add_parser("metadata")
+    operations = commands.add_parser("voice").add_subparsers(dest="operation", required=True)
+    voice = operations.add_parser("metadata")
+    recover = operations.add_parser("recover")
+    mode = recover.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="Read-only (default)")
+    mode.add_argument("--apply", action="store_true")
+    recover.add_argument("--online", action="store_true", help="Try exact Nagami OGG before banks")
+    recover.add_argument("--ship-id")
+    recover.add_argument("--expected-hash")
+    recover.add_argument("--adb-path")
+    recover.add_argument("--serial")
+    recover.add_argument("--vgmstream", default="vgmstream-cli")
     voice.add_argument("--refresh", action="store_true")
-    for command in (offline, voice):
+    for command in (offline, voice, recover):
         group = command.add_mutually_exclusive_group(required=True)
         group.add_argument("--skin-id", nargs="+")
         group.add_argument("--audit", type=Path, help="Select gaps from a voice-routing audit JSON")
         command.add_argument("--json", action="store_true")
     args = parser.parse_args()
     report = json.loads(args.audit.read_bytes()) if args.audit else None
+    if args.command == "voice" and args.operation == "recover":
+        try:
+            result = voice_recover(args.skin_id, audit=report, ship_id=args.ship_id, apply=args.apply,
+                                   adb=args.adb_path, serial=args.serial, cli=args.vgmstream,
+                                   online=args.online, expected_hash=args.expected_hash)
+        except (ValueError, RuntimeError, OSError) as exc:
+            parser.error(str(exc))
+        if args.apply:
+            from prepare_static_skin_mvp import atomic_write
+            atomic_write(ROOT / "reports/skin-ops-recovery.json", json.dumps(result, indent=2).encode())
+        print(json.dumps(result if args.json else result["summary"]))
+        return
     if args.command == "voice":
         try:
             result = metadata_batch(args.skin_id, audit=report, refresh=args.refresh)
@@ -265,7 +325,8 @@ def main():
         else:
             for row in result["items"]:
                 print(row["shipId"] or "-", row["skinId"], row["status"],
-                      row.get("jpVoice", {}).get("status", "-"), row["primary"], row["alternate"], row["url"])
+                      row.get("jpVoice", {}).get("status", "-"),
+                      "cache", row.get("effectiveCache", {}).get("status", "-"), row["primary"], row["alternate"], row["url"])
             print(json.dumps(result["summary"]))
         return
     ids = args.skin_id if report is None else [sid for _, sid in audit_pairs(report)]

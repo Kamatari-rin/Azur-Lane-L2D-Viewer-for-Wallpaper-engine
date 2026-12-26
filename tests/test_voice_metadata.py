@@ -53,7 +53,10 @@ class VoiceMetadataTests(unittest.TestCase):
                 self.assertEqual(self.lookup(refresh=True)["status"], "malformed")
                 self.assertEqual(self.path.read_bytes(), before)
         self.request.return_value = b'{"home":{"text":"JP"}}'
-        self.assertTrue(self.lookup(refresh=True)["preserved"])
+        refresh = self.lookup(refresh=True)
+        self.assertTrue(refresh["preserved"])
+        self.assertEqual(refresh["jpVoice"]["status"], "no-cues")
+        self.assertEqual(refresh["effectiveCache"]["status"], "cue")
         self.assertEqual(self.path.read_bytes(), before)
 
     @patch("alr065_prepare_jp.time.sleep")
@@ -75,6 +78,10 @@ class VoiceMetadataTests(unittest.TestCase):
         self.assertEqual(result["status"], "io-error")
         self.assertEqual(result["cacheAfter"], "missing")
         self.assertFalse(self.path.exists())
+        with patch("prepare_static_skin_mvp.atomic_write", side_effect=PermissionError):
+            batch = skin_ops.metadata_batch(["10"], root=self.root)
+        self.assertEqual(batch["summary"]["primary"], 0)
+        self.assertEqual(batch["items"][0]["next"], "resolve-lookup")
 
     def test_validate_entire_batch_before_request(self):
         for bad in ("../10", "1.0", " 1", "", "０"):

@@ -88,6 +88,11 @@ def parse_voice_metadata(raw):
     return data
 
 
+def read_voice_cache(path):
+    raw = path.read_bytes()
+    return parse_voice_metadata(raw), hashlib.sha256(raw).hexdigest()
+
+
 def lookup_metadata(skin_id, *, refresh=False, library=None):
     sid = validate_skin_id(skin_id)
     path = (library or OUT) / "voices" / f"{sid}.json"
@@ -95,7 +100,7 @@ def lookup_metadata(skin_id, *, refresh=False, library=None):
     result = dict(skinId=sid, url=url, cacheBefore="missing", cacheAfter="missing")
     cached = None
     try:
-        cached = parse_voice_metadata(path.read_bytes())
+        cached, _ = read_voice_cache(path)
     except FileNotFoundError:
         pass
     except ValueError:

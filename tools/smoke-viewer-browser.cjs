@@ -14,6 +14,36 @@ function recoveredVoiceFixture(skin) {
     return { status: 'RUN', path: voice.audioPath };
 }
 
+async function smokeRecoveredSkin(page, shipId, skinId, mode) {
+    const path = await page.evaluate(async ({ shipId, skinId, mode }) => {
+        const viewer = window.viewerInstance;
+        const skin = viewer.unifiedSkinsForShip(shipId).find(row => row.skinId === skinId);
+        if (skin?.mode !== mode || (mode === 'spine' && (skin.staticAvailable || skin.imagePath))) {
+            throw new Error('Unexpected recovered Skin mode ' + skinId);
+        }
+        if (mode === 'spine') localStorage.setItem('spineAnimationEnabled_' + skinId, 'true');
+        viewer.selectUnifiedSkin(shipId, skinId);
+        await viewer.buildQuotesGrid();
+        return skin.voices.find(row => row.key === 'detail' && row.available)?.audioPath;
+    }, { shipId, skinId, mode });
+    if (!path) throw new Error('Missing recovered detail ' + skinId);
+    if (mode === 'spine') {
+        await page.waitForFunction(() => window.viewerInstance.spinePaintingEnabled &&
+            document.getElementById('spineAnimationStatus').textContent.includes('normal loop'));
+    }
+    await page.locator('[data-tab="tab-quotes"]').click();
+    await page.locator('#quotesGrid .quote-card[data-voice="detail"]').first().click();
+    await page.waitForFunction(path => {
+        const audio = window.viewerInstance.currentAudio;
+        return audio?.currentSrc.endsWith(path) && !audio.error && !audio.paused && audio.currentTime > 0;
+    }, path, { timeout: 10000 });
+    const audio = await page.evaluate(() => {
+        const a = window.viewerInstance.currentAudio;
+        return { currentTime: a.currentTime, readyState: a.readyState, error: a.error?.code ?? null };
+    });
+    return { skinId, mode, path, ...audio };
+}
+
 async function main() {
     const executablePath = process.env.EDGE_EXECUTABLE || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
     const target = process.argv[2] || pathToFileURL(path.resolve('index.html')).href;
@@ -219,6 +249,11 @@ async function main() {
             readyState: window.viewerInstance.currentAudio?.readyState ?? 0,
             audioErrorCode: window.viewerInstance.currentAudio?.error?.code ?? null,
         })) : { status: 'SKIP', reason: recoveredVoicePrepared?.reason || 'recovered fixture unavailable' };
+        const recovery = [];
+        if (process.env.ALR100_SMOKE === '1') {
+            recovery.push(await smokeRecoveredSkin(audioPage, '10156', '101560', 'static'));
+            recovery.push(await smokeRecoveredSkin(audioPage, '900351', '900351', 'spine'));
+        }
         await audioPage.close();
         if (!voicePrepared?.button || !voicePlayback.playbackAdvanced || targetVoicePrepared?.folder !== 'admiral_zenker_fun_with_interrogations' ||
             targetVoicePrepared.voiceIndexKeys.length !== 0 || !targetVoicePlayback.currentSrc.includes('/assets/static-skins/audio/cv-40407/detail_1.') ||
@@ -230,7 +265,7 @@ async function main() {
             recoveredVoicePlayback.currentTime <= 0 || recoveredVoicePlayback.paused || recoveredVoicePlayback.audioErrorCode !== null))) {
             throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses })}`);
         }
-        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
+        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, recovery, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
     } finally {
         await browser.close();
     }

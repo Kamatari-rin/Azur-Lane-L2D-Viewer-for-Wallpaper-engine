@@ -138,16 +138,19 @@ def recover_voices(skin, metadata, resolve):
     for voice in skin["voices"]:
         if voice["available"]:
             continue
-        record = metadata[voice["key"]]
-        if record.get("cue") != voice.get("cue") or record.get("text") != voice["text"]:
-            raise ValueError(voice["key"])
-        for field in ("cue", "cue2"):
-            if field in record:
-                match = resolve(record[field])
-                if match:
-                    voice.update(match, cueField=field)
-                    voice[field] = record[field]
-                    break
+        resolve_voice(voice, metadata[voice["key"]], resolve)
+
+
+def resolve_voice(voice, record, resolve):
+    if record.get("cue") != voice.get("cue") or record.get("text") != voice["text"]:
+        raise ValueError(voice["key"])
+    for field in ("cue", "cue2"):
+        if field in record:
+            match = resolve(record[field])
+            if match:
+                voice.update(match, cueField=field)
+                voice[field] = record[field]
+                break
 
 
 def run(cli):
