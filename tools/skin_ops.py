@@ -1,14 +1,16 @@
-"""Offline JP Skin lookup. Build Viewer once with npm run build."""
+"""Offline inspect (npm run build) and cache-first JP voice metadata."""
 import argparse
 import csv
 import json
-import re
 import subprocess
 import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from alr065_prepare_jp import lookup_metadata, parse_voice_metadata, validate_skin_id
 from prepare_static_skin_mvp import parse_targeted_lua_rows, voice_records
 from tools.import_jp_static_incremental import plan_rows
 
@@ -19,19 +21,101 @@ def pick(row, fields):
 
 def metadata(path):
     try:
-        data = json.loads(path.read_bytes())
-        if not isinstance(data, dict):
-            raise ValueError
+        data = parse_voice_metadata(path.read_bytes())
     except FileNotFoundError:
         return {"status": "missing" if path.parent.is_dir() else "cache-absent", "actions": {}}
     except (ValueError, OSError):
         return {"status": "invalid", "actions": {}}
+    return voice_actions(data)
+
+
+def voice_actions(data):
     actions = {v["key"]: pick(v, "cue own") for v in voice_records(data)}
     primary = bool(actions)
     for key, value in data.items():
-        if isinstance(value, dict) and isinstance(value.get("cue2"), str) and value["cue2"]:
-            actions.setdefault(key, {})["cue2"] = value["cue2"]
+        if "cue2" in value:
+            actions.setdefault(key, pick(value, "own"))["cue2"] = value["cue2"]
     return {"status": "cue" if primary else "cue2-only" if actions else "no-cues", "actions": actions}
+
+
+def audit_pairs(report):
+    return list(dict.fromkeys(
+        (str(row["shipId"]), str(row["skinId"])) for row in report["skins"]
+        if row["classification"] == "no-confirmed-voice-source" or "unverified" in row["classification"]
+    ))
+
+
+def voice_metadata(skin_id, *, refresh=False, root=ROOT):
+    result = lookup_metadata(skin_id, refresh=refresh, library=root / "assets/jp-library")
+    if "data" in result:
+        result["jpVoice"] = voice_actions(result["data"])
+    return result
+
+
+def recovery_candidates(items, audit):
+    """Group exact JP references, without assigning a stream or assuming catalog eligibility."""
+    candidates = {}
+    for row in items:
+        for action, value in row.get("jpVoice", {}).get("actions", {}).items():
+            for field in ("cue", "cue2"):
+                if field in value:
+                    entry = candidates.setdefault(value[field], {"references": [], "auditFiles": []})
+                    entry["references"].append(dict(shipId=row["shipId"], skinId=row["skinId"],
+                                                    action=action, field=field))
+    for skin in audit["skins"]:
+        for route in skin.get("staticFallback", {}).get("actions", []):
+            cue = route.get("cue")
+            path = route.get("path")
+            if cue not in candidates or route.get("fileStatus") != "present":
+                continue
+            files = candidates[cue]["auditFiles"]
+            stem = f"assets/static-skins/audio/{cue}"
+            if path in (stem + ".ogg", stem + ".wav") and path not in files:
+                files.append(path)
+    return candidates
+
+
+def metadata_batch(ids=None, *, audit=None, refresh=False, root=ROOT):
+    if isinstance(ids, str):
+        ids = [ids]
+    if (ids is None) == (audit is None):
+        raise ValueError("Supply either ids or audit")
+    pairs = audit_pairs(audit) if audit is not None else [(None, str(sid)) for sid in ids]
+    unique = dict.fromkeys(validate_skin_id(sid) for _, sid in pairs)
+    spine = {(str(row["shipId"]), str(row["skinId"])) for row in (audit or {}).get("skins", [])
+             if row["classification"] == "spine-package-no-cubism-index-static-unverified"}
+
+    def fetch(sid):
+        result = voice_metadata(sid, refresh=refresh, root=root)
+        result.pop("data", None)  # Keep raw text in the cache only.
+        return result
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = dict(zip(unique, pool.map(fetch, unique)))
+    items = []
+    for ship, sid in dict.fromkeys(pairs):
+        row = dict(results[sid], shipId=ship)
+        actions = row.get("jpVoice", {}).get("actions", {})
+        row["primary"] = sum("cue" in v for v in actions.values())
+        row["alternate"] = sum("cue2" in v for v in actions.values())
+        row["needsStaticRegistration"] = (ship, sid) in spine if audit is not None else None
+        row["next"] = ("resolve-lookup" if row["status"] not in ("cached", "fetched") else
+                       "verify-exact-cues" if actions else "check-metadata-source")
+        items.append(row)
+    summary = dict(identities=len(items), uniqueIds=len(unique),
+                   cacheBefore=sum(r["cacheBefore"] == "valid" for r in results.values()),
+                   cacheAfter=sum(r["cacheAfter"] == "valid" for r in results.values()),
+                   statuses=Counter(r["status"] for r in items),
+                   coverage=Counter(r.get("jpVoice", {}).get("status", "unknown") for r in items),
+                   primary=sum(r["primary"] for r in items), alternate=sum(r["alternate"] for r in items),
+                   spineOnly=sum(bool(r["needsStaticRegistration"]) for r in items))
+    report = dict(summary=summary, items=items)
+    if audit is not None:
+        candidates = recovery_candidates(items, audit)
+        report["candidates"] = candidates
+        summary.update(uniqueCues=len(candidates),
+                       withAuditFile=sum(bool(entry["auditFiles"]) for entry in candidates.values()))
+    return report
 
 
 def diagnose(item):
@@ -72,8 +156,7 @@ def diagnose(item):
 def inspect(ids, root=ROOT):
     items = {}
     for sid in ids:
-        if not re.fullmatch("[0-9]+", sid):
-            raise ValueError("Expected decimal skinId")
+        sid = validate_skin_id(sid)
         items[sid] = dict(skinId=sid, matches=[], viewer=[], static=[],
                           jpVoice=metadata(root / f"assets/jp-library/voices/{sid}.json"))
     sources = {}
@@ -161,17 +244,31 @@ def inspect(ids, root=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["inspect"])
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--skin-id", nargs="+")
-    group.add_argument("--audit", type=Path, help="Select gaps from a voice-routing audit JSON")
-    parser.add_argument("--json", action="store_true")
+    commands = parser.add_subparsers(dest="command", required=True)
+    offline = commands.add_parser("inspect")
+    voice = commands.add_parser("voice").add_subparsers(required=True).add_parser("metadata")
+    voice.add_argument("--refresh", action="store_true")
+    for command in (offline, voice):
+        group = command.add_mutually_exclusive_group(required=True)
+        group.add_argument("--skin-id", nargs="+")
+        group.add_argument("--audit", type=Path, help="Select gaps from a voice-routing audit JSON")
+        command.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    ids = args.skin_id
-    if args.audit:
-        report = json.loads(args.audit.read_bytes())
-        ids = [r["skinId"] for r in report["skins"] if r["classification"] == "no-confirmed-voice-source"
-               or "unverified" in r["classification"]]
+    report = json.loads(args.audit.read_bytes()) if args.audit else None
+    if args.command == "voice":
+        try:
+            result = metadata_batch(args.skin_id, audit=report, refresh=args.refresh)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if args.json:
+            print(json.dumps(result))
+        else:
+            for row in result["items"]:
+                print(row["shipId"] or "-", row["skinId"], row["status"],
+                      row.get("jpVoice", {}).get("status", "-"), row["primary"], row["alternate"], row["url"])
+            print(json.dumps(result["summary"]))
+        return
+    ids = args.skin_id if report is None else [sid for _, sid in audit_pairs(report)]
     if not (ROOT / "dist/viewer/viewer/audio.js").exists() or not (ROOT / "dist/domain/index.js").exists():
         parser.error("Run npm run build first")
     result = inspect(ids)

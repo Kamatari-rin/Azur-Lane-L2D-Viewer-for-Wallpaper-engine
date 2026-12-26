@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Найти Skin в JP и Viewer | Готово | [inspect](#inspect) | Только чтение |
 | Проверить голос JP | Готово | [Маршрут](#voice) | inspect читает, пакетный audit пишет отчёты |
+| Получить JP voice metadata | Готово | [По skinId или аудиту](#metadata) | Кеш, при промахе сеть и атомарная запись JSON |
 | Восстановить звук | Частично | [Точный cue](#recover) | Пакетно, ADB или локальные копии, запись WAV и каталога |
 | Получить Dock portrait | Частично | [shipyardicon](#dock) | Кеш, сеть или извлечение из копии |
 | Установить переданный аватар | Частично | [Ручная установка](#avatar) | Изменение локального PNG и записи Skin |
@@ -37,11 +38,55 @@ python tools/skin_ops.py inspect --audit reports/voice-routing-audit.json --json
 
 `staticFallback` и classification сохраняют [оценку аудита](ALR096_VOICE_ROUTING_AUDIT.md) по own и cue. Она может считать общий cue наследуемым, когда Viewer выбрал запись самого Skin. Для фактически выбранной строки используйте effective.sourceSkinId. См. [404071](ALR095_40407_VOICE_REGRESSION.md).
 
+Проверка effective подаёт действие непосредственно в обработчик с тестовым контекстом. Она не воспроизводит загрузку конкретного режима, выбор объединённого Skin, события анимации, состояние интерфейса и декодирование. Фактический вызов действия в нужном режиме проверяйте отдельно.
+
+## Metadata
+
+При пустых voices сначала проверьте точные действия JP. Для списка ID достаточно Python. Для аудита нужна сборка из начала справочника.
+
+```powershell
+python tools/skin_ops.py voice metadata --skin-id 404071
+python tools/skin_ops.py voice metadata --skin-id 404071 9704040 --json
+npm run audit:voice-routing
+python tools/skin_ops.py voice metadata --audit reports/voice-routing-audit.json --json | Set-Content -Encoding ascii reports/skin-ops-alr099.json
+python tools/skin_ops.py inspect --audit reports/voice-routing-audit.json --json | Set-Content -Encoding ascii reports/skin-ops-inspect.json
+```
+
+```python
+import json
+from pathlib import Path
+from tools.skin_ops import voice_metadata, metadata_batch
+
+one = voice_metadata("404071")
+batch = metadata_batch(["404071", "9704040"])
+audit = json.loads(Path("reports/voice-routing-audit.json").read_bytes())
+gaps = metadata_batch(audit=audit)
+```
+
+[API](../tools/skin_ops.py) принимает десятичные ID, необязательный root (Path корня Viewer) и refresh=True (CLI `--refresh`). Одиночный вызов возвращает исходный объект data при наличии ответа, включая text, own и служебные поля. В пакетном JSON смотрите summary, items и для аудита candidates. Кеш считается по уникальным skinId, статусы и действия аудита — по уникальным парам shipId/skinId. У прямого запроса shipId пуст. Один lookup на skinId за запуск, до четырёх параллельно.
+
+[ALR-065](../alr065_prepare_jp.py) сначала проверяет `assets/jp-library/voices/<skinId>.json`. При отсутствии, неверной структуре или refresh запрашивает только `https://data.nagami.moe/voices/JP/<skinId>.json` (2 МиБ, таймаут сокета 30 с, до трёх попыток, пауза до 30 с). Валидный JSON сохраняется атомарно. Ошибки и пустой refresh сохраняют прежний валидный кеш. Пустой валидный ответ при первом запросе кешируется. Для повторной проверки используйте refresh. HTTP 404 не кешируется. Каталоги и аудио не изменяются.
+
+* status отражает результат обращения — cached, fetched, not-found (HTTP 404 только у этого источника), http-error, network-error, malformed или io-error. Проверяйте статусы отдельных строк даже при успешном завершении пакетной команды. При ошибке refresh смотрите cacheAfter и повторите offline inspect.
+* jpVoice.status различает cue, cue2-only и no-cues. В actions остаются только явные безопасные cue и cue2 с own при его наличии. primary и alternate считаются отдельно, одно действие может иметь оба поля. Отсутствие own не устанавливает наследование.
+* candidates группирует ссылки на действия по точному cue. auditFiles содержит только отмеченные present в снимке Static пути с совпадающими cue и именем файла. Проверьте их повторно перед использованием. Пустой список не исключает других локальных копий. needsStaticRegistration выделяет группу Spine-only из аудита. Этот отчёт нельзя напрямую передавать восстановлению ALR-097, которому нужны записи каталога.
+
+### Срез ALR-099 после PR #56
+
+Из 98 пар кеш вырос с 0 до 88 ID. Повторный запуск дал 88 попаданий и те же 10 HTTP 404. Offline inspect увидел все 88. Всего 2 636 действий с первичным cue, 1 992 уникальных cue, явных cue2 нет.
+
+| Группа | Результат | Следующая проверка |
+|---|---|---|
+| 84 импорта изображений и 3 восстановления ALR-073 | Все 87 получили 2 606 действий, 1 962 уникальных cue без совпадений auditFiles | Сверить точные имена с доступными банками и проверить own перед подготовкой записей |
+| 11 Spine-only | У одного Skin все 30 cue совпали с файлами аудита, у десяти источник вернул 404 | Проверить регистрацию и повторное использование для первого. Для остальных нужен подтверждённый источник действий |
+
+Маршруты не устанавливались. Подробные пары, действия и пути остаются в локальных reports.
+
 ## Recover
 
 1. Обновите аудит. Если отсутствует сам файл для известных пропущенных cue, проверьте весь набор [indexed_missing_cues](../tools/recover_local_voice_gaps.py). [ALR-097](ALR097_VOICE_GAP_TRIAGE_AND_RECOVERY.md) обрабатывает набор целиком. Для уже работающего MuMu с доступным ADB команда `python tools/recover_local_voice_gaps.py --adb-path <adb> --serial <serial> --vgmstream <cli>` читает банки, сверяет hashes-cv и точное имя потока, пишет проверенные WAV, Static и локальный manifest. Повторите аудит и inspect.
 2. Для подготовленных копий в assets/alr067 см. [recover_voices](../alr067_recover_missing.py) и [ALR-067](ALR067_MUMU_MISSING_MEDIA_RECOVERY.md). Передайте Skin, JP metadata и resolver проверенного банка. Сначала cue, затем явный cue2 того же действия при совпадении текста. Специальный 9704040 допускает 27 записей только с cue2. Функция меняет запись в памяти, публикация отдельная. Не назначайте поток по номеру или сходству имени.
-3. При пустых voices без маршрута сначала проверьте кеш. [ALR-065](ALR065_JP_LIBRARY.md) metadata при промахе скачивает JP JSON и пишет кеш. load_source также сетевой. Эти функции не вызываются inspect. Без подтверждённых действий автоматического назначения нет.
+3. При пустых voices без маршрута используйте [Metadata](#metadata). Пакетная подготовка [ALR-065](ALR065_JP_LIBRARY.md) дополнительно вызывает сетевой load_source. Inspect работает локально. Без подтверждённых действий автоматического назначения нет.
 
 ## Dock
 
