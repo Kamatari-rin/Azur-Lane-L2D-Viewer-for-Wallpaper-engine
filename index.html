@@ -36,11 +36,21 @@
         <div class="dock-shell">
             <h1 class="dock-title">Dock</h1>
             <p class="dock-subtitle" id="dockSummary">Loading local JP Live2D ships...</p>
-            <div id="dockDensityControls" class="dock-density-controls" role="group" aria-label="Dock card density">
-                <button class="dock-density-button" type="button" data-dock-density="large" aria-pressed="false">Large</button>
-                <button class="dock-density-button" type="button" data-dock-density="medium" aria-pressed="false">Medium</button>
-                <button class="dock-density-button" type="button" data-dock-density="compact" aria-pressed="false">Compact</button>
+            <div class="dock-toolbar">
+                <div class="dock-search" role="search" aria-label="Dock">
+                    <input id="dockSearch" type="search" placeholder="Ship name, Ship ID or Skin ID"
+                           aria-label="Japanese or English ship name, Ship ID or Skin ID" aria-controls="dockGrid"
+                           autocomplete="off" spellcheck="false" disabled>
+                    <button id="dockSearchClear" type="button" aria-label="Clear search" disabled>&times;</button>
+                    <output id="dockMatchCount" for="dockSearch" aria-label="Ships found" aria-live="polite"></output>
+                </div>
+                <div id="dockDensityControls" class="dock-density-controls" role="group" aria-label="Dock card density">
+                    <button class="dock-density-button" type="button" data-dock-density="large" aria-pressed="false">Large</button>
+                    <button class="dock-density-button" type="button" data-dock-density="medium" aria-pressed="false">Medium</button>
+                    <button class="dock-density-button" type="button" data-dock-density="compact" aria-pressed="false">Compact</button>
+                </div>
             </div>
+            <p id="dockNoResults" hidden>No ships found. Try another name or an exact ID.</p>
             <div id="dockGrid" class="dock-grid"></div>
         </div>
     </section>
