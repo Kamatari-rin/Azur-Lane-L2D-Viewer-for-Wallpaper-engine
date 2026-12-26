@@ -44,6 +44,45 @@ async function smokeRecoveredSkin(page, shipId, skinId, mode) {
     return { skinId, mode, path, ...audio };
 }
 
+async function smokeDockPortraits(page) {
+    return page.evaluate(async () => {
+        const viewer = window.viewerInstance;
+        const card = id => document.querySelector('#dockGrid .dock-card[data-ship-id="' + id + '"]');
+        const image = id => card(id).querySelector('.dock-card-portrait');
+        async function check(id, skinId) {
+            const img = image(id);
+            img.loading = 'eager';
+            await img.decode();
+            const row = viewer.unifiedSkinsForShip(id).find(s => s.skinId === skinId);
+            if (img.dataset.skinId !== skinId || img.dataset.shipId !== id ||
+                !row?.dockPortraitAvailable || !viewer.isCompactPortraitPath(row.dockPortraitPath) ||
+                !img.currentSrc.endsWith(row.dockPortraitPath) || img.naturalWidth !== 216 || img.naturalHeight !== 288) {
+                throw new Error('Unexpected Dock portrait ' + skinId);
+            }
+            return img.dataset.skinId;
+        }
+        const initial = await check('10156', '101560');
+        const spine = await check('900351', '900351');
+        const missing = image('900001');
+        if (missing.hasAttribute('src') || missing.parentElement.dataset.portraitUnavailable !== 'true') {
+            throw new Error('Expected compact portrait placeholder');
+        }
+        localStorage.setItem('viewerDefaultSkin_10156', '101560');
+        if (!viewer.setDockPortraitSkin('10156', '101561')) throw new Error('Preference rejected');
+        await viewer.buildDockCatalog();
+        const favorite = await check('10156', '101561');
+        const invalid = [...document.querySelectorAll('#dockGrid .dock-card-portrait[src]')]
+            .some(img => !viewer.isCompactPortraitPath(img.getAttribute('src').replace(/^\.\//, '')));
+        card('10156').click();
+        if (invalid || viewer.currentViewerShipId !== '10156' || viewer.currentUnifiedSkinId !== '101560' ||
+                localStorage.getItem('dockPortrait_10156') !== favorite ||
+                localStorage.getItem('viewerDefaultSkin_10156') !== initial) {
+            throw new Error('Dock selection or compact path regression');
+        }
+        return { initial, spine, favorite, placeholder: '900001', openedShip: viewer.currentViewerShipId };
+    });
+}
+
 async function main() {
     const executablePath = process.env.EDGE_EXECUTABLE || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
     const target = process.argv[2] || pathToFileURL(path.resolve('index.html')).href;
@@ -80,6 +119,7 @@ async function main() {
             }));
             throw new Error(`Dock startup timed out: ${JSON.stringify({ state, pageErrors, resourceErrors, failedRequests, catalogResponses, error: error.message })}`);
         }
+        const portraits = process.env.ALR101_SMOKE === '1' ? await smokeDockPortraits(page) : null;
         const workflow = await page.evaluate(async () => {
             const viewer = window.viewerInstance;
             const generationBeforeRace = viewer.viewerGeneration;
@@ -265,7 +305,7 @@ async function main() {
             recoveredVoicePlayback.currentTime <= 0 || recoveredVoicePlayback.paused || recoveredVoicePlayback.audioErrorCode !== null))) {
             throw new Error(`Voice smoke failed: ${JSON.stringify({ voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses })}`);
         }
-        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, recovery, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
+        console.log(JSON.stringify({ originClass: target.startsWith('file:') ? 'file' : 'loopback', ...result, workflow, dualForm, recovery, portraits, voicePrepared, voicePlayback, targetVoicePrepared, targetVoicePlayback, recoveredVoicePrepared, recoveredVoicePlayback, targetVoiceResponses, pageErrors, resourceErrors }));
     } finally {
         await browser.close();
     }

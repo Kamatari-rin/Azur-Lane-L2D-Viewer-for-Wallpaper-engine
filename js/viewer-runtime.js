@@ -1040,15 +1040,19 @@
       },
       collectDockPortraitDiagnostics(grouped, fullCatalog = []) {
         const missing = [];
-        for (const [shipId2, rows] of grouped || []) {
+        const projected = new Map(grouped);
+        for (const [shipId2, skins] of this.unifiedSkinCache || []) {
+          if (skins.length) projected.set(shipId2, skins);
+        }
+        for (const [shipId2, rows] of projected) {
           for (const row of rows) {
-            const paths = this.compactPortraitCandidates(shipId2, [row], null);
+            const paths = this.compactPortraitPathsForSkin(row);
             if (!paths.length) missing.push({ shipId: String(shipId2), skinId: String(row.skinId), displayName: row.displayName });
           }
         }
         for (const row of fullCatalog || []) {
           const shipId2 = String(row.shipId);
-          if (!grouped?.has(shipId2) && !this.compactPortraitCandidates(shipId2, [], row.portraitPath).length) {
+          if (!projected.has(shipId2) && !this.compactPortraitCandidates(shipId2, [], row.portraitPath).length) {
             missing.push({ shipId: shipId2, skinId: null, displayName: row.displayName || this.fullDockNames?.[shipId2] || shipId2 });
           }
         }

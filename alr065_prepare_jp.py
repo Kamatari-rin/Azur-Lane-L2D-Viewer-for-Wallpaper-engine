@@ -151,25 +151,36 @@ def fetch(job):
                     return source, hashlib.sha256(data).hexdigest()
         except OSError:
             continue
+    data, status = fetch_media(role, url)
+    if data:
+        try:
+            nagami.atomic_write(dest, data)
+        except OSError as exc:
+            return str(exc), None
+        return status, hashlib.sha256(data).hexdigest()
+    return status, None
+
+
+def fetch_media(role, url):
+    limit, validate = MEDIA[role]
     try:
         data = download(url, limit)
         if validate(data):
-            nagami.atomic_write(dest, data)
-            return "nagami", hashlib.sha256(data).hexdigest()
+            return data, "nagami"
     except (OSError, ValueError, HTTPException) as exc:
-        return str(exc), None
-    return "invalid media", None
+        return None, str(exc)
+    return None, "invalid media"
 
 
-def jobs_for(skin, dock, mumu):
+def jobs_for(skin, dock, mumu, *, root=None):
     painting = skin["painting"]
-    old = OUT / "media" / painting
+    old = (root / "assets/jp-library" if root else OUT) / "media" / painting
     for role, field, legacy in (("painting", "image", "image.png"),
                                 ("shipyardicon", "dockPortrait", "portrait.png")):
         url = skin[field + "Source"]
         candidates = [("legacy", old / legacy)]
         if role == "shipyardicon" and dock.get("portraitSource") == url and dock.get("portraitPath"):
-            candidates.append(("dock", nagami.ROOT / dock["portraitPath"]))
+            candidates.append(("dock", (root or nagami.ROOT) / dock["portraitPath"]))
         if mumu:
             candidates.append(("mumu", mumu / role / f"{painting}.png"))
         yield role, skin[field + "Path"], url, candidates

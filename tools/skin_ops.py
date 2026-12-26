@@ -1,4 +1,4 @@
-"""Offline inspect, JP voice metadata and plan/apply recovery (build Viewer first)."""
+"""Offline inspect, JP voice and compact portrait operations (build Viewer first)."""
 import argparse
 import csv
 import json
@@ -155,12 +155,12 @@ def diagnose(item):
     return "check JP source coverage before assigning any cue"
 
 
-def inspect(ids, root=ROOT):
+def inspect(ids, root=ROOT, *, identities_only=False):
     items = {}
     for sid in ids:
         sid = validate_skin_id(sid)
         items[sid] = dict(skinId=sid, matches=[], viewer=[], static=[],
-                          jpVoice=metadata(root / f"assets/jp-library/voices/{sid}.json"))
+                          jpVoice=None if identities_only else metadata(root / f"assets/jp-library/voices/{sid}.json"))
     sources = {}
 
     def read(name, default):
@@ -218,6 +218,9 @@ def inspect(ids, root=ROOT):
             voices = [pick(v, "key cue cue2 cueField available audioPath own") for v in skin.get("voices", [])]
             items[str(skin["skinId"])]["static"].append(dict(shipId=ship["shipId"], voices=voices))
 
+    if identities_only:
+        return items
+
     # Full Dock painting is ship-level. Only use exact Skin keys for bundle lookup.
     for item in items.values():
         item["resources"] = {}
@@ -261,7 +264,7 @@ def voice_recover(ids=None, *, audit=None, ship_id=None, root=ROOT, apply=False,
     with recovery.transactions.ProcessLock(assets / "alr-static-import.lock") if apply else nullcontext():
         receipt = root / recovery.CACHE / "receipt.json"
         if apply:
-            if any(assets.glob("*.json.pending")):
+            if any(assets.glob("*.json.pending")) or (assets / "alr101-portraits/receipt.json.pending").exists():
                 raise RuntimeError("pending Static transaction")
             recovery.transactions.recover_pending_transaction(receipt, path)
         before = recovery.sha(path.read_bytes())
@@ -279,9 +282,43 @@ def voice_recover(ids=None, *, audit=None, ship_id=None, root=ROOT, apply=False,
                             cli=cli, online=online)
 
 
+def portrait_extract(ids=None, *, audit=None, all_skins=False, **options):
+    from tools.skin_portraits import run
+    if sum((ids is not None, audit is not None, all_skins)) != 1:
+        raise ValueError("Select IDs, a resource audit or all_skins=True")
+    return run(inspect=inspect, ids=ids, audit=audit, **options)
+
+
+def portrait_install(ids, files, *, provenance, **options):
+    from tools.skin_portraits import run
+    if files is None:
+        raise ValueError("portrait file required")
+    return run(inspect=inspect, ids=ids, files=files, provenance=provenance, **options)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    portraits = commands.add_parser("portrait").add_subparsers(dest="operation", required=True)
+    extract = portraits.add_parser("extract")
+    selected = extract.add_mutually_exclusive_group(required=True)
+    selected.add_argument("--skin-id", nargs="+")
+    selected.add_argument("--audit", type=Path)
+    selected.add_argument("--all", action="store_true")
+    extract.add_argument("--online", action="store_true")
+    extract.add_argument("--adb-path")
+    extract.add_argument("--serial")
+    install = portraits.add_parser("install")
+    install.add_argument("--skin-id", nargs="+", required=True)
+    install.add_argument("--file", type=Path, nargs="+", required=True)
+    install.add_argument("--provenance", required=True)
+    for command in (extract, install):
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument("--plan", action="store_true", help="Read-only (default)")
+        mode.add_argument("--apply", action="store_true")
+        command.add_argument("--ship-id")
+        command.add_argument("--expected-hash")
+        command.add_argument("--json", action="store_true")
     offline = commands.add_parser("inspect")
     operations = commands.add_parser("voice").add_subparsers(dest="operation", required=True)
     voice = operations.add_parser("metadata")
@@ -302,7 +339,22 @@ def main():
         group.add_argument("--audit", type=Path, help="Select gaps from a voice-routing audit JSON")
         command.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    report = json.loads(args.audit.read_bytes()) if args.audit else None
+    report = json.loads(args.audit.read_bytes()) if getattr(args, "audit", None) else None
+    if args.command == "portrait":
+        options = dict(ship_id=args.ship_id, apply=args.apply, expected_hash=args.expected_hash)
+        try:
+            if args.operation == "install":
+                result = portrait_install(args.skin_id, args.file, provenance=args.provenance, **options)
+            else:
+                result = portrait_extract(args.skin_id, audit=report, all_skins=args.all,
+                                          online=args.online, adb=args.adb_path, serial=args.serial, **options)
+        except (ValueError, RuntimeError, OSError) as exc:
+            parser.error(str(exc))
+        if args.apply:
+            from prepare_static_skin_mvp import atomic_write
+            atomic_write(ROOT / "reports/skin-ops-portraits.json", json.dumps(result, indent=2).encode())
+        print(json.dumps(result if args.json else result["summary"]))
+        return
     if args.command == "voice" and args.operation == "recover":
         try:
             result = voice_recover(args.skin_id, audit=report, ship_id=args.ship_id, apply=args.apply,

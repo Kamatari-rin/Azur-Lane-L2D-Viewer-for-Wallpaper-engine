@@ -8,8 +8,8 @@
 | Проверить голос JP | Готово | [Маршрут](#voice) | inspect читает, пакетный audit пишет отчёты |
 | Получить JP voice metadata | Готово | [По skinId или аудиту](#metadata) | Кеш, при промахе сеть и атомарная запись JSON |
 | Восстановить звук | Готово для проверенных cue | [voice recover](#recover) | План локальный. Apply пишет аудио, резервную копию и каталог |
-| Получить Dock portrait | Частично | [shipyardicon](#dock) | Кеш, сеть или извлечение из копии |
-| Установить переданный аватар | Частично | [Ручная установка](#avatar) | Изменение локального PNG и записи Skin |
+| Получить Dock portrait | Готово для точного shipyardicon | [portrait extract](#dock) | План локальный, apply регистрирует PNG. Сеть и ADB по флагам |
+| Установить переданный аватар | Готово для проверенного PNG | [portrait install](#avatar) | Новое имя файла, резервная копия и запись Skin |
 | Получить Static Painting | Готово для поддерживаемых строк | [Импорт](#painting) | Сеть, PNG, каталог, receipt |
 | Найти эмоции | Частично | [paintingface](#face) | Поиск локальный, установки нет |
 | Проверить Spine / Cubism | Готово для локальных индексов | [Модели](#models) | Поиск локальный |
@@ -127,11 +127,46 @@ API также принимает root (Path), ship_id, adb, serial, cli и onli
 
 ## Dock
 
-По painting ищите shipyardicon. [jobs_for и fetch](../alr065_prepare_jp.py) проверяют целевой файл, legacy, Dock с тем же URL, переданный экспорт MuMu, затем сеть Nagami. Результат — assets/static-skins/dock-icons/<painting>.png. Для копии бандла [recover_image](../alr067_recover_missing.py) принимает skin, поле dockPortrait и hashes, сверяет MD5, извлекает UnityPy и обновляет поля в памяти. Проверьте размеры и прозрачность через dock_icon_dimensions. Для Spine сверяйте точную jpSkins mapping по [ALR-073](ALR073_SKIN_GAPS_RECOVERY.md).
+Сначала соберите Viewer. Для бандлов используйте Python с UnityPy 1.25.4. Без --apply обе операции читают локальные файлы и печатают план. --json раскрывает пары, пути, выбранную по умолчанию форму, результат выбора каждого Skin для портрета, источник и причины отказа. Запись вывода в файл выполняет оболочка.
+
+```powershell
+npm run audit:resources
+python tools/skin_ops.py portrait extract --skin-id 101560 101561 --plan
+python tools/skin_ops.py portrait extract --audit reports/resource-audit.json --json
+python tools/skin_ops.py portrait extract --all --json | Set-Content -Encoding ascii reports/skin-ops-portrait-plan.json
+$hash = (Get-Content -Raw reports/skin-ops-portrait-plan.json | ConvertFrom-Json).summary.before
+python tools/skin_ops.py portrait extract --all --apply --expected-hash $hash --adb-path $adb --serial $serial
+npm run audit:resources
+python tools/skin_ops.py portrait extract --all
+```
+
+Для MuMu задайте $adb путём к adb.exe и $serial идентификатором уже запущенного экземпляра JP. Уберите оба флага для автономного запуска. --audit берёт только пары с замечанием dock-portrait из ресурсного аудита. --all проверяет и пропуски регистрации вне аудита. При неоднозначном skinId укажите --ship-id. [CLI и API](../tools/skin_ops.py) сверяют выбор с каталогами на диске.
+
+```python
+from tools.skin_ops import portrait_extract, portrait_install
+
+plan = portrait_extract(["101560", "101561"])
+result = portrait_extract(["101560", "101561"], apply=True, expected_hash=plan["summary"]["before"])
+inventory = portrait_extract(all_skins=True)
+```
+
+Можно передать audit как объект JSON вместо IDs. Параметры root (Path корня Viewer), ship_id, apply и expected_hash общие. Для extract также доступны adb, serial и online.
+
+1. [Поиск](../tools/skin_portraits.py) сверяет Ship/Skin и painting. Для Spine требуется точное совпадение папки пакета с jpSkins и ключом prefab или painting. См. [ALR-073](ALR073_SKIN_GAPS_RECOVERY.md). При конфликте ключей автоматического выбора нет.
+2. Приоритет имеют действующая регистрация, точный PNG в static-skins/dock-icons, legacy-кеш и компактный Full Dock с тем же URL shipyardicon. Используются [источники ALR-065](../alr065_prepare_jp.py). Только --online вместе с --apply разрешает запрос точного JP PNG Nagami. Затем проверяются локальные копии ALR-067/101 по hashes.csv. С --adb-path и --apply читаются манифест и нужные AssetBundles/shipyardicon. [ALR-067](../alr067_recover_missing.py) проверяет Texture2D и прозрачность после сверки размера и MD5 бандла.
+3. state описывает состояние до применения. ready — корректная регистрация, unregistered — есть PNG, отсутствует флаг, missing — нет пути или файла, invalid — нарушение формата, пути или хеша, unknown — нечитаемый или неподдерживаемый формат. Статусы проверок пакета доступны в runtime. paths — пути Viewer, selected — первый прошедший строгую проверку PNG. projectedId показывает общую форму при объединении. [Проверка проекции](../tools/portrait_routes.cjs) моделирует чистый профиль и каждое предпочтение без чтения пользовательского хранилища.
+4. Apply пишет последний отчёт в reports/skin-ops-portraits.json. Сохраните его перед повтором. Смотрите result (registered, unchanged, blocked), reason и errors. При блокировке других строк проверенные записи могут быть опубликованы. Резервная копия static-<SHA256>.json и журнал находятся под assets/alr101-portraits. Обе операции используют блокировку Static, проверяют дрейф, сохраняют файлы без перезаписи и атомарно публикуют каталог с receipt. При прерывании повторите apply. [Результаты и ограничения ALR-101](ALR101_DOCK_PORTRAIT_RECOVERY.md).
 
 ## Avatar
 
-Готовой команды установки нет. Для существующей Static строки проверьте пару ID и переданный PNG через [dock_icon_dimensions](../prepare_static_skin_mvp.py) (216×288, прозрачность). Сохраните резервную копию. Выберите свободное уникальное имя в assets/static-skins/dock-icons/, запишите PNG, укажите относительный dockPortraitPath, dockPortraitAvailable=true, актуальные dockPortraitWidth, dockPortraitHeight и dockPortraitSha256 в локальном static-skin-catalog.json. Сохраните происхождение отдельно, не приписывайте файлу URL оригинала. После перезагрузки выберите этот Skin для портрета и проверьте Dock. [Viewer](../src/viewer/catalog.ts) выбирает предпочтение, default или первый Skin, затем его компактный portrait и icon.png пакета. Full Dock fallback применяется без выбранного Skin. Полная painting и текстура атласа аватар не заменяют.
+Укажите один файл на каждый ID в том же порядке и подпишите происхождение. Передача PNG означает явный выбор владельца для этой пары. Проверяются размер файла, CRC, полное декодирование и прозрачность через [dock_icon_dimensions](../prepare_static_skin_mvp.py) (216×288 RGBA). Масштабирования нет.
+
+```powershell
+python tools/skin_ops.py portrait install --ship-id 10156 --skin-id 101561 --file .\portrait.png --provenance "owner" --plan
+python tools/skin_ops.py portrait install --skin-id 101560 101561 --file .\first.png .\second.png --provenance "owner" --apply
+```
+
+API — `portrait_install(["101561"], ["portrait.png"], provenance="owner", apply=True)`. Установка переключает ссылку Skin на файл с Ship, Skin и SHA-256 в имени. Прежний файл сохраняется. Обновите страницу и проверьте Dock. [Viewer](../src/viewer/catalog.ts) использует dockPortrait_<shipId>, затем default или первый Skin. viewerDefaultSkin_<shipId> отдельно определяет открываемый Skin. Допустим компактный портрет выбранной формы и её пакетный icon.png. Full Dock fallback применяется без выбранного Skin. Полная painting и текстура атласа исключены.
 
 ## Painting
 

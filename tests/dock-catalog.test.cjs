@@ -437,6 +437,21 @@ test('missing selected DockPortrait does not use Painting or another skin portra
     assert.equal(viewer.getDockPortraitDiagnostics()[0].skinId, '7702');
 });
 
+test('Dock diagnostics reuse cached compact portraits for Spine and Static-only ships', () => {
+    const context = { window: { addEventListener() {}, DockCatalog }, PIXI: { utils: {} } };
+    const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
+    const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
+    const spine = { skinId: '10', folder: 'spine-painting/test' };
+    const portrait = { dockPortraitAvailable: true, dockPortraitPath: 'assets/static-skins/dock-icons/exact.png' };
+    viewer.unifiedSkinCache = new Map([
+        ['1', [{ ...spine, ...portrait }]],
+        ['2', [{ skinId: '20', ...portrait }, { skinId: '21', imagePath: 'assets/static-skins/images/full.png' }]],
+    ]);
+    viewer.unifiedSkinsForShip = () => { throw Error('redundant projection'); };
+    const missing = viewer.collectDockPortraitDiagnostics(new Map([['1', [spine]]]), [{ shipId: '2' }]);
+    assert.deepEqual(Array.from(missing, r => [r.shipId, r.skinId]), [['2', '21']]);
+});
+
 test('delayed Dock portrait failures retain each originating card Ship and Skin', () => {
     const context = { window: { addEventListener() {}, DockCatalog }, localStorage: { getItem: () => null, setItem() {} }, PIXI: { utils: {} } };
     const source = fs.readFileSync(require.resolve('../js/viewer-runtime.js'), 'utf8');
