@@ -112,8 +112,8 @@ test('default skin selects its matching Dock icon and falls back without changin
     assert.equal(resolution.paths[0], 'assets/static-skins/dock-icons/base.png');
     values.set('viewerDefaultSkin_1', '13');
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
-    assert.equal(resolution.skinId, '11');
-    assert.deepEqual(Array.from(resolution.paths), ['assets/static-skins/dock-icons/base.png', 'assets/installed/icon.png']);
+    assert.equal(resolution.skinId, '13');
+    assert.deepEqual(Array.from(resolution.paths), ['assets/static-skins/dock-icons/l2d.png', 'assets/other/icon.png']);
     assert.equal(viewer.setDockPortraitSkin('1', '13'), true);
     resolution = viewer.dockPortraitResolution('1', viewer.dockCatalog, null);
     assert.equal(resolution.skinId, '13');
@@ -816,7 +816,7 @@ test('Dock cards have no nested skin action and open the unified main viewer', a
     assert.equal(shipA.children.length, 1);
     assert.equal(shipA.children[0].children.at(-1).className, 'dock-card-name');
     const portrait = shipA.children[0].children[0];
-    assert.equal(portrait.src, './assets/a/icon.png');
+    assert.equal(portrait.src, './assets/a2/icon.png');
     if (portrait.onerror) portrait.onerror();
     assert.equal(portrait.alt, 'Portrait unavailable');
     assert.equal(shipA.children[0].dataset.portraitUnavailable, 'true');

@@ -258,6 +258,8 @@ export function installAnimationMethods(ViewerClass) {
                 this.app.ticker.add(this._nagamiTicker);
                     }
                 } catch (err) {
+                    // Returning to Dock can dispose the controller during the initial idle trigger.
+                    if (loadSession !== this.modelLoadSession) return;
                     console.error("Fehler beim Laden des Live2D-Modells:", err);
                 }
             },

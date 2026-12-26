@@ -356,6 +356,8 @@ def read_report(path: Path) -> dict[str, Any]:
 
 
 def rebuild_catalogs(items: list[dict[str, Any]]) -> tuple[int, int]:
+    from tools.spine_identities import normalize_models, normalize_dock
+    confirmed = normalize_models([item for item in items if item.get("status") == "ready"])
     existing = json.loads(DOCK_PATH.read_text(encoding="utf-8")) if DOCK_PATH.is_file() else []
     by_key = {(str(item.get("shipId")), str(item.get("skinId"))): item for item in existing}
     packages = []
@@ -383,6 +385,7 @@ def rebuild_catalogs(items: list[dict[str, Any]]) -> tuple[int, int]:
                              "sourceHashes": package["sourceHashes"], "jpSkins": item.get("jpSkins", [])})
     dock = sorted(by_key.values(), key=lambda item: (str(item.get("displayName", "")).casefold(),
                                                       str(item.get("skinId", ""))))
+    normalize_dock(dock, confirmed)
     temporary = DOCK_PATH.with_suffix(".json.part")
     temporary.write_text(json.dumps(dock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, DOCK_PATH)

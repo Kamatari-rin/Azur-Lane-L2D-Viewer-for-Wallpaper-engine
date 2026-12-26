@@ -889,6 +889,7 @@
         const runtimeDomain = createRuntimeRepository(this.staticSkinCatalogSource, this.dockCatalog, this.spineCatalogSource);
         this.domainRepository = runtimeDomain.repository;
         this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
+        this.shipAliases = new Map(this.dockCatalog.filter((row) => row.legacyShipId).map((row) => [String(row.shipId), row]));
         this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog);
         this.unifiedSkinCache = /* @__PURE__ */ new Map();
         this.fullDockCatalog = fullCatalog;
@@ -1088,11 +1089,7 @@
       dockPortraitResolution(shipId2, installedSkins, fallbackPath) {
         const id = String(shipId2);
         const skins = this.unifiedSkinsForShip(id);
-        const portraitPreference = localStorage.getItem("dockPortrait_" + id);
-        const bySkinPreference = (preference) => skins.find(
-          (skin) => String(skin.skinId) === String(preference) || skin.sourceSkinIds?.some((sourceId) => String(sourceId) === String(preference))
-        );
-        const preferred = bySkinPreference(portraitPreference);
+        const preferred = this.preferredSkin(id, skins);
         const selected = preferred || skins.find((skin) => skin.isDefault) || skins[0];
         const paths = this.compactPortraitPathsForSkin(selected);
         if (!selected && this.isCompactPortraitPath(fallbackPath)) paths.push(fallbackPath);
@@ -1130,11 +1127,53 @@
       getDockPortraitDiagnostics() {
         return [...this.dockPortraitDiagnostics || []];
       },
+      preferredSkin(id, skins) {
+        const resolve = (value) => value && skins.find((skin) => skin.skinId === value || skin.sourceSkinIds?.includes(value));
+        const viewerKey = "viewerDefaultSkin_" + id;
+        const portraitKey = "dockPortrait_" + id;
+        const saved = localStorage.getItem(viewerKey);
+        const portrait = localStorage.getItem(portraitKey);
+        let preferred = resolve(saved) || resolve(portrait);
+        const alias = this.shipAliases?.get(String(id));
+        if (alias && resolve(alias.skinId)) {
+          const old = alias.legacyShipId;
+          const marker = "migratedShip_" + old;
+          if (!localStorage.getItem(marker)) {
+            const animation = "spineAnimationEnabled_";
+            const enabled = localStorage.getItem(animation + old);
+            if (enabled != null && localStorage.getItem(animation + alias.skinId) == null)
+              localStorage.setItem(animation + alias.skinId, enabled);
+            if (!preferred && (localStorage.getItem("viewerDefaultSkin_" + old) === old || localStorage.getItem("dockPortrait_" + old) === old)) {
+              preferred = resolve(alias.skinId);
+              localStorage.setItem(viewerKey, preferred.skinId);
+              localStorage.setItem(portraitKey, preferred.skinId);
+            }
+            localStorage.setItem(marker, "1");
+          }
+        }
+        return preferred;
+      },
       setDockPortraitSkin(shipId2, skinId2) {
         const id = String(shipId2);
-        const skin = this.domainRepository?.getSkin({ shipId: id, skinId: String(skinId2) });
-        if (!skin) return false;
-        localStorage.setItem("dockPortrait_" + id, String(skin.skinId));
+        const skin = this.unifiedSkinsForShip(id).find((row) => row.skinId === String(skinId2) || row.sourceSkinIds?.includes(String(skinId2)));
+        if (skinId2 !== null && !skin) return false;
+        for (const prefix of ["viewerDefaultSkin_", "dockPortrait_"]) {
+          if (skin) localStorage.setItem(prefix + id, skin.skinId);
+          else localStorage.removeItem(prefix + id);
+        }
+        const old = globalThis.document?.querySelector?.('#dockGrid .dock-card-portrait[data-ship-id="' + id + '"]');
+        if (old?.parentElement) {
+          const visual = old.parentElement;
+          const portrait = this.dockPortraitResolution(id);
+          const image = old.cloneNode(false);
+          old.onerror = null;
+          image.removeAttribute("src");
+          image.dataset.skinId = portrait.skinId || "";
+          image.dataset.displayName = portrait.displayName;
+          delete visual.dataset.portraitUnavailable;
+          old.replaceWith(image);
+          this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
+        }
         return true;
       },
       setDockPortraitImage(image, visual, paths, displayName) {
@@ -1239,6 +1278,7 @@
         if (!list) return;
         list.replaceChildren();
         const activeId = String(this.currentUnifiedSkinId || "");
+        const preferred = this.preferredSkin(shipId2, skins);
         for (const skin of skins) {
           const row = document.createElement("div");
           row.className = "viewer-skin-row";
@@ -1261,14 +1301,13 @@
           const setDefault = document.createElement("button");
           setDefault.type = "button";
           setDefault.className = "viewer-skin-default";
-          const savedDefault = localStorage.getItem("viewerDefaultSkin_" + shipId2);
-          const isDefault = savedDefault === skin.skinId || skin.sourceSkinIds?.includes(savedDefault);
+          const isDefault = preferred?.skinId === skin.skinId;
           setDefault.setAttribute("aria-pressed", String(isDefault));
           setDefault.textContent = isDefault ? "\u2605" : "\u2606";
-          setDefault.title = "Use as default for this ship \xB7 " + skin.displayName;
+          setDefault.title = (isDefault ? "Reset to original skin" : "Use for Viewer and Dock") + " \xB7 " + skin.displayName;
           setDefault.setAttribute("aria-label", setDefault.title);
           setDefault.addEventListener("click", () => {
-            localStorage.setItem("viewerDefaultSkin_" + shipId2, skin.skinId);
+            this.setDockPortraitSkin(shipId2, isDefault ? null : skin.skinId);
             this.populateShipSkinSelect(shipId2);
             list.querySelector?.('[aria-pressed="true"]')?.focus();
           });
@@ -1286,6 +1325,7 @@
           this.domainInputDiagnostics = runtimeDomain.inputDiagnostics;
         }
         if (!this.repositoryDockRows) {
+          this.shipAliases = new Map(this.dockCatalog.filter((row) => row.legacyShipId).map((row) => [String(row.shipId), row]));
           this.repositoryDockRows = repositoryDockGroups(this.domainRepository, this.dockCatalog || []);
         }
         const domainSkins = this.domainRepository?.listSkins(id) || [];
@@ -1519,8 +1559,7 @@
         const ids = this.qaShipIds();
         this.qaShipIndex = Math.max(0, ids.indexOf(id));
         const skins = this.unifiedSkinsForShip(id);
-        const saved = localStorage.getItem("viewerDefaultSkin_" + id);
-        const skin = skins.find((item) => item.skinId === saved) || skins.find((item) => item.isDefault) || skins[0];
+        const skin = this.preferredSkin(id, skins) || skins.find((item) => item.isDefault) || skins[0];
         if (skin) this.selectUnifiedSkin(id, skin.skinId);
         else this.loadDockPortraitFallback(id);
         this.updateQaControls();
@@ -1662,8 +1701,7 @@
       openDockShip(shipId2) {
         const id = String(shipId2);
         const skins = this.unifiedSkinsForShip(id);
-        const saved = localStorage.getItem("viewerDefaultSkin_" + id);
-        const skin = skins.find((item) => item.skinId === saved || item.sourceSkinIds?.includes(saved)) || skins.find((item) => item.isDefault) || skins[0];
+        const skin = this.preferredSkin(id, skins) || skins.find((item) => item.isDefault) || skins[0];
         if (skin) {
           this.selectUnifiedSkin(id, skin.skinId);
           return;
@@ -2161,7 +2199,7 @@
         if (back) back.hidden = true;
         this.updateRarityBadge(null);
         this.updateQaControls();
-        this.buildDockCatalog();
+        if (!document.getElementById("dockGrid")?.childElementCount) this.buildDockCatalog();
       },
       updateRarityBadge(shipId2) {
         const badge = document.getElementById("shipRarityBadge");
@@ -3003,6 +3041,7 @@
             this.app.ticker.add(this._nagamiTicker);
           }
         } catch (err) {
+          if (loadSession !== this.modelLoadSession) return;
           console.error("Fehler beim Laden des Live2D-Modells:", err);
         }
       },
