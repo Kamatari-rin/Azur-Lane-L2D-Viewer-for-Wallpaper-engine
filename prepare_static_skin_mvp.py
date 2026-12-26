@@ -200,12 +200,16 @@ def skin_record(row: dict) -> dict:
     }
 
 
+def valid_voice_cue(cue):
+    return isinstance(cue, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", cue))
+
+
 def voice_records(metadata):
     for voice_key, value in metadata.items() if isinstance(metadata, dict) else []:
         if not isinstance(value, dict) or not isinstance(value.get("cue"), str):
             continue
         cue = value["cue"]
-        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", cue):
+        if not valid_voice_cue(cue):
             continue
         audio_rel = f"assets/static-skins/audio/{cue}.ogg"
         audio_url = f"{ASSET_BASE}/JP/voicelines/{cue}.ogg"

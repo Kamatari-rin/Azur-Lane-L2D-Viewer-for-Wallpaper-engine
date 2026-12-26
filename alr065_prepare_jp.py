@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 import time
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
@@ -36,37 +37,99 @@ def download(url, limit):
         except HTTPError as exc:
             if attempt == 2 or (exc.code not in (408, 429) and exc.code < 500):
                 raise
-            retry = exc.headers.get("Retry-After")
+            retry = (exc.headers or {}).get("Retry-After")
             if retry:
                 try:
                     seconds = int(retry) if retry.isdigit() else parsedate_to_datetime(retry).timestamp() - time.time()
                     delay = max(delay, seconds)
-                except (ValueError, OverflowError):
+                except (TypeError, ValueError, OverflowError):
                     pass
         except (OSError, HTTPException):
             if attempt == 2:
                 raise
-        print(f"Retry {attempt + 1} in {delay:.1f}s {url}", flush=True)
+        delay = min(delay, 30)
+        print(f"Retry {attempt + 1} in {delay:.1f}s {url}", file=sys.stderr, flush=True)
         time.sleep(delay)
 
 
-def metadata(skin_id):
-    path = OUT / "voices" / f"{skin_id}.json"
+def validate_skin_id(skin_id):
+    if not re.fullmatch("[0-9]+", str(skin_id)):
+        raise ValueError("Expected decimal skinId")
+    return str(skin_id)
+
+
+def parse_voice_metadata(raw):
+    def unique_fields(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise ValueError("Duplicate JP metadata field")
+        return row
+
     try:
-        cached = json.loads(path.read_bytes())
-        if isinstance(cached, dict):
-            return cached, "cached"
-    except (OSError, ValueError):
+        data = json.loads(raw, object_pairs_hook=unique_fields)
+    except RecursionError as exc:
+        raise ValueError("Excessive metadata nesting") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JP voice object")
+    for action, row in data.items():
+        if not action.strip() or not isinstance(row, dict):
+            raise ValueError("Invalid voice entry")
+        if action == "_cv" and ("cue" in row or "cue2" in row):
+            raise ValueError("Unexpected cue in voice header")
+        if action != "_cv" and not any(k in row for k in ("cue", "cue2", "text")):
+            raise ValueError("Unrecognized voice entry")
+        if "text" in row and not isinstance(row["text"], str):
+            raise ValueError("Invalid voice text")
+        if "own" in row and not isinstance(row["own"], bool):
+            raise ValueError("Invalid ownership flag")
+        for field in ("cue", "cue2"):
+            if field in row and not nagami.valid_voice_cue(row[field]):
+                raise ValueError("Invalid voice cue")
+    return data
+
+
+def lookup_metadata(skin_id, *, refresh=False, library=None):
+    sid = validate_skin_id(skin_id)
+    path = (library or OUT) / "voices" / f"{sid}.json"
+    url = f"{nagami.DATA_BASE}/voices/JP/{sid}.json"
+    result = dict(skinId=sid, url=url, cacheBefore="missing", cacheAfter="missing")
+    cached = None
+    try:
+        cached = parse_voice_metadata(path.read_bytes())
+    except FileNotFoundError:
         pass
+    except ValueError:
+        result.update(cacheBefore="invalid", cacheAfter="invalid")
+    except OSError as exc:
+        return dict(result, status="io-error", cacheBefore="unreadable", cacheAfter="unreadable",
+                    error=type(exc).__name__)
+    else:
+        result.update(cacheBefore="valid", cacheAfter="valid")
+        if not refresh:
+            return dict(result, status="cached", data=cached)
     try:
-        url = f"{nagami.DATA_BASE}/voices/JP/{skin_id}.json"
-        data = json.loads(download(url, 2 * 1024 * 1024))
-        if isinstance(data, dict):
+        data = parse_voice_metadata(download(url, 2 * 1024 * 1024))
+    except HTTPError as exc:
+        return dict(result, status="not-found" if exc.code == 404 else "http-error", http=exc.code)
+    except (OSError, HTTPException) as exc:
+        return dict(result, status="network-error", error=type(exc).__name__)
+    except ValueError as exc:
+        return dict(result, status="malformed", error=str(exc))
+    # An empty refresh is evidence about the endpoint, not a reason to discard a good cache.
+    if cached is None or any("cue" in v or "cue2" in v for v in data.values()):
+        try:
             save(path, data)
-            return data, "nagami"
-        return None, "invalid JSON structure"
-    except (OSError, ValueError, HTTPException) as exc:
-        return None, str(exc)
+        except OSError as exc:
+            return dict(result, status="io-error", error=type(exc).__name__, data=data)
+        result["cacheAfter"] = "valid"
+    else:
+        result["preserved"] = True
+    return dict(result, status="fetched", data=data)
+
+
+def metadata(skin_id):
+    result = lookup_metadata(skin_id)
+    return result.get("data"), "nagami" if result["status"] == "fetched" else result["status"]
 
 
 def fetch(job):
