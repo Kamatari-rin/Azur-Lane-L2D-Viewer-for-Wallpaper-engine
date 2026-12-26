@@ -816,6 +816,14 @@
     const variant = DOCK_FRAMES.get(sprite);
     if (variant) visual.dataset.frame = variant;
   }
+  function appendDockFrame(visual, path, appendImage) {
+    if (!visual.dataset.frame) return appendImage(path, "dock-layer-frame");
+    const layer = document.createElement("div");
+    layer.className = "dock-layer-frame";
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.borderImageSource = `url("${new URL("./" + path, document.baseURI).href}")`;
+    visual.appendChild(layer);
+  }
   function installCatalogMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
       async buildDockCatalog() {
@@ -970,7 +978,7 @@
           image.decoding = "async";
           this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
           visual.appendChild(image);
-          appendDecorationImage(decoration?.frame, "dock-layer-frame");
+          appendDockFrame(visual, decoration?.frame, appendDecorationImage);
           appendDecorationImage(decoration?.rarity, "dock-layer-rarity");
           appendDecorationImage(decoration?.classIcon, "dock-layer-class");
           const name = document.createElement("div");
@@ -1033,7 +1041,7 @@
           image.decoding = "async";
           this.setDockPortraitImage(image, visual, portrait.paths, portrait.displayName);
           visual.appendChild(image);
-          appendStaticLayer(decoration.frame, "dock-layer-frame");
+          appendDockFrame(visual, decoration.frame, appendStaticLayer);
           appendStaticLayer(decoration.classIcon, "dock-layer-class");
           const name = document.createElement("div");
           name.className = "dock-card-name";

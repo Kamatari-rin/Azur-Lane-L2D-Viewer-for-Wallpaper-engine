@@ -18,3 +18,4 @@ __pycache__/
 _bg_test.tmp
 reports/skin-ops*.json
 reports/skin-ops*.log
+reports/alr104/
