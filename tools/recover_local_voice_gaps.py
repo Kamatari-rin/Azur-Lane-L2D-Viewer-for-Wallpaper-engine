@@ -100,12 +100,34 @@ def indexed_missing_cues(report: dict, catalog: dict) -> list[dict]:
     return [cues[key] for key in sorted(cues)]
 
 
-def inspect_bank(cli: str, bank_path: Path, work: Path) -> dict[str, dict]:
+def bank_matches(path, expected):
+    return (path.is_file() and path.stat().st_size == expected["size"]
+            and digest(path.read_bytes()) == expected["md5"])
+
+
+def ensure_bank(path, expected, work, adb, serial):
+    if bank_matches(path, expected):
+        return False
+    if path.exists():
+        raise FileExistsError("refusing to replace a different local recovery bank")
+    if not adb or not serial:
+        raise FileNotFoundError("verified local bank unavailable")
+    temporary = work / path.name
+    subprocess.run([adb, "-s", serial, "pull", REMOTE_ROOT + "AssetBundles/cue/" + path.name, str(temporary)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=180, check=True)
+    if not bank_matches(temporary, expected):
+        raise ValueError("pulled bank size or MD5 does not match installed hashes-cv.csv")
+    atomic_write(path, temporary.read_bytes())
+    return True
+
+
+def inspect_bank(cli: str, bank_path: Path, work: Path, *, counts=None) -> dict[str, dict]:
     acb_path = work / f"{bank_path.stem}.acb"
     shutil.copyfile(bank_path, acb_path)
     output = subprocess.check_output([cli, "-m", "-I", "-S", "0", str(acb_path)], timeout=120)
     records = [json.loads(line) for line in output.splitlines() if line.strip()]
-    counts: dict[str, int] = {}
+    if counts is None:
+        counts = {}
     for record in records:
         name = record["streamInfo"]["name"]
         counts[name] = counts.get(name, 0) + 1
@@ -126,12 +148,13 @@ def decode_cue(cli: str, bank_path: Path, cue: dict, stream: dict, work: Path) -
     return output_path.read_bytes()
 
 
-def validate_pcm(path: Path, stream: dict) -> None:
+def validate_pcm(path: Path, stream: dict | None = None) -> None:
     with wave.open(str(path), "rb") as decoded:
-        expected = (stream["channels"], stream["sampleRate"], stream["playSamples"], 2)
         actual = (decoded.getnchannels(), decoded.getframerate(), decoded.getnframes(), decoded.getsampwidth())
         pcm = decoded.readframes(decoded.getnframes())
-        if actual != expected or len(pcm) != decoded.getnframes() * decoded.getnchannels() * 2 or not any(pcm):
+        if stream is not None and actual != (stream["channels"], stream["sampleRate"], stream["playSamples"], 2):
+            raise ValueError("decoded stream mismatch")
+        if decoded.getsampwidth() != 2 or decoded.getframerate() <= 0 or len(pcm) != decoded.getnframes() * decoded.getnchannels() * 2 or not any(pcm):
             raise ValueError("decoded PCM validation failed")
 
 
@@ -218,36 +241,15 @@ def recover(adb: str, serial: str | None, cli: str) -> dict:
                         errors[cue["cue"]] = "bank-not-in-installed-manifest"
                 continue
             record.update(expectedSize=expected["size"], expectedMd5=expected["md5"])
-            data = None
-            if bank_path.is_file():
-                candidate = bank_path.read_bytes()
-                if len(candidate) == expected["size"] and digest(candidate) == expected["md5"]:
-                    data = candidate
-            if data is None:
-                remote_path = REMOTE_ROOT + f"AssetBundles/cue/{bank_name}.b"
-                temporary_bank = work / f"{bank_name}.b"
-                try:
-                    subprocess.run([adb, "-s", serial, "pull", remote_path, str(temporary_bank)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=180, check=True)
-                    candidate = temporary_bank.read_bytes()
-                    if len(candidate) != expected["size"] or digest(candidate) != expected["md5"]:
-                        raise ValueError("pulled bank size or MD5 does not match installed hashes-cv.csv")
-                    bank_directory.mkdir(parents=True, exist_ok=True)
-                    if bank_path.exists() and bank_path.read_bytes() != candidate:
-                        raise FileExistsError("refusing to replace a different local recovery bank")
-                    if not bank_path.exists():
-                        atomic_write(bank_path, candidate)
-                    data = candidate
-                    record["pulledThisRun"] = True
-                except Exception as error:
-                    record.update(status="pull-or-checksum-failed", reason=type(error).__name__)
-                    work_records.append(record)
-                    for cue in cues:
-                        if cue["bank"] == bank_name:
-                            errors[cue["cue"]] = "pull-or-checksum-failed"
-                    continue
-            else:
-                record["pulledThisRun"] = False
+            try:
+                record["pulledThisRun"] = ensure_bank(bank_path, expected, work, adb, serial)
+            except Exception as error:
+                record.update(status="pull-or-checksum-failed", reason=type(error).__name__)
+                work_records.append(record)
+                for cue in cues:
+                    if cue["bank"] == bank_name:
+                        errors[cue["cue"]] = "pull-or-checksum-failed"
+                continue
             try:
                 streams = inspect_bank(cli, bank_path, work)
                 bank_cues = [cue for cue in cues if cue["bank"] == bank_name]
