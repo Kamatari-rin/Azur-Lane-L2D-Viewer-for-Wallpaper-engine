@@ -149,3 +149,107 @@ class Recovery(unittest.TestCase):
         voice = json.loads(self.catalog.read_bytes())["ships"][0]["skins"][1]["voices"][0]
         self.assertNotIn("cue", voice)
         self.assertEqual(voice["cueField"], "cue2")
+
+    def cached_wav(self, cue):
+        path = self.assets / "alr067/decoded" / (cue + ".wav")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.audio.read_bytes())
+        return self.root / recovery.AUDIO / (cue + ".wav")
+
+    def test_unused_cached_alternate(self):
+        target = self.cached_wav("cv-1/alt")
+        self.cache.write_text(json.dumps({"login": dict(self.row, cue2="cv-1/alt")}))
+        for result in ("reused", "verified"):
+            report = self.call(apply=True)
+            self.assertEqual(report["summary"]["actions"], {result: 1})
+            self.assertFalse(target.exists())
+            self.assertFalse(report["sources"]["cv-1/alt"]["available"])
+
+    def test_preserved_entry_does_not_install_candidate(self):
+        target = self.cached_wav("cv-1/other")
+        self.cache.write_text(json.dumps({"login": dict(self.row, cue="cv-1/other")}))
+        self.original["skins"][1]["voices"] = [dict(self.row, key="login", available=True,
+                                                    audioPath=recovery.AUDIO + "cv-1/login.wav")]
+        self.catalog.write_text(json.dumps({"ships": [self.original]}))
+        before = self.catalog.read_bytes()
+        report = self.call(apply=True)
+        self.assertEqual(report["items"][0]["actions"][0]["error"], "preserved-conflicting-entry")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.catalog.read_bytes(), before)
+
+    def test_selected_cached_ogg(self):
+        from test_static_skin_mvp import ogg_bytes
+        cache = self.assets / "jp-library/media/voice/cv-2/login.ogg"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(ogg_bytes())
+        target = self.root / recovery.AUDIO / "cv-2/login.ogg"
+        self.cache.write_text(json.dumps({"login": dict(self.row, cue="cv-2/login")}))
+        self.assertFalse(self.call()["sources"]["cv-2/login"]["available"])
+        self.assertFalse(target.exists())
+        report = self.call(apply=True)
+        self.assertTrue(report["sources"]["cv-2/login"]["available"])
+        self.assertEqual(target.read_bytes(), cache.read_bytes())
+        voice = json.loads(self.catalog.read_bytes())["ships"][0]["skins"][1]["voices"][0]
+        self.assertEqual(voice["sha256"], recovery.sha(target.read_bytes()))
+
+    def test_failed_copy_materializes_alternate(self):
+        primary = self.cached_wav("cv-1/main")
+        alternate = self.cached_wav("cv-1/alt")
+        self.cache.write_text(json.dumps({"login": dict(self.row, cue="cv-1/main", cue2="cv-1/alt")}))
+        install = recovery.install
+
+        def race(path, data):
+            if path == primary:
+                path.write_bytes(b"other writer")
+            install(path, data)
+
+        with patch.object(recovery, "install", side_effect=race):
+            report = self.call(apply=True)
+        self.assertEqual(primary.read_bytes(), b"other writer")
+        self.assertEqual(report["sources"]["cv-1/main"]["error"], "copy-failed")
+        self.assertEqual(alternate.read_bytes(), self.audio.read_bytes())
+        voice = json.loads(self.catalog.read_bytes())["ships"][0]["skins"][1]["voices"][0]
+        self.assertEqual((voice["cueField"], voice["audioCue"]), ("cue2", "cv-1/alt"))
+        self.assertEqual(voice["sha256"], recovery.sha(alternate.read_bytes()))
+
+    def test_invalid_local_blocks_external_resolution(self):
+        self.audio.write_bytes(b"unverified")
+        with patch.object(recovery.library, "download") as download, patch.object(recovery.banks, "adb_output") as adb:
+            report = self.call(apply=True, online=True, adb="unused")
+        download.assert_not_called()
+        adb.assert_not_called()
+        self.assertEqual(report["sources"]["cv-1/login"]["resolution"], "blocked-manual-review")
+        self.assertEqual(self.audio.read_bytes(), b"unverified")
+        self.assertEqual(report["summary"]["actions"], {"failed": 2})
+
+    def test_failed_alternate_leaves_catalog_untouched(self):
+        targets = {self.cached_wav("cv-1/main"), self.cached_wav("cv-1/alt")}
+        self.cache.write_text(json.dumps({"login": dict(self.row, cue="cv-1/main", cue2="cv-1/alt")}))
+        before = self.catalog.read_bytes()
+        install = recovery.install
+
+        def fail_copies(path, data):
+            if path in targets:
+                raise PermissionError("read-only")
+            install(path, data)
+
+        with patch.object(recovery, "install", side_effect=fail_copies):
+            report = self.call(apply=True)
+        self.assertEqual(self.catalog.read_bytes(), before)
+        self.assertEqual(report["summary"]["actions"], {"failed": 1})
+        self.assertTrue(all(v["error"] == "copy-failed" for v in report["sources"].values()))
+        self.assertFalse(any(p.exists() for p in targets))
+
+    def test_verified_audio_drift_aborts_publication(self):
+        self.call(apply=True)
+        before = self.catalog.read_bytes()
+        merge = recovery.merge
+
+        def mutate_after_check(*args):
+            merge(*args)
+            self.audio.write_bytes(b"changed by another writer")
+
+        with patch.object(recovery, "merge", side_effect=mutate_after_check):
+            with self.assertRaisesRegex(RuntimeError, "audio drift"):
+                self.call(apply=True)
+        self.assertEqual(self.catalog.read_bytes(), before)

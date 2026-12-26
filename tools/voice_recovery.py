@@ -82,11 +82,14 @@ def local_audio(root, cue, hashes):
                     raise ValueError("invalid bank proof")
                 if source.get("bank") != f"AssetBundles/cue/{cue.split('/')[0]}.b" or "path" in source:
                     raise ValueError("bank proof mismatch")
-            return dict(audioCue=cue, audioPath=target, sha256=digest, status="local",
-                        available=True, recoverySource=source)
+            return dict(audioCue=cue, audioPath=target, sha256=digest,
+                        status="local" if prefix == AUDIO else "cache-only",
+                        available=prefix == AUDIO, recoverySource=source)
         except (ValueError, wave.Error, EOFError, OSError, TypeError, KeyError) as exc:
             rejected.append([relative, str(exc)])
-    return {"error": "invalid-local", "rejected": rejected} if rejected else {}
+    if rejected:
+        return dict(error="invalid-local", resolution="blocked-manual-review", rejected=rejected)
+    return {}
 
 
 def bank_group(root, bank, cues, expected, adb, serial, cli):
@@ -133,7 +136,8 @@ def resolve_batch(root, pending, sources, *, adb, serial, cli, online):
     records = []
     missing = defaultdict(list)
     for cue in sorted(pending):
-        if sources[cue]:
+        # A local rejection is a deliberate stop for this cue, not a missing bank.
+        if sources[cue].get("error") or sources[cue].get("available"):
             continue
         if online:
             url = f"{static.ASSET_BASE}/JP/voicelines/{cue}.ogg"
@@ -236,15 +240,34 @@ def plan_items(root, pairs, inspections, skins):
     return items
 
 
-def choose(action, sources):
+def materialize(root, candidate):
+    """Promote a selected cache candidate only after verifying the destination."""
+    source = safe_path(root, candidate["recoverySource"]["path"])
+    target = safe_path(root, candidate["audioPath"])
+    data = source.read_bytes()
+    if sha(data) != candidate["sha256"]:
+        raise ValueError("local source changed")
+    install(target, data)
+    if sha(target.read_bytes()) != candidate["sha256"]:
+        raise ValueError("copied audio changed")
+    return dict(candidate, status="local", available=True)
+
+
+def choose(action, sources, *, install_root=None):
     """Reuse ALR-067 ordering and exact action/text check on a temporary row."""
     row = action["metadata"]
     voice = dict(key=action["key"], text=row["text"], available=False)
     voice.update({k: row[k] for k in ("cue", "cue2", "own") if k in row})
 
     def resolve(cue):
-        result = sources.get(cue)
-        return result if result and result.get("available") else None
+        result = sources[cue]
+        if install_root is not None and result.get("status") == "cache-only":
+            try:
+                result = materialize(install_root, result)
+            except (ValueError, OSError) as exc:
+                result = dict(error="copy-failed", detail=str(exc), candidate=result)
+            sources[cue] = result
+        return result if result.get("available") else None
 
     resolve_voice(voice, row, resolve)
     return voice if voice["available"] else None
@@ -264,7 +287,7 @@ def prepare_actions(items, sources):
                 exact = cue in action["candidates"] and existing.get("text") == row["text"]
                 if (exact and existing.get("available") and match.get("available")
                         and existing.get("audioPath") == match.get("audioPath")):
-                    action["result"] = "verified"
+                    action.update(result="verified", audioCue=cue)
                     continue
                 missing = (action.get("effective") or {}).get("file") == "missing"
                 if (existing.get("available") and not missing) or not exact or existing.get("cue") != row.get("cue"):
@@ -307,8 +330,11 @@ def publish(root, path, original, catalog, items, sources):
             cache = root / f"assets/jp-library/voices/{item['skinId']}.json"
             if sha(cache.read_bytes()) != item["cacheHash"]:
                 raise RuntimeError("metadata drift")
-    for result in sources.values():
-        if result.get("available") and sha(safe_path(root, result["audioPath"]).read_bytes()) != result["sha256"]:
+    registered = {a["audioCue"] for item in items for a in item["actions"]
+                  if a.get("result") in ("verified", "reused", "recovered")}
+    for cue in registered:
+        result = sources[cue]
+        if not result.get("available") or sha(safe_path(root, result["audioPath"]).read_bytes()) != result["sha256"]:
             raise RuntimeError("audio drift")
     changed = any(a.get("result") in ("reused", "recovered") for i in items for a in i["actions"])
     data = (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode() if changed else original
@@ -349,24 +375,14 @@ def run(root, pairs, inspections, before, *, apply, adb, serial, cli, online):
     if apply:
         backup = root / CACHE / f"static-{before}.json"
         install(backup, original)
+        pending_actions = [a for item in items for a in item["actions"] if a.get("result") == "pending"]
+        # ALR-067 tries the explicit alternate only if the primary could not be installed.
+        for action in pending_actions:
+            choose(action, sources, install_root=root)
         for field in ("cue", "cue2"):
-            pending = {a["metadata"][field] for i in items for a in i["actions"]
-                       if a.get("result") == "pending" and field in a["metadata"] and not choose(a, sources)}
+            pending = {a["metadata"][field] for a in pending_actions
+                       if field in a["metadata"] and not choose(a, sources)}
             records.extend(resolve_batch(root, pending, sources, adb=adb, serial=serial, cli=cli, online=online))
-        used = {voice["audioCue"] for item in items for action in item["actions"]
-                if action.get("result") == "pending" and (voice := choose(action, sources))}
-        for cue in used:
-            result = sources[cue]
-            if result["status"] == "local":
-                source = result["recoverySource"].get("path", result["audioPath"])
-                if source != result["audioPath"]:
-                    try:
-                        data = safe_path(root, source).read_bytes()
-                        if sha(data) != result["sha256"]:
-                            raise ValueError("local source changed")
-                        install(safe_path(root, result["audioPath"]), data)
-                    except (ValueError, OSError) as exc:
-                        sources[cue] = dict(error="copy-failed", detail=str(exc))
         merge(items, sources, ships, skins, catalog)
         after = publish(root, path, original, catalog, items, sources)
     for cue, result in sources.items():
