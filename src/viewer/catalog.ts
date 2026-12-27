@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 import { bindDockSearch, readLocalModels } from './dock-search.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 import { createRuntimeRepository, projectSkinResources, repositoryDockGroups } from './domain-repository.js';
@@ -45,7 +46,7 @@ export function installCatalogMethods(ViewerClass) {
                 const summary = document.getElementById('dockSummary');
                 if (!grid) return;
                 const densityControls = document.getElementById('dockDensityControls');
-                const densityPreference = localStorage.getItem('dockDensity');
+                const densityPreference = preferences.getItem('dockDensity');
                 this.setDockDensity(densityPreference || 'compact');
                 if (densityControls) {
                     for (const button of densityControls.querySelectorAll('[data-dock-density]')) {
@@ -396,25 +397,27 @@ export function installCatalogMethods(ViewerClass) {
                     skin.skinId === value || skin.sourceSkinIds?.includes(value));
                 const viewerKey = 'viewerDefaultSkin_' + id;
                 const portraitKey = 'dockPortrait_' + id;
-                const saved = localStorage.getItem(viewerKey);
-                const portrait = localStorage.getItem(portraitKey);
+                const saved = preferences.getItem(viewerKey);
+                const portrait = preferences.getItem(portraitKey);
                 let preferred = resolve(saved) || resolve(portrait);
                 const alias = this.shipAliases?.get(String(id));
                 if (alias && resolve(alias.skinId)) {
                     const old = alias.legacyShipId;
                     const marker = 'migratedShip_' + old;
-                    if (!localStorage.getItem(marker)) {
+                    if (!preferences.getItem(marker)) {
                         const animation = 'spineAnimationEnabled_';
-                        const enabled = localStorage.getItem(animation + old);
-                        if (enabled != null && localStorage.getItem(animation + alias.skinId) == null)
-                            localStorage.setItem(animation + alias.skinId, enabled);
-                        if (!preferred && (localStorage.getItem('viewerDefaultSkin_' + old) === old ||
-                                localStorage.getItem('dockPortrait_' + old) === old)) {
+                        const enabled = preferences.getItem(animation + old);
+                        const legacyPreferred = preferences.getItem('viewerDefaultSkin_' + old) === old ||
+                            preferences.getItem('dockPortrait_' + old) === old;
+                        if (enabled != null && !preferences.hasEntry(animation + alias.skinId))
+                            preferences.setItem(animation + alias.skinId, enabled);
+                        if (!preferences.hasEntry(viewerKey) && !preferences.hasEntry(portraitKey) &&
+                            legacyPreferred) {
                             preferred = resolve(alias.skinId);
-                            localStorage.setItem(viewerKey, preferred.skinId);
-                            localStorage.setItem(portraitKey, preferred.skinId);
+                            preferences.setItem(viewerKey, preferred.skinId);
+                            preferences.setItem(portraitKey, preferred.skinId);
                         }
-                        localStorage.setItem(marker, '1');
+                        if (enabled != null || legacyPreferred) preferences.setItem(marker, '1');
                     }
                 }
                 return preferred;
@@ -429,8 +432,8 @@ export function installCatalogMethods(ViewerClass) {
                 // Finish any one-time alias import before clearing both preference keys.
                 if (skinId === null) this.preferredSkin(id, skins);
                 for (const prefix of ['viewerDefaultSkin_', 'dockPortrait_']) {
-                    if (skin) localStorage.setItem(prefix + id, skin.skinId);
-                    else localStorage.removeItem(prefix + id);
+                    if (skin) preferences.setItem(prefix + id, skin.skinId);
+                    else preferences.removeItem(prefix + id);
                 }
                 const old = globalThis.document?.querySelector?.('#dockGrid .dock-card-portrait[data-ship-id="' + id + '"]');
                 if (old?.parentElement) {
@@ -483,7 +486,7 @@ export function installCatalogMethods(ViewerClass) {
                 const selected = allowed.includes(density) ? density : 'compact';
                 const dock = document.getElementById('dockView');
                 if (dock) dock.dataset.density = selected;
-                localStorage.setItem('dockDensity', selected);
+                preferences.setItem('dockDensity', selected);
                 const controls = document.getElementById('dockDensityControls');
                 if (controls) {
                     for (const button of controls.querySelectorAll('[data-dock-density]')) {
@@ -509,14 +512,14 @@ export function installCatalogMethods(ViewerClass) {
                     if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
                 };
                 const restore = () => {
-                    const saved = localStorage.getItem('viewerSkinRailCollapsed');
+                    const saved = preferences.getItem('viewerSkinRailCollapsed');
                     setCollapsed(saved === null ? narrow.matches : saved === 'true');
                 };
                 restore();
                 narrow.addEventListener('change', restore);
                 toggle.addEventListener('click', () => {
                     setCollapsed(!content.hidden);
-                    localStorage.setItem('viewerSkinRailCollapsed', String(content.hidden));
+                    preferences.setItem('viewerSkinRailCollapsed', String(content.hidden));
                 });
                 rail.addEventListener('keydown', event => {
                     if (event.key === 'Escape' && !content.hidden) {
@@ -729,12 +732,12 @@ export function installCatalogMethods(ViewerClass) {
 
         dualFormModeForSkin(shipId, skinId) {
                 const key = `dualFormMode_${String(shipId)}_${String(skinId)}`;
-                const saved = localStorage.getItem(key);
+                const saved = preferences.getItem(key);
                 if (DUALFORM_MODES.has(saved)) return saved;
-                if (localStorage.getItem('spineAnimationEnabled_' + String(CONFIRMED_DUALFORM_PAIRS[String(shipId)]?.spineSkinId || '')) === 'true') {
+                if (preferences.getItem('spineAnimationEnabled_' + String(CONFIRMED_DUALFORM_PAIRS[String(shipId)]?.spineSkinId || '')) === 'true') {
                     return 'spine';
                 }
-                return localStorage.getItem('spineAnimationEnabled_' + String(skinId)) === 'false' ? 'static' : 'live2d';
+                return preferences.getItem('spineAnimationEnabled_' + String(skinId)) === 'false' ? 'static' : 'live2d';
             }
     });
 }

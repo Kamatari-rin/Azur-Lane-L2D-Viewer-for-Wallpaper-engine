@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 export function installInteractionMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
         updateHitboxOverlay() {
@@ -158,10 +159,10 @@ export function installInteractionMethods(ViewerClass) {
 
                         if (this.model && modelCb && modelCb.checked) {
                             const charKey = this.currentCharFolder || "default";
-                            const curX = parseFloat(localStorage.getItem('modelOffsetX_' + charKey) || 0) + ev.movementX;
-                            const curY = parseFloat(localStorage.getItem('modelOffsetY_' + charKey) || 0) + ev.movementY;
-                            localStorage.setItem('modelOffsetX_' + charKey, curX);
-                            localStorage.setItem('modelOffsetY_' + charKey, curY);
+                            const curX = parseFloat(preferences.getItem('modelOffsetX_' + charKey) || 0) + ev.movementX;
+                            const curY = parseFloat(preferences.getItem('modelOffsetY_' + charKey) || 0) + ev.movementY;
+                            preferences.setItem('modelOffsetX_' + charKey, curX);
+                            preferences.setItem('modelOffsetY_' + charKey, curY);
                             this.applyModelTransform();
                         }
 
@@ -171,8 +172,8 @@ export function installInteractionMethods(ViewerClass) {
                             const y = parseInt(style.top || 0) + ev.movementY;
                             style.left = x + "px";
                             style.top = y + "px";
-                            localStorage.setItem('backgroundX', x);
-                            localStorage.setItem('backgroundY', y);
+                            preferences.setItem('backgroundX', x);
+                            preferences.setItem('backgroundY', y);
                         }
                     };
 

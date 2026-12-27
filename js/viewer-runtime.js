@@ -3,6 +3,237 @@
   var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
+  // src/viewer/preferences.ts
+  var knownKey = /^(?:(?:qaModeEnabled|oathMode|showSubtitles|viewerSkinRailCollapsed|voiceVolume|backgroundSize|backgroundX|backgroundY|modelX|modelY|selectedCharacter|selectedBg|favoriteSkins|manualQaReports|dockDensity)|(?:viewerDefaultSkin|dockPortrait|migratedShip|spineAnimationEnabled|dualFormMode|modelSizePct|modelOffsetX|modelOffsetY)_[A-Za-z0-9_-]{1,240})$/;
+  var volatile = /* @__PURE__ */ new Map();
+  var profile;
+  var token;
+  var unavailable = false;
+  var changed = /* @__PURE__ */ new Map();
+  var timer;
+  var inFlight;
+  var maintenance = false;
+  var status = "";
+  function report(message) {
+    status = message;
+    const label = document.getElementById("profileStatus");
+    if (label) label.textContent = message;
+  }
+  var preferences = {
+    getItem(key) {
+      if (profile) return profile.preferences[key] ?? null;
+      if (unavailable) return volatile.get(key) ?? null;
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return volatile.get(key) ?? null;
+      }
+    },
+    hasEntry(key) {
+      return profile ? Object.hasOwn(profile.preferences, key) : this.getItem(key) !== null;
+    },
+    setItem(key, value) {
+      this.write(key, String(value));
+    },
+    removeItem(key) {
+      this.write(key, null);
+    },
+    write(key, value) {
+      if (!knownKey.test(key)) throw new Error("Unknown Viewer setting");
+      if (profile) {
+        if (this.hasEntry(key) && profile.preferences[key] === value) return;
+        profile.preferences[key] = value;
+        changed.set(key, value);
+        report("Local profile \xB7 saving\u2026");
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          void flush();
+        }, 120);
+      } else if (unavailable) {
+        if (value === null) volatile.delete(key);
+        else volatile.set(key, value);
+      } else {
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch {
+          if (value === null) volatile.delete(key);
+          else volatile.set(key, value);
+          report("Browser storage is unavailable. Changes last for this page.");
+        }
+      }
+    }
+  };
+  async function request(operation, values = void 0) {
+    const body = operation === "open" ? { operation } : { operation, revision: profile?.revision, preferences: values };
+    const encoded = JSON.stringify(body);
+    const response = await fetch("/api/viewer-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Viewer-Profile": operation === "open" ? "open" : token },
+      body: encoded,
+      keepalive: new Blob([encoded]).size < 6e4,
+      signal: AbortSignal.timeout(6e3)
+    });
+    if (operation === "open" && [404, 405, 501].includes(response.status)) return;
+    if (response.status === 409) throw new Error("Profile changed elsewhere. Export unsaved settings or reload before editing again.");
+    if (!response.ok) throw new Error("Profile request failed. Check the directory and backup, then retry.");
+    return response.json();
+  }
+  function flush() {
+    clearTimeout(timer);
+    if (!profile || !changed.size && !inFlight) return Promise.resolve(true);
+    if (inFlight) return inFlight;
+    if (maintenance) return Promise.resolve(false);
+    inFlight = (async () => {
+      while (changed.size) {
+        const batch = changed;
+        changed = /* @__PURE__ */ new Map();
+        try {
+          const result = await request("save", Object.fromEntries(batch));
+          profile = result.profile;
+          Object.assign(profile.preferences, Object.fromEntries(changed));
+        } catch (error) {
+          changed = new Map([...batch, ...changed]);
+          report(error instanceof Error ? error.message : "Settings were not saved.");
+          return false;
+        }
+      }
+      report("Local profile \xB7 saved");
+      return true;
+    })().finally(() => {
+      inFlight = void 0;
+    });
+    return inFlight;
+  }
+  async function applyAndReload(operation, values) {
+    if (maintenance || !await flush() || maintenance) return;
+    maintenance = true;
+    let result;
+    try {
+      result = await request(operation, values);
+      profile = result.profile;
+      Object.assign(profile.preferences, Object.fromEntries(changed));
+    } finally {
+      maintenance = false;
+    }
+    if (await flush()) {
+      if (operation === "import") sessionStorageMessage("Import complete. Protected or invalid fields skipped: " + result.skipped + ".");
+      location.reload();
+    }
+  }
+  function readLegacy() {
+    const entries = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && knownKey.test(key)) entries[key] = localStorage.getItem(key);
+    }
+    return entries;
+  }
+  function download(name, data) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const anchor = document.createElement("a");
+    anchor.download = name;
+    anchor.href = url;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  function bindControls() {
+    report(status);
+    const click = (id, handler) => document.getElementById(id)?.addEventListener("click", () => {
+      Promise.resolve().then(handler).catch((error) => report(error.message || "Profile command failed."));
+    });
+    click("profileExportLegacy", () => download("viewer-legacy.json", {
+      schemaVersion: 1,
+      source: location.protocol === "file:" ? "file" : location.origin,
+      preferences: readLegacy()
+    }));
+    click("profileExport", async () => {
+      if (!profile) throw new Error("Open the Viewer through run-local.bat to export a file profile.");
+      const saved = await flush();
+      download(saved ? "viewer-profile.json" : "viewer-unsaved-preferences.json", saved ? profile : {
+        schemaVersion: 1,
+        preferences: Object.fromEntries(changed)
+      });
+    });
+    click("profileRetry", async () => {
+      await flush();
+    });
+    click("profileImport", () => document.getElementById("profileImportFile")?.click());
+    const input = document.getElementById("profileImportFile");
+    input?.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      input.value = "";
+      if (!file) return;
+      try {
+        if (!profile) throw new Error("Start the Python launcher to import a profile.");
+        if (file.size > 2 * 1024 * 1024) throw new Error("Profile import exceeds 2 MiB.");
+        const data = JSON.parse(await file.text());
+        if (data?.schemaVersion !== 1 || !data.preferences || typeof data.preferences !== "object" || Array.isArray(data.preferences)) throw new Error("Invalid settings export.");
+        const values = data.preferences;
+        const skipped = Object.entries(values).filter(([key, value]) => profile.legacyImportBlocked || preferences.hasEntry(key) && preferences.getItem(key) !== value).length;
+        if (!confirm("Import missing settings from this file? Protected or conflicting fields: " + skipped)) return;
+        await applyAndReload("import", values);
+      } catch (error) {
+        report(error instanceof Error ? error.message : "Profile import failed.");
+      }
+    });
+    click("centerModelAndBg", async () => {
+      for (const key of ["modelX", "modelY", "backgroundX", "backgroundY"]) preferences.removeItem(key);
+      if (await flush()) location.reload();
+    });
+    click("resetAllSettings", async () => {
+      if (profile) {
+        if (!confirm("Reset all Viewer settings in the file profile? A backup will be kept.")) return;
+        await applyAndReload("reset", {});
+        return;
+      } else if (unavailable) {
+        throw new Error("Profile unavailable. Restore access before resetting settings.");
+      } else {
+        for (const key of Object.keys(readLegacy())) preferences.removeItem(key);
+      }
+      location.reload();
+    });
+    window.addEventListener("pagehide", () => {
+      void flush();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") void flush();
+    });
+  }
+  function sessionStorageMessage(value) {
+    try {
+      sessionStorage.setItem("viewerProfileMessage", value);
+    } catch {
+    }
+  }
+  async function initializePreferences() {
+    status = "Browser settings \xB7 this origin only";
+    if (location.protocol === "http:" && location.hostname === "127.0.0.1") {
+      try {
+        const result = await request("open");
+        if (result) {
+          if (!result.profile || result.profile.schemaVersion !== 1 || !result.token) {
+            throw new Error("Invalid profile reply");
+          }
+          profile = result.profile;
+          token = result.token;
+          status = result.recovered ? "Local profile recovered from the previous revision." : "Local file profile";
+          const message = sessionStorage.getItem("viewerProfileMessage");
+          if (message) {
+            status = message;
+            sessionStorage.removeItem("viewerProfileMessage");
+          }
+        }
+      } catch {
+        if (!profile) {
+          unavailable = true;
+          status = "Local profile unavailable. Changes on this page are temporary.";
+        }
+      }
+    }
+    bindControls();
+  }
+
   // src/domain/dock-search.ts
   function normalizeDockText(text) {
     return text.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
@@ -1973,7 +2204,7 @@
   };
   function favorites() {
     try {
-      const folders = JSON.parse(localStorage.getItem("favoriteSkins") || "[]");
+      const folders = JSON.parse(preferences.getItem("favoriteSkins") || "[]");
       if (Array.isArray(folders)) return new Set(folders);
     } catch {
     }
@@ -1984,13 +2215,13 @@
     try {
       const response = await fetch("./reports/dock-local-models.json", { cache: "no-store" });
       if (!response.ok) return {};
-      const report = await response.json();
-      const age = Date.now() - report.generatedAt;
-      if (report.version !== 1 || !Number.isSafeInteger(report.generatedAt) || age < 0 || age > 30 * 864e5) return {};
+      const report2 = await response.json();
+      const age = Date.now() - report2.generatedAt;
+      if (report2.version !== 1 || !Number.isSafeInteger(report2.generatedAt) || age < 0 || age > 30 * 864e5) return {};
       const layers = new Map(models.map((model) => [model.folder, model.layers]));
       const expected = packages.map(({ shipId: shipId2, skinId: skinId2, folder, mode }) => [shipId2, skinId2, folder, mode, layers.get(folder)]);
-      if (JSON.stringify(report.bindings) !== JSON.stringify(expected)) return {};
-      if (packages.every((pkg) => typeof report.results?.[pkg.folder] === "boolean")) return report.results;
+      if (JSON.stringify(report2.bindings) !== JSON.stringify(expected)) return {};
+      if (packages.every((pkg) => typeof report2.results?.[pkg.folder] === "boolean")) return report2.results;
     } catch {
     }
     return {};
@@ -2155,7 +2386,7 @@
       const saved = favorites();
       for (const row of rows) {
         row.favorite = installed.get(row.shipId)?.some((pkg) => saved.has(pkg.folder)) ?? false;
-        row.preferred = ["viewerDefaultSkin_", "dockPortrait_"].some((prefix) => row.skinIds.includes(localStorage.getItem(prefix + row.shipId) ?? ""));
+        row.preferred = ["viewerDefaultSkin_", "dockPortrait_"].some((prefix) => row.skinIds.includes(preferences.getItem(prefix + row.shipId) ?? ""));
       }
       if (!initial && (state.filters.has("favorite") || state.filters.has("preferred"))) apply();
     };
@@ -2995,7 +3226,7 @@
         const summary = document.getElementById("dockSummary");
         if (!grid) return;
         const densityControls = document.getElementById("dockDensityControls");
-        const densityPreference = localStorage.getItem("dockDensity");
+        const densityPreference = preferences.getItem("dockDensity");
         this.setDockDensity(densityPreference || "compact");
         if (densityControls) {
           for (const button of densityControls.querySelectorAll("[data-dock-density]")) {
@@ -3329,24 +3560,25 @@
         const resolve = (value) => value && skins.find((skin) => skin.skinId === value || skin.sourceSkinIds?.includes(value));
         const viewerKey = "viewerDefaultSkin_" + id;
         const portraitKey = "dockPortrait_" + id;
-        const saved = localStorage.getItem(viewerKey);
-        const portrait = localStorage.getItem(portraitKey);
+        const saved = preferences.getItem(viewerKey);
+        const portrait = preferences.getItem(portraitKey);
         let preferred = resolve(saved) || resolve(portrait);
         const alias = this.shipAliases?.get(String(id));
         if (alias && resolve(alias.skinId)) {
           const old = alias.legacyShipId;
           const marker = "migratedShip_" + old;
-          if (!localStorage.getItem(marker)) {
+          if (!preferences.getItem(marker)) {
             const animation = "spineAnimationEnabled_";
-            const enabled = localStorage.getItem(animation + old);
-            if (enabled != null && localStorage.getItem(animation + alias.skinId) == null)
-              localStorage.setItem(animation + alias.skinId, enabled);
-            if (!preferred && (localStorage.getItem("viewerDefaultSkin_" + old) === old || localStorage.getItem("dockPortrait_" + old) === old)) {
+            const enabled = preferences.getItem(animation + old);
+            const legacyPreferred = preferences.getItem("viewerDefaultSkin_" + old) === old || preferences.getItem("dockPortrait_" + old) === old;
+            if (enabled != null && !preferences.hasEntry(animation + alias.skinId))
+              preferences.setItem(animation + alias.skinId, enabled);
+            if (!preferences.hasEntry(viewerKey) && !preferences.hasEntry(portraitKey) && legacyPreferred) {
               preferred = resolve(alias.skinId);
-              localStorage.setItem(viewerKey, preferred.skinId);
-              localStorage.setItem(portraitKey, preferred.skinId);
+              preferences.setItem(viewerKey, preferred.skinId);
+              preferences.setItem(portraitKey, preferred.skinId);
             }
-            localStorage.setItem(marker, "1");
+            if (enabled != null || legacyPreferred) preferences.setItem(marker, "1");
           }
         }
         return preferred;
@@ -3358,8 +3590,8 @@
         if (skinId2 !== null && !skin) return false;
         if (skinId2 === null) this.preferredSkin(id, skins);
         for (const prefix of ["viewerDefaultSkin_", "dockPortrait_"]) {
-          if (skin) localStorage.setItem(prefix + id, skin.skinId);
-          else localStorage.removeItem(prefix + id);
+          if (skin) preferences.setItem(prefix + id, skin.skinId);
+          else preferences.removeItem(prefix + id);
         }
         const old = globalThis.document?.querySelector?.('#dockGrid .dock-card-portrait[data-ship-id="' + id + '"]');
         if (old?.parentElement) {
@@ -3414,7 +3646,7 @@
         const selected = allowed.includes(density) ? density : "compact";
         const dock = document.getElementById("dockView");
         if (dock) dock.dataset.density = selected;
-        localStorage.setItem("dockDensity", selected);
+        preferences.setItem("dockDensity", selected);
         const controls = document.getElementById("dockDensityControls");
         if (controls) {
           for (const button of controls.querySelectorAll("[data-dock-density]")) {
@@ -3439,14 +3671,14 @@
           if (!collapsed) rail.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
         };
         const restore = () => {
-          const saved = localStorage.getItem("viewerSkinRailCollapsed");
+          const saved = preferences.getItem("viewerSkinRailCollapsed");
           setCollapsed(saved === null ? narrow.matches : saved === "true");
         };
         restore();
         narrow.addEventListener("change", restore);
         toggle.addEventListener("click", () => {
           setCollapsed(!content.hidden);
-          localStorage.setItem("viewerSkinRailCollapsed", String(content.hidden));
+          preferences.setItem("viewerSkinRailCollapsed", String(content.hidden));
         });
         rail.addEventListener("keydown", (event) => {
           if (event.key === "Escape" && !content.hidden) {
@@ -3637,12 +3869,12 @@
       },
       dualFormModeForSkin(shipId2, skinId2) {
         const key = `dualFormMode_${String(shipId2)}_${String(skinId2)}`;
-        const saved = localStorage.getItem(key);
+        const saved = preferences.getItem(key);
         if (DUALFORM_MODES.has(saved)) return saved;
-        if (localStorage.getItem("spineAnimationEnabled_" + String(CONFIRMED_DUALFORM_PAIRS[String(shipId2)]?.spineSkinId || "")) === "true") {
+        if (preferences.getItem("spineAnimationEnabled_" + String(CONFIRMED_DUALFORM_PAIRS[String(shipId2)]?.spineSkinId || "")) === "true") {
           return "spine";
         }
-        return localStorage.getItem("spineAnimationEnabled_" + String(skinId2)) === "false" ? "static" : "live2d";
+        return preferences.getItem("spineAnimationEnabled_" + String(skinId2)) === "false" ? "static" : "live2d";
       }
     });
   }
@@ -3680,7 +3912,7 @@
       },
       qaReports() {
         try {
-          const records = JSON.parse(localStorage.getItem("manualQaReports") || "[]");
+          const records = JSON.parse(preferences.getItem("manualQaReports") || "[]");
           return Array.isArray(records) ? records.filter((item) => item && typeof item === "object") : [];
         } catch (_) {
           return [];
@@ -3688,7 +3920,7 @@
       },
       setQaMode(enabled) {
         this.qaModeEnabled = Boolean(enabled);
-        localStorage.setItem("qaModeEnabled", String(this.qaModeEnabled));
+        preferences.setItem("qaModeEnabled", String(this.qaModeEnabled));
         const ids = this.qaShipIds();
         if (this.qaModeEnabled && this.currentViewerShipId) {
           this.qaShipIndex = Math.max(0, ids.indexOf(String(this.currentViewerShipId)));
@@ -3700,14 +3932,14 @@
         const shipOpen = this.isQaShipOpen();
         const ids = this.qaShipIds();
         const index = ids.indexOf(String(this.currentViewerShipId || ""));
-        const status = document.getElementById("qaModeStatus");
+        const status2 = document.getElementById("qaModeStatus");
         const navigation = document.getElementById("qaModeNavigation");
         const reportButton = document.getElementById("qaReportButton");
         const exportButton = document.getElementById("qaExportReportsButton");
         const reports = this.qaReports();
-        if (status) {
-          status.hidden = !enabled || !shipOpen;
-          status.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship \u2014 / ${ids.length}`;
+        if (status2) {
+          status2.hidden = !enabled || !shipOpen;
+          status2.textContent = index >= 0 ? `Ship ${index + 1} / ${ids.length}` : `Ship \u2014 / ${ids.length}`;
         }
         if (navigation) navigation.hidden = !enabled || !shipOpen;
         const previous = document.getElementById("qaPreviousButton");
@@ -3815,7 +4047,7 @@
         };
         const records = this.qaReports();
         records.push(record);
-        localStorage.setItem("manualQaReports", JSON.stringify(records));
+        preferences.setItem("manualQaReports", JSON.stringify(records));
         document.getElementById("qaReportDescription").value = "";
         document.getElementById("qaReportCategory").value = "";
         this.toggleQaReportForm(false);
@@ -3876,7 +4108,7 @@
           remove.type = "button";
           remove.textContent = "Delete";
           remove.addEventListener("click", () => {
-            localStorage.setItem("manualQaReports", JSON.stringify(this.qaReports().filter((value) => value.id !== record.id)));
+            preferences.setItem("manualQaReports", JSON.stringify(this.qaReports().filter((value) => value.id !== record.id)));
             this.updateQaControls();
           });
           item.append(summary, remove);
@@ -3987,7 +4219,7 @@
           this.selectedDualSkinFolder = skin.folder;
           document.body.classList.remove("static-viewer-mode");
           this.showSpineAnimationControl("", "Static / Dynamic");
-          const saved = localStorage.getItem("spineAnimationEnabled_" + skin.skinId) !== "false";
+          const saved = preferences.getItem("spineAnimationEnabled_" + skin.skinId) !== "false";
           const checkbox = document.getElementById("spineAnimationCheckbox");
           if (checkbox) checkbox.checked = saved;
           if (saved) {
@@ -4010,11 +4242,11 @@
           this.selectedDualSkinFolder = skin.folder;
           document.body.classList.remove("static-viewer-mode");
           this.showSpineAnimationControl("", "Live2D / Dynamic");
-          const saved = this.qaModeEnabled || localStorage.getItem("spineAnimationEnabled_" + skin.skinId) === "true";
+          const saved = this.qaModeEnabled || preferences.getItem("spineAnimationEnabled_" + skin.skinId) === "true";
           const checkbox = document.getElementById("spineAnimationCheckbox");
           if (checkbox) checkbox.checked = saved;
           Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
-            if (this.modeIntentRevision !== modeIntentRevision || this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId || document.getElementById("spineAnimationCheckbox")?.checked !== saved || !this.qaModeEnabled && localStorage.getItem("spineAnimationEnabled_" + skin.skinId) === "true" !== saved) return;
+            if (this.modeIntentRevision !== modeIntentRevision || this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId || document.getElementById("spineAnimationCheckbox")?.checked !== saved || !this.qaModeEnabled && preferences.getItem("spineAnimationEnabled_" + skin.skinId) === "true" !== saved) return;
             this.showSpineAnimationControl("", "Live2D / Dynamic");
             if (saved) this.setSpineAnimationEnabled(true, { persist: !this.qaModeEnabled, qa: this.qaModeEnabled });
           }).catch(() => {
@@ -4028,7 +4260,7 @@
         if (skin.mode === "spine") {
           this.loadStaticShipSkin(id, skin);
           this.showSpineAnimationControl();
-          const saved = localStorage.getItem("spineAnimationEnabled_" + skin.skinId) === "true";
+          const saved = preferences.getItem("spineAnimationEnabled_" + skin.skinId) === "true";
           const checkbox = document.getElementById("spineAnimationCheckbox");
           if (this.qaModeEnabled) {
             if (checkbox) checkbox.checked = false;
@@ -4051,7 +4283,7 @@
         const revision = ++this.modeIntentRevision;
         ++this.viewerGeneration;
         this.currentDualFormMode = mode;
-        localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, mode);
+        preferences.setItem(`dualFormMode_${id}_${skin.skinId}`, mode);
         this.stopSpinePainting();
         const modeControl = document.getElementById("dualFormModeControl");
         const modeSelect = document.getElementById("dualFormModeSelect");
@@ -4073,7 +4305,7 @@
           const fallbackToStatic = () => {
             if (!isCurrent()) return;
             this.currentDualFormMode = "static";
-            localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, "static");
+            preferences.setItem(`dualFormMode_${id}_${skin.skinId}`, "static");
             const currentSelect = document.getElementById("dualFormModeSelect");
             if (currentSelect) currentSelect.value = "static";
             this.setDualFormLegacyCheckboxHidden(true);
@@ -4101,11 +4333,11 @@
       },
       showSpineAnimationControl(message = "", label = "Animation") {
         const control = document.getElementById("spineAnimationControl");
-        const status = document.getElementById("spineAnimationStatus");
+        const status2 = document.getElementById("spineAnimationStatus");
         const labelNode = document.getElementById("spineAnimationLabel");
         const legacyToggle = document.getElementById("spineAnimationLegacyToggle");
         if (control) control.hidden = false;
-        if (status) status.textContent = message;
+        if (status2) status2.textContent = message;
         if (labelNode) labelNode.textContent = label;
         if (legacyToggle) legacyToggle.hidden = this.currentDualFormMode !== null && this.currentDualFormMode !== void 0;
       },
@@ -4152,7 +4384,7 @@
         }
         const on = Boolean(enabled);
         if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
-        if (options.persist !== false) localStorage.setItem("spineAnimationEnabled_" + skinId2, String(on));
+        if (options.persist !== false) preferences.setItem("spineAnimationEnabled_" + skinId2, String(on));
         const controlLabel = isDualFormSpine ? "Static / Live2D / Spine" : isStaticDynamic ? "Static / Dynamic" : isGoldenHindDual ? "Live2D / Dynamic" : "Animation";
         this.showSpineAnimationControl(on ? isStaticDynamic ? "Loading local Dynamic model\u2026" : "Loading local Spine animation\u2026" : "", controlLabel);
         this.spinePaintingEnabled = on;
@@ -4181,7 +4413,7 @@
         if (!on) {
           this.stopSpinePainting();
           this.stopStaticViewerPlayback();
-          if (options.persist !== false) localStorage.setItem("spineAnimationEnabled_" + skinId2, "false");
+          if (options.persist !== false) preferences.setItem("spineAnimationEnabled_" + skinId2, "false");
           if (isGoldenHindDual) {
             const folder = this.resolveGoldenHindFolder();
             if (!folder) {
@@ -4189,7 +4421,7 @@
               return;
             }
             Promise.resolve(this.loadCharacter(folder)).then(() => {
-              if (this.modeIntentRevision === modeIntentRevision && this.currentViewerShipId === "960003" && this.currentUnifiedSkinId === "9600032" && document.getElementById("spineAnimationCheckbox")?.checked === false && localStorage.getItem("spineAnimationEnabled_9600032") !== "true") {
+              if (this.modeIntentRevision === modeIntentRevision && this.currentViewerShipId === "960003" && this.currentUnifiedSkinId === "9600032" && document.getElementById("spineAnimationCheckbox")?.checked === false && preferences.getItem("spineAnimationEnabled_9600032") !== "true") {
                 this.showSpineAnimationControl("", "Live2D / Dynamic");
               }
             }).catch(() => {
@@ -4269,7 +4501,7 @@
         const isGoldenHindDual = this.currentViewerShipId === "960003" && String(this.currentUnifiedSkinId) === "9600032";
         this.stopSpinePainting();
         if (!this.qaModeEnabled) {
-          localStorage.setItem("spineAnimationEnabled_" + String(this.currentUnifiedSkinId || ""), "false");
+          preferences.setItem("spineAnimationEnabled_" + String(this.currentUnifiedSkinId || ""), "false");
         }
         const checkbox = document.getElementById("spineAnimationCheckbox");
         if (checkbox) checkbox.checked = false;
@@ -4464,7 +4696,7 @@
         this.selectCharacter.innerHTML = "";
         let favs = [];
         try {
-          favs = JSON.parse(localStorage.getItem("favoriteSkins") || "[]");
+          favs = JSON.parse(preferences.getItem("favoriteSkins") || "[]");
         } catch (_) {
           favs = [];
         }
@@ -4508,7 +4740,7 @@
             } else {
               favs.push(folder);
             }
-            localStorage.setItem("favoriteSkins", JSON.stringify(favs));
+            preferences.setItem("favoriteSkins", JSON.stringify(favs));
             favBtn.classList.toggle("active", idx < 0);
             favBtn.textContent = idx < 0 ? "\u2605" : "\u2606";
           });
@@ -4642,16 +4874,16 @@
       },
       buildLocalVoiceGrid() {
         const grid = document.getElementById("localVoiceGrid");
-        const status = document.getElementById("localVoiceStatus");
+        const status2 = document.getElementById("localVoiceStatus");
         if (!grid) return;
         grid.replaceChildren();
         const cues = this.localVoiceMetadata?.cues;
-        const heading = status?.closest(".local-voice-heading");
+        const heading = status2?.closest(".local-voice-heading");
         const available = this.localVoiceMode && Array.isArray(cues) && this.localVoiceMetadata?.language === "ja-JP";
         grid.hidden = !available;
         if (heading) heading.hidden = !available;
         if (!available) {
-          if (status) status.textContent = "No local Japanese WAV package loaded.";
+          if (status2) status2.textContent = "No local Japanese WAV package loaded.";
           return;
         }
         let playableCount = 0;
@@ -4675,9 +4907,9 @@
           grid.appendChild(button);
           playableCount += 1;
         }
-        if (status) {
+        if (status2) {
           const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
-          status.textContent = playableCount ? `${playableCount} WAV clips \xB7 ${mappings.confirmed} confirmed, ${mappings.derived} inferred` : "No valid local Japanese WAV clips found.";
+          status2.textContent = playableCount ? `${playableCount} WAV clips \xB7 ${mappings.confirmed} confirmed, ${mappings.derived} inferred` : "No valid local Japanese WAV clips found.";
         }
       }
     });
@@ -4729,10 +4961,10 @@
           if (rejected) {
             if (onRejected) onRejected(audio.error?.code || null);
             else {
-              const status = document.getElementById("viewerQuoteStatus");
-              if (status) {
-                status.hidden = false;
-                status.textContent = `Voice playback failed for this local audio file (${audio.error?.code || "play rejected"}).`;
+              const status2 = document.getElementById("viewerQuoteStatus");
+              if (status2) {
+                status2.hidden = false;
+                status2.textContent = `Voice playback failed for this local audio file (${audio.error?.code || "play rejected"}).`;
               }
             }
           }
@@ -4765,13 +4997,13 @@
           return;
         }
         const source = `./assets/${this.currentCharFolder}/${relative}`;
-        const status = document.getElementById("localVoiceStatus");
-        if (status) {
+        const status2 = document.getElementById("localVoiceStatus");
+        if (status2) {
           const mappings = window.NapoliVoiceMap?.counts(this.localVoiceMetadata) || { confirmed: 0, derived: 0 };
-          status.textContent = `${this.localVoiceMetadata.cues.length} WAV clips \xB7 ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;
+          status2.textContent = `${this.localVoiceMetadata.cues.length} WAV clips \xB7 ${mappings.confirmed} confirmed, ${mappings.derived} inferred`;
         }
         this.playAudioSource(source, button, () => {
-          if (status) status.textContent = "Playback failed. Check Edge audio permissions and try again.";
+          if (status2) status2.textContent = "Playback failed. Check Edge audio permissions and try again.";
         });
       },
       playNapoliActionVoice(action, activeCard = null) {
@@ -4802,10 +5034,10 @@
         const folder = String(this.currentCharFolder || "");
         const source = staticVoice ? "./" + staticVoice.audioPath : `./assets/${folder}/sounds/${cue}.ogg`;
         this.playAudioSource(source, card, () => {
-          const status = document.getElementById("viewerQuoteStatus");
-          if (status) {
-            status.hidden = false;
-            status.textContent = "This local Japanese voice file could not be played.";
+          const status2 = document.getElementById("viewerQuoteStatus");
+          if (status2) {
+            status2.hidden = false;
+            status2.textContent = "This local Japanese voice file could not be played.";
           }
         }, staticVoice?.text || "", staticVoice ? {
           shipId: String(this.currentViewerShipId || ""),
@@ -4957,10 +5189,10 @@
             }
             if (this.model && modelCb && modelCb.checked) {
               const charKey = this.currentCharFolder || "default";
-              const curX = parseFloat(localStorage.getItem("modelOffsetX_" + charKey) || 0) + ev.movementX;
-              const curY = parseFloat(localStorage.getItem("modelOffsetY_" + charKey) || 0) + ev.movementY;
-              localStorage.setItem("modelOffsetX_" + charKey, curX);
-              localStorage.setItem("modelOffsetY_" + charKey, curY);
+              const curX = parseFloat(preferences.getItem("modelOffsetX_" + charKey) || 0) + ev.movementX;
+              const curY = parseFloat(preferences.getItem("modelOffsetY_" + charKey) || 0) + ev.movementY;
+              preferences.setItem("modelOffsetX_" + charKey, curX);
+              preferences.setItem("modelOffsetY_" + charKey, curY);
               this.applyModelTransform();
             }
             if (bgCb && bgCb.checked) {
@@ -4969,8 +5201,8 @@
               const y = parseInt(style.top || 0) + ev.movementY;
               style.left = x + "px";
               style.top = y + "px";
-              localStorage.setItem("backgroundX", x);
-              localStorage.setItem("backgroundY", y);
+              preferences.setItem("backgroundX", x);
+              preferences.setItem("backgroundY", y);
             }
           };
           const mouseup = (ev) => {
@@ -5079,7 +5311,7 @@
         }
         if (voiceSession !== this.voiceSession) return;
         this.buildLocalVoiceGrid();
-        localStorage.setItem("selectedCharacter", value);
+        preferences.setItem("selectedCharacter", value);
         this.updateRarityBadge(catalogEntry?.shipId);
         const labelEl = document.querySelector('.selectCharacter input[value="' + value + '"]');
         const openBtn = document.getElementById("openCharModalBtn");
@@ -5096,7 +5328,7 @@
           img.onload = () => {
             if (voiceSession !== this.voiceSession) return;
             selectBG(fileName);
-            localStorage.setItem("selectedBg", fileName);
+            preferences.setItem("selectedBg", fileName);
           };
           img.onerror = () => tryLoadBg(idx + 1);
           img.src = "./assets/bg/" + fileName;
@@ -5541,9 +5773,9 @@
       this.spinePaintingEnabled = false;
       this.viewerGeneration = 0;
       this.modeIntentRevision = 0;
-      this.qaModeEnabled = localStorage.getItem("qaModeEnabled") === "true";
+      this.qaModeEnabled = preferences.getItem("qaModeEnabled") === "true";
       this.qaShipIndex = 0;
-      this.voiceVolume = parseFloat(localStorage.getItem("voiceVolume") ?? 0.7);
+      this.voiceVolume = parseFloat(preferences.getItem("voiceVolume") ?? 0.7);
       this.focusTarget = { x: 0, y: 0 };
       this.focusCurrent = { x: 0, y: 0 };
       this.focusVelocity = { x: 0, y: 0 };
@@ -5572,7 +5804,7 @@
       if (dockBack) dockBack.addEventListener("click", () => this.showDock());
       if (typeof charData !== "undefined") {
         const charValues = Object.values(charData);
-        const savedChar = localStorage.getItem("selectedCharacter");
+        const savedChar = preferences.getItem("selectedCharacter");
       }
     }
     resourceRuntimeContext() {
@@ -5609,7 +5841,7 @@
       const hY = newMainOffset[1] + l * (Number(rawOffset[1]) || 0);
       const officialPosX = width / 2 + hX * screenRatio;
       const officialPosY = height / 2 - hY * screenRatio;
-      const savedPct = parseFloat(localStorage.getItem("modelSizePct_" + charKey));
+      const savedPct = parseFloat(preferences.getItem("modelSizePct_" + charKey));
       const pct = !isNaN(savedPct) && savedPct > 0 ? savedPct : 100;
       const finalScale = officialScale * (pct / 100);
       const sizeSlider = document.getElementById("modelSizeSlider");
@@ -5618,15 +5850,15 @@
       if (sizeVal) sizeVal.textContent = Math.round(pct);
       this.model.anchor.set(0.5, 0.5);
       this.model.scale.set(finalScale, finalScale);
-      const manualOffsetX = parseFloat(localStorage.getItem("modelOffsetX_" + charKey) || 0);
-      const manualOffsetY = parseFloat(localStorage.getItem("modelOffsetY_" + charKey) || 0);
+      const manualOffsetX = parseFloat(preferences.getItem("modelOffsetX_" + charKey) || 0);
+      const manualOffsetY = parseFloat(preferences.getItem("modelOffsetY_" + charKey) || 0);
       this.model.position.set(officialPosX + manualOffsetX, officialPosY + manualOffsetY);
     }
     resetView() {
       const charKey = this.currentCharFolder || "default";
-      localStorage.removeItem("modelSizePct_" + charKey);
-      localStorage.removeItem("modelOffsetX_" + charKey);
-      localStorage.removeItem("modelOffsetY_" + charKey);
+      preferences.removeItem("modelSizePct_" + charKey);
+      preferences.removeItem("modelOffsetX_" + charKey);
+      preferences.removeItem("modelOffsetY_" + charKey);
       this.applyModelTransform();
     }
     async resetPose() {
@@ -5759,7 +5991,7 @@
           const val = e.target.value;
           volVal.textContent = val;
           this.voiceVolume = val / 100;
-          localStorage.setItem("voiceVolume", this.voiceVolume);
+          preferences.setItem("voiceVolume", this.voiceVolume);
           if (this.currentAudio) this.currentAudio.volume = this.voiceVolume;
         });
       }
@@ -5770,14 +6002,14 @@
           const pct = Math.max(20, parseFloat(e.target.value));
           sizeVal.textContent = Math.round(pct);
           const charKey = this.currentCharFolder || "default";
-          localStorage.setItem("modelSizePct_" + charKey, pct);
+          preferences.setItem("modelSizePct_" + charKey, pct);
           this.applyModelTransform();
         });
       }
       const bgImg = document.getElementById("backgroundImage");
       const bgSlider = document.getElementById("backgroundSizeSlider");
       const bgVal = document.getElementById("bgSizeVal");
-      const initBgSize = parseFloat(localStorage.getItem("backgroundSize") ?? 100);
+      const initBgSize = parseFloat(preferences.getItem("backgroundSize") ?? 100);
       if (bgImg) {
         bgImg.style.width = initBgSize + "%";
         bgImg.style.height = initBgSize + "%";
@@ -5792,13 +6024,13 @@
             bgImg.style.width = val + "%";
             bgImg.style.height = val + "%";
           }
-          localStorage.setItem("backgroundSize", val);
+          preferences.setItem("backgroundSize", val);
         });
       }
       const bgPos = document.getElementById("backgroundImagePosition");
       if (bgPos) {
-        bgPos.style.left = parseFloat(localStorage.getItem("backgroundX") || 0) + "px";
-        bgPos.style.top = parseFloat(localStorage.getItem("backgroundY") || 0) + "px";
+        bgPos.style.left = parseFloat(preferences.getItem("backgroundX") || 0) + "px";
+        bgPos.style.top = parseFloat(preferences.getItem("backgroundY") || 0) + "px";
       }
       setInterval(() => {
         const chatterCb = document.getElementById("idleChatterCheckbox");
@@ -5893,17 +6125,17 @@
       }
       const oathCb = document.getElementById("oathModeCheckbox");
       if (oathCb) {
-        oathCb.checked = localStorage.getItem("oathMode") === "true";
+        oathCb.checked = preferences.getItem("oathMode") === "true";
         oathCb.addEventListener("change", () => {
-          localStorage.setItem("oathMode", oathCb.checked);
+          preferences.setItem("oathMode", oathCb.checked);
         });
       }
       const subCb = document.getElementById("showSubtitlesCheckbox");
       if (subCb) {
-        const savedSub = localStorage.getItem("showSubtitles");
+        const savedSub = preferences.getItem("showSubtitles");
         subCb.checked = savedSub === null ? true : savedSub === "true";
         subCb.addEventListener("change", () => {
-          localStorage.setItem("showSubtitles", subCb.checked);
+          preferences.setItem("showSubtitles", subCb.checked);
           this.renderSubtitle(this.subtitleText);
         });
       }
@@ -5924,7 +6156,7 @@
     const viewer = new Viewer();
     window.viewerInstance = viewer;
     if (Array.isArray(window.viewerRuntimeData?.backgroundData) && window.viewerRuntimeData.backgroundData.length > 0) {
-      selectBG(localStorage.getItem("selectedBg") || window.viewerRuntimeData.backgroundData[0]);
+      selectBG(preferences.getItem("selectedBg") || window.viewerRuntimeData.backgroundData[0]);
     }
     return viewer;
   }
@@ -5932,10 +6164,14 @@
   window.reloadAnimation = reloadAnimation;
   window.Viewer = Viewer;
   if (typeof document !== "undefined") {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", startViewer, { once: true });
-    } else if (document.readyState === "interactive" || document.readyState === "complete") {
+    const boot = async () => {
+      await initializePreferences();
       startViewer();
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", boot, { once: true });
+    } else if (document.readyState === "interactive" || document.readyState === "complete") {
+      void boot();
     }
   }
 })();

@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 export function installQaMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
         handleQaKeydown(event) {
@@ -41,14 +42,14 @@ export function installQaMethods(ViewerClass) {
 
         qaReports() {
                 try {
-                    const records = JSON.parse(localStorage.getItem('manualQaReports') || '[]');
+                    const records = JSON.parse(preferences.getItem('manualQaReports') || '[]');
                     return Array.isArray(records) ? records.filter(item => item && typeof item === 'object') : [];
                 } catch (_) { return []; }
             },
 
         setQaMode(enabled) {
                 this.qaModeEnabled = Boolean(enabled);
-                localStorage.setItem('qaModeEnabled', String(this.qaModeEnabled));
+                preferences.setItem('qaModeEnabled', String(this.qaModeEnabled));
                 const ids = this.qaShipIds();
                 if (this.qaModeEnabled && this.currentViewerShipId) {
                     this.qaShipIndex = Math.max(0, ids.indexOf(String(this.currentViewerShipId)));
@@ -178,7 +179,7 @@ export function installQaMethods(ViewerClass) {
                 };
                 const records = this.qaReports();
                 records.push(record);
-                localStorage.setItem('manualQaReports', JSON.stringify(records));
+                preferences.setItem('manualQaReports', JSON.stringify(records));
                 document.getElementById('qaReportDescription').value = '';
                 document.getElementById('qaReportCategory').value = '';
                 this.toggleQaReportForm(false);
@@ -242,7 +243,7 @@ export function installQaMethods(ViewerClass) {
                     remove.type = 'button';
                     remove.textContent = 'Delete';
                     remove.addEventListener('click', () => {
-                        localStorage.setItem('manualQaReports', JSON.stringify(this.qaReports().filter(value => value.id !== record.id)));
+                        preferences.setItem('manualQaReports', JSON.stringify(this.qaReports().filter(value => value.id !== record.id)));
                         this.updateQaControls();
                     });
                     item.append(summary, remove);

@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 import { releaseLiveModel } from './live-model-lifetime.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
 
@@ -53,7 +54,7 @@ export function installModesMethods(ViewerClass) {
                     this.selectedDualSkinFolder = skin.folder;
                     document.body.classList.remove('static-viewer-mode');
                     this.showSpineAnimationControl('', 'Static / Dynamic');
-                    const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) !== 'false';
+                    const saved = preferences.getItem('spineAnimationEnabled_' + skin.skinId) !== 'false';
                     const checkbox = document.getElementById('spineAnimationCheckbox');
                     if (checkbox) checkbox.checked = saved;
                     if (saved) {
@@ -77,14 +78,14 @@ export function installModesMethods(ViewerClass) {
                     this.selectedDualSkinFolder = skin.folder;
                     document.body.classList.remove('static-viewer-mode');
                     this.showSpineAnimationControl('', 'Live2D / Dynamic');
-                    const saved = this.qaModeEnabled || localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
+                    const saved = this.qaModeEnabled || preferences.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
                     const checkbox = document.getElementById('spineAnimationCheckbox');
                     if (checkbox) checkbox.checked = saved;
                     Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
                         if (this.modeIntentRevision !== modeIntentRevision ||
                             this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId ||
                             document.getElementById('spineAnimationCheckbox')?.checked !== saved ||
-                            (!this.qaModeEnabled && (localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true') !== saved)) return;
+                            (!this.qaModeEnabled && (preferences.getItem('spineAnimationEnabled_' + skin.skinId) === 'true') !== saved)) return;
                         this.showSpineAnimationControl('', 'Live2D / Dynamic');
                         if (saved) this.setSpineAnimationEnabled(true, { persist: !this.qaModeEnabled, qa: this.qaModeEnabled });
                     }).catch(() => {
@@ -99,7 +100,7 @@ export function installModesMethods(ViewerClass) {
                 if (skin.mode === 'spine') {
                     this.loadStaticShipSkin(id, skin);
                     this.showSpineAnimationControl();
-                    const saved = localStorage.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
+                    const saved = preferences.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
                     const checkbox = document.getElementById('spineAnimationCheckbox');
                     if (this.qaModeEnabled) {
                         if (checkbox) checkbox.checked = false;
@@ -123,7 +124,7 @@ export function installModesMethods(ViewerClass) {
                 const revision = ++this.modeIntentRevision;
                 ++this.viewerGeneration;
                 this.currentDualFormMode = mode;
-                localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, mode);
+                preferences.setItem(`dualFormMode_${id}_${skin.skinId}`, mode);
                 this.stopSpinePainting();
                 const modeControl = document.getElementById('dualFormModeControl');
                 const modeSelect = document.getElementById('dualFormModeSelect');
@@ -147,7 +148,7 @@ export function installModesMethods(ViewerClass) {
                     const fallbackToStatic = () => {
                         if (!isCurrent()) return;
                         this.currentDualFormMode = 'static';
-                        localStorage.setItem(`dualFormMode_${id}_${skin.skinId}`, 'static');
+                        preferences.setItem(`dualFormMode_${id}_${skin.skinId}`, 'static');
                         const currentSelect = document.getElementById('dualFormModeSelect');
                         if (currentSelect) currentSelect.value = 'static';
                         this.setDualFormLegacyCheckboxHidden(true);
@@ -235,7 +236,7 @@ export function installModesMethods(ViewerClass) {
                 }
                 const on = Boolean(enabled);
                 if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
-                if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, String(on));
+                if (options.persist !== false) preferences.setItem('spineAnimationEnabled_' + skinId, String(on));
                 const controlLabel = isDualFormSpine ? 'Static / Live2D / Spine' :
                     (isStaticDynamic ? 'Static / Dynamic' : (isGoldenHindDual ? 'Live2D / Dynamic' : 'Animation'));
                 this.showSpineAnimationControl(on ? (isStaticDynamic ? 'Loading local Dynamic model…' : 'Loading local Spine animation…') : '', controlLabel);
@@ -267,7 +268,7 @@ export function installModesMethods(ViewerClass) {
                 if (!on) {
                     this.stopSpinePainting();
                     this.stopStaticViewerPlayback();
-                    if (options.persist !== false) localStorage.setItem('spineAnimationEnabled_' + skinId, 'false');
+                    if (options.persist !== false) preferences.setItem('spineAnimationEnabled_' + skinId, 'false');
                     if (isGoldenHindDual) {
                         const folder = this.resolveGoldenHindFolder();
                         if (!folder) {
@@ -278,7 +279,7 @@ export function installModesMethods(ViewerClass) {
                             if (this.modeIntentRevision === modeIntentRevision &&
                                 this.currentViewerShipId === '960003' && this.currentUnifiedSkinId === '9600032' &&
                                 document.getElementById('spineAnimationCheckbox')?.checked === false &&
-                                localStorage.getItem('spineAnimationEnabled_9600032') !== 'true') {
+                                preferences.getItem('spineAnimationEnabled_9600032') !== 'true') {
                                 this.showSpineAnimationControl('', 'Live2D / Dynamic');
                             }
                         }).catch(() => {
@@ -363,7 +364,7 @@ export function installModesMethods(ViewerClass) {
                     String(this.currentUnifiedSkinId) === '9600032';
                 this.stopSpinePainting();
                 if (!this.qaModeEnabled) {
-                    localStorage.setItem('spineAnimationEnabled_' + String(this.currentUnifiedSkinId || ''), 'false');
+                    preferences.setItem('spineAnimationEnabled_' + String(this.currentUnifiedSkinId || ''), 'false');
                 }
                 const checkbox = document.getElementById('spineAnimationCheckbox');
                 if (checkbox) checkbox.checked = false;

@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 import { releaseLiveModel, trackMotions } from './live-model-lifetime.js';
 import { charData, smoothDamp, applyParaRangeFocus, selectBG } from './foundation.js';
 
@@ -58,7 +59,7 @@ export function installAnimationMethods(ViewerClass) {
                 }
                 if (voiceSession !== this.voiceSession) return;
                 this.buildLocalVoiceGrid();
-                localStorage.setItem('selectedCharacter', value);
+                preferences.setItem('selectedCharacter', value);
                 this.updateRarityBadge(catalogEntry?.shipId);
 
                 const labelEl = document.querySelector('.selectCharacter input[value="' + value + '"]');
@@ -77,7 +78,7 @@ export function installAnimationMethods(ViewerClass) {
                     img.onload = () => {
                         if (voiceSession !== this.voiceSession) return;
                         selectBG(fileName);
-                        localStorage.setItem('selectedBg', fileName);
+                        preferences.setItem('selectedBg', fileName);
                     };
                     img.onerror = () => tryLoadBg(idx + 1);
                     img.src = "./assets/bg/" + fileName;

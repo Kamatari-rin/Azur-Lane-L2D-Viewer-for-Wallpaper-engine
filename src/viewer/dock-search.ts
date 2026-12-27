@@ -1,3 +1,4 @@
+import { preferences } from './preferences.js';
 import { createDockQuery, facetValues, rarityOptions, type DockFacet, type DockQuery, type DockRow, type DockSort } from '../domain/dock-search.js';
 import type { ShipSkinRepository } from '../domain/index.js';
 import metadata from './dock-search-data.json' with { type: 'json' };
@@ -36,7 +37,7 @@ const labels: Partial<Record<DockFacet, Record<string, string>>> = {
 
 function favorites(): Set<string> {
     try {
-        const folders = JSON.parse(localStorage.getItem('favoriteSkins') || '[]');
+        const folders = JSON.parse(preferences.getItem('favoriteSkins') || '[]');
         if (Array.isArray(folders)) return new Set(folders);
     } catch { /* Leave invalid user data untouched. */ }
     return new Set();
@@ -216,7 +217,7 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         for (const row of rows) {
             row.favorite = installed.get(row.shipId)?.some(pkg => saved.has(pkg.folder)) ?? false;
             row.preferred = ['viewerDefaultSkin_', 'dockPortrait_'].some(prefix =>
-                row.skinIds.includes(localStorage.getItem(prefix + row.shipId) ?? ''));
+                row.skinIds.includes(preferences.getItem(prefix + row.shipId) ?? ''));
         }
         if (!initial && (state.filters.has('favorite') || state.filters.has('preferred'))) apply();
     };

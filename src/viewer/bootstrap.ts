@@ -1,3 +1,4 @@
+import { initializePreferences, preferences } from './preferences.js';
 import { Viewer } from './viewer.js';
 import { reloadAnimation, selectBG } from './foundation.js';
 
@@ -19,7 +20,7 @@ export function startViewer(): Viewer {
 
     if (Array.isArray((window as any).viewerRuntimeData?.backgroundData) &&
         (window as any).viewerRuntimeData.backgroundData.length > 0) {
-        selectBG(localStorage.getItem('selectedBg') || (window as any).viewerRuntimeData.backgroundData[0]);
+        selectBG(preferences.getItem('selectedBg') || (window as any).viewerRuntimeData.backgroundData[0]);
     }
     return viewer;
 }
@@ -29,9 +30,13 @@ window.reloadAnimation = reloadAnimation;
 window.Viewer = Viewer;
 
 if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', startViewer, { once: true });
-    } else if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    const boot = async () => {
+        await initializePreferences();
         startViewer();
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot, { once: true });
+    } else if (document.readyState === 'interactive' || document.readyState === 'complete') {
+        void boot();
     }
 }
