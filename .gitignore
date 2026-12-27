@@ -6,6 +6,8 @@ reports/voice-routing-audit.md
 reports/voice-recovery-manifest.json
 node_modules/
 dist/
+desktop/bin/
+desktop/obj/
 js/viewer-runtime/
 assets/.last_changelog_run
 js/charData.js

@@ -46,6 +46,15 @@ class ProfileTests(unittest.TestCase):
                 other.update(current["revision"], entry)
         self.assertEqual(other.snapshot()["profile"], current)
 
+    def test_validated_window_layout_uses_profile_transaction(self):
+        layout = {"version": 1, "width": 1150, "height": 750, "state": "fullscreen"}
+        valid = json.dumps(layout)
+        saved = self.store.update(self.start, {"desktopWindow": valid})["profile"]
+        for invalid in ({"height": 2}, {"width": 1150.5}, {"state": "minimized"}, {"version": True}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.store.update(saved["revision"], {"desktopWindow": json.dumps({**layout, **invalid})})
+        self.assertEqual(self.store.snapshot()["profile"]["preferences"]["desktopWindow"], valid)
+
     def test_skin_transform_validation_and_independent_reset(self):
         static = "skinTransform_aljp_50301_503011_static"
         spine = "skinTransform_aljp_50301_503011_spine"

@@ -84,6 +84,10 @@ export class Viewer {
             }
         }
 
+    saveDockState() {
+            this.dockState?.saveScroll();
+        }
+
     resourceRuntimeContext() {
             return this.currentStaticSkin
                 ? { shipId: String(this.currentStaticShipId || ''), skinId: String(this.currentStaticSkin.skinId || ''), mode: 'static' }

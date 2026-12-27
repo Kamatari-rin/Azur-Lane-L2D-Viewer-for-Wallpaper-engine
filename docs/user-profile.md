@@ -16,6 +16,7 @@
 | dualFormMode_<shipId>_<skinId> | static, live2d или spine. Явное значение имеет приоритет. При его отсутствии сохраняется прежний выбор по флагам анимации компонентных skinId. |
 | dockDensity, viewerSkinRailCollapsed | compact, medium или large, а также состояние панели скинов. |
 | dockState | JSON версии 1 с полями text, filters, sort, descending, panelOpen и anchor. anchor равен null в начале списка или содержит строковый shipId и целочисленный offset в CSS-пикселях. filters хранит списки выбранных значений по группам. [Поведение Dock](dock-filters.md) |
+| desktopWindow | Размер обычного окна в логических единицах и состояние normal, maximized или fullscreen. Записывается Windows-приложением при закрытии. [Windows launcher](windows-launcher.md) |
 | voiceVolume, oathMode, showSubtitles | Громкость 0–1, режим клятвы, субтитры. |
 | modelSizePct_*, modelOffsetX_*, modelOffsetY_* | Текущие проценты и смещения по папке или charKey. Сохраняются в исходных единицах. |
 | skinTransform_aljp_<shipId>_<skinId>_<representation> | JSON версии 1 с относительными смещениями и множителем масштаба для одного представления скина. [Координаты и управление](skin-transforms.md) |

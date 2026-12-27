@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
+from threading import Thread
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -217,10 +218,40 @@ def create_server(directory: Path) -> ThreadingHTTPServer:
     directory = directory.resolve()
     if directory.is_relative_to(ROOT) or ROOT.is_relative_to(directory):
         raise ValueError("Choose a dedicated profile directory outside the Viewer installation.")
+    store = ProfileStore(directory)
     server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-    server.profile_store = ProfileStore(directory)
+    server.profile_store = store
     server.profile_token = secrets.token_urlsafe(32)
     return server
+
+
+def serve_managed(directory: Path) -> int:
+    """Private child protocol for the Windows host. EOF requests shutdown."""
+    try:
+        verify_package()
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, RecursionError) as error:
+        print(json.dumps({"error": "package", "detail": str(error)}), flush=True)
+        return 1
+    try:
+        server = create_server(directory)
+    except (OSError, ValueError):
+        print(json.dumps({"error": "backend"}), flush=True)
+        return 1
+
+    def wait_for_parent():
+        try:
+            sys.stdin.buffer.read(1)
+        finally:
+            server.shutdown()
+
+    with server:
+        try:
+            print(json.dumps({"port": server.server_port}), flush=True)
+        except OSError:
+            return 1
+        Thread(target=wait_for_parent, daemon=True).start()
+        server.serve_forever(poll_interval=0.1)
+    return 0
 
 
 def main() -> int:
@@ -230,6 +261,7 @@ def main() -> int:
     parser.add_argument("--profile-dir", type=Path, default=default_base / "NagamiViewer" / "profile",
                         help="Dedicated directory outside the Viewer installation.")
     profile_command = parser.add_mutually_exclusive_group()
+    profile_command.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     profile_command.add_argument("--check-profile", type=Path, help="Validate a profile file and exit.")
     profile_command.add_argument("--restore-profile", type=Path,
                                  help="Replace the local profile from a validated file and exit.")
@@ -237,6 +269,8 @@ def main() -> int:
     if sys.version_info < (3, 10):
         print("Python 3.10 or newer is required.")
         return 1
+    if args.managed:
+        return serve_managed(args.profile_dir)
     try:
         if args.check_profile:
             validate_profile(read_json(args.check_profile))

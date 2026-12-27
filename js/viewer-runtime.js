@@ -21,7 +21,8 @@
       "favoriteSkins",
       "manualQaReports",
       "dockDensity",
-      "dockState"
+      "dockState",
+      "desktopWindow"
     ],
     scoped: [
       "viewerDefaultSkin",
@@ -181,6 +182,9 @@
     });
     return inFlight;
   }
+  function hasFileProfile() {
+    return profile !== void 0;
+  }
   async function applyAndReload(operation, values) {
     if (pending && pending.operation !== "save") return;
     if (!await flush() || pending || changed.size) return;
@@ -301,7 +305,7 @@
     } catch {
     }
   }
-  async function initializePreferences() {
+  async function initializePreferences(requireFileProfile = false) {
     status = "Browser settings \xB7 this origin only";
     if (location.protocol === "http:" && location.hostname === "127.0.0.1") {
       const dialog = document.getElementById("profileUnavailable");
@@ -310,7 +314,7 @@
       for (; ; ) {
         try {
           const result = await request();
-          if (dialog.open && !result) throw new Error("Local profile endpoint unavailable");
+          if ((requireFileProfile || dialog.open) && !result) throw new Error("Local profile endpoint unavailable");
           if (result) {
             profile = result.profile;
             token = result.token;
@@ -6315,6 +6319,9 @@
         const savedChar = preferences.getItem("selectedCharacter");
       }
     }
+    saveDockState() {
+      this.dockState?.saveScroll();
+    }
     resourceRuntimeContext() {
       return this.currentStaticSkin ? { shipId: String(this.currentStaticShipId || ""), skinId: String(this.currentStaticSkin.skinId || ""), mode: "static" } : { shipId: String(this.currentViewerShipId || ""), skinId: String(this.currentUnifiedSkinId || ""), mode: this.localVoiceMode ? "local-voice" : "dynamic" };
     }
@@ -6694,6 +6701,50 @@
   installInteractionMethods(Viewer);
   installAnimationMethods(Viewer);
 
+  // src/viewer/desktop-host.ts
+  function parseDesktopWindow(value) {
+    if (!value || typeof value !== "object") return null;
+    const layout = value;
+    return Object.keys(layout).length === 4 && layout.version === 1 && Number.isInteger(layout.width) && layout.width >= 320 && layout.width <= 8192 && Number.isInteger(layout.height) && layout.height >= 240 && layout.height <= 8192 && ["normal", "maximized", "fullscreen"].includes(layout.state) ? layout : null;
+  }
+  function bindDesktopHost() {
+    const host = window;
+    const channel = host.nagamiDesktop && host.chrome?.webview;
+    if (!channel) return void 0;
+    let saveDock;
+    channel.addEventListener("message", async ({ data }) => {
+      if (data?.type !== "close" || typeof data.requestId !== "string" || !/^[0-9a-f]{32}$/.test(data.requestId)) return;
+      const layout = parseDesktopWindow(data.window);
+      let saved = false;
+      try {
+        saveDock?.();
+        if (layout && hasFileProfile() && saveDock) preferences.setItem("desktopWindow", JSON.stringify(layout));
+        saved = await flush();
+      } catch {
+      } finally {
+        channel.postMessage({ type: "closed", requestId: data.requestId, saved });
+      }
+    });
+    return (saveDockState) => {
+      saveDock = saveDockState;
+      document.addEventListener("keydown", (event) => {
+        if (event.defaultPrevented || event.repeat) return;
+        if (event.key === "F11") {
+          event.preventDefault();
+          channel.postMessage({ type: "toggleFullscreen" });
+        } else if (event.key === "Escape" && !document.querySelector("dialog[open], #charModal.open")) {
+          channel.postMessage({ type: "leaveFullscreen" });
+        }
+      });
+      let layout = null;
+      try {
+        layout = parseDesktopWindow(JSON.parse(preferences.getItem("desktopWindow") ?? "null"));
+      } catch {
+      }
+      channel.postMessage({ type: "ready", window: layout });
+    };
+  }
+
   // src/viewer/bootstrap.ts
   function startViewer() {
     window.selectBG = selectBG;
@@ -6710,8 +6761,10 @@
   window.Viewer = Viewer;
   if (typeof document !== "undefined") {
     const boot = async () => {
-      await initializePreferences();
-      startViewer();
+      const desktopReady = bindDesktopHost();
+      await initializePreferences(Boolean(desktopReady));
+      const viewer = startViewer();
+      desktopReady?.(() => viewer.saveDockState());
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });

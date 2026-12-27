@@ -84,6 +84,18 @@ def validate_skin_transform(value):
             raise ValueError("Invalid skin transform " + field)
 
 
+def validate_desktop_window(value):
+    if len(value.encode()) > 256:
+        raise ValueError("Window layout exceeds size limit")
+    layout = decode_json(value.encode())
+    if (not isinstance(layout, dict) or set(layout) != {"version", "width", "height", "state"}
+            or type(layout["version"]) is not int or layout["version"] != 1
+            or type(layout["width"]) is not int or not 320 <= layout["width"] <= 8192
+            or type(layout["height"]) is not int or not 240 <= layout["height"] <= 8192
+            or layout["state"] not in ("normal", "maximized", "fullscreen")):
+        raise ValueError("Invalid desktop window layout")
+
+
 def valid_preferences(values):
     if not isinstance(values, dict) or len(values) > 16000:
         raise ValueError("Invalid preferences")
@@ -99,6 +111,8 @@ def valid_preferences(values):
             raise ValueError("Invalid preference value")
         if transform:
             validate_skin_transform(value)
+        elif kind == "desktopWindow":
+            validate_desktop_window(value)
         elif kind == "dockState":
             validate_dock_state(value)
         elif kind in {"favoriteSkins", "manualQaReports"}:

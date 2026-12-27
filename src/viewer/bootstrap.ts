@@ -1,6 +1,7 @@
 import { initializePreferences, preferences } from './preferences.js';
 import { Viewer } from './viewer.js';
 import { reloadAnimation, selectBG } from './foundation.js';
+import { bindDesktopHost } from './desktop-host.js';
 
 declare global {
     interface Window {
@@ -31,8 +32,10 @@ window.Viewer = Viewer;
 
 if (typeof document !== 'undefined') {
     const boot = async () => {
-        await initializePreferences();
-        startViewer();
+        const desktopReady = bindDesktopHost();
+        await initializePreferences(Boolean(desktopReady));
+        const viewer = startViewer();
+        desktopReady?.(() => viewer.saveDockState());
     };
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', boot, { once: true });
