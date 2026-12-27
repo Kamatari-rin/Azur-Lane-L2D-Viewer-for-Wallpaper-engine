@@ -5,8 +5,10 @@ import { charData, smoothDamp, applyParaRangeFocus, selectBG } from './foundatio
 
 export function installAnimationMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
-        async loadCharacter(value) {
+        async loadCharacter(value, selectedSkin) {
                 const generation = ++this.viewerGeneration;
+                this.transformEditor?.attach();
+                this.liveTransformKey = null;
                 this.stopSpinePainting();
                 this.app?.start?.();
                 const loadSession = this.modelLoadSession = { generation };
@@ -14,7 +16,7 @@ export function installAnimationMethods(ViewerClass) {
                 this.clearQuotePlayback();
                 this.currentCharFolder = value;
                 this.voiceSession = loadSession;
-                const catalogEntry = this.dockCatalog.find(item => item.folder === value);
+                const catalogEntry = selectedSkin || this.dockCatalog.find(item => item.folder === value);
                 if (catalogEntry) {
                     this.currentViewerShipId = String(catalogEntry.shipId);
                     this.currentUnifiedSkinId = String(catalogEntry.skinId);
@@ -182,7 +184,7 @@ export function installAnimationMethods(ViewerClass) {
                 });
 
                     this.app.stage.addChild(model);
-                    this.applyModelTransform();
+                    this.attachLiveTransform(catalogEntry?.shipId, catalogEntry?.skinId);
                     this.populateAnimationsList(model);
                     this.buildQuotesGrid();
 
@@ -224,7 +226,7 @@ export function installAnimationMethods(ViewerClass) {
                         });
 
                         trackMotions(this.nagamiController);
-                        this.nagamiController.setFocusEnabled(!!document.getElementById('lookAtPointerCheckbox')?.checked);
+                        this.nagamiController.setFocusEnabled(!this.transformEditor?.active && !!document.getElementById('lookAtPointerCheckbox')?.checked);
                         this.nagamiController.beginWarmup();
                         this.nagamiController.endWarmup();
                         await this.nagamiController.trigger("idle", { force: true });
@@ -254,6 +256,7 @@ export function installAnimationMethods(ViewerClass) {
                     // Returning to Dock can dispose the controller during the initial idle trigger.
                     if (loadSession !== this.modelLoadSession) return;
                     console.error("Fehler beim Laden des Live2D-Modells:", err);
+                    if (selectedSkin?.mode === 'dualform') throw err;
                 }
             },
 

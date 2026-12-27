@@ -8,5 +8,6 @@
     "viewerDefaultSkin", "dockPortrait", "migratedShip", "spineAnimationEnabled",
     "dualFormMode", "modelSizePct", "modelOffsetX", "modelOffsetY"
   ],
-  "suffixMaxLength": 240
+  "suffixMaxLength": 240,
+  "skinTransformKeyPattern": "skinTransform_aljp_[0-9]{1,32}_[0-9]{1,32}_(static|live2d|spine)"
 }

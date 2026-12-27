@@ -79,6 +79,7 @@
         <img id="backgroundImage" class="backgroundimage" alt="bg">
     </div>
     <div class="Canvas"></div>
+    <div id="modelTransformSurface" aria-hidden="true" hidden></div>
     <img id="staticViewerPainting" hidden alt="">
     <div id="staticViewerNotice" hidden>The full-size JP skin illustration is unavailable locally.</div>
 
@@ -92,6 +93,22 @@
             <button id="tab-animations-button" class="tab-btn" data-tab="tab-animations">Animations</button>
         </div>
 
+        <button type="button" id="adjustModel" class="action-btn" hidden>Adjust Model</button>
+        <fieldset id="modelTransformEditor" hidden>
+            <legend>Adjust Model</legend>
+            <p>Drag the model or scroll to zoom. Values are percentages.</p>
+            <div class="model-transform-fields">
+                <label>X <input id="modelTransformX" type="number" min="-200" max="200" step="any" required></label>
+                <label>Y <input id="modelTransformY" type="number" min="-200" max="200" step="any" required></label>
+                <label>Scale <input id="modelTransformScale" type="number" min="10" max="500" step="any" required></label>
+            </div>
+            <div class="model-transform-actions">
+                <button type="button" id="modelTransformCenter">Center</button>
+                <button type="button" id="modelTransformReset">Reset</button>
+                <button type="button" id="modelTransformSave">Save</button>
+                <button type="button" id="modelTransformCancel">Cancel</button>
+            </div>
+        </fieldset>
         <div id="tab-viewer" class="tab-pane active">
             <div class="sec-title">Volume</div>
             <div class="slider-row">

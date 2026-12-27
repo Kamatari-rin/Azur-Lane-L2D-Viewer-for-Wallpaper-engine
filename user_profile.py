@@ -18,6 +18,7 @@ EXACT_KEYS = set(KEYS["exact"])
 SCOPED = re.compile("(" + "|".join(map(re.escape, KEYS["scoped"])) + r")_[A-Za-z0-9_-]{1,"
                     + str(KEYS["suffixMaxLength"]) + "}")
 REVISION = re.compile(r"[a-f0-9]{32}")
+SKIN_TRANSFORM_KEY = re.compile(KEYS["skinTransformKeyPattern"])
 
 
 class ProfileConflict(Exception):
@@ -70,19 +71,35 @@ def validate_dock_state(value):
         raise ValueError("Invalid Dock anchor")
 
 
+def validate_skin_transform(value):
+    if len(value.encode()) > 256:
+        raise ValueError("Skin transform exceeds size limit")
+    transform = decode_json(value.encode())
+    if (not isinstance(transform, dict) or set(transform) != {"version", "x", "y", "scale"}
+            or type(transform["version"]) not in (int, float) or transform["version"] != 1):
+        raise ValueError("Invalid skin transform")
+    for field, minimum, maximum in (("x", -2, 2), ("y", -2, 2), ("scale", 0.1, 5)):
+        number = transform[field]
+        if type(number) not in (int, float) or not minimum <= number <= maximum:
+            raise ValueError("Invalid skin transform " + field)
+
+
 def valid_preferences(values):
     if not isinstance(values, dict) or len(values) > 16000:
         raise ValueError("Invalid preferences")
     for key, value in values.items():
         scoped = SCOPED.fullmatch(key) if isinstance(key, str) else None
+        transform = isinstance(key, str) and SKIN_TRANSFORM_KEY.fullmatch(key)
         kind = scoped[1] if scoped else key
-        if not scoped and key not in EXACT_KEYS:
+        if not scoped and not transform and key not in EXACT_KEYS:
             raise ValueError("Unknown preference")
         if value is None:
             continue
         if not isinstance(value, str) or "\x00" in value:
             raise ValueError("Invalid preference value")
-        if kind == "dockState":
+        if transform:
+            validate_skin_transform(value)
+        elif kind == "dockState":
             validate_dock_state(value)
         elif kind in {"favoriteSkins", "manualQaReports"}:
             items = decode_json(value.encode())

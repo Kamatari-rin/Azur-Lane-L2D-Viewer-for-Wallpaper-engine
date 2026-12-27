@@ -1,5 +1,18 @@
 #staticViewerPainting { position: fixed; inset: 0; z-index: 3; width: 100vw; height: 100vh; object-fit: contain; object-position: center; transform: scale(1.08); pointer-events: none; }
 #staticViewerPainting[hidden] { display: none; }
+#modelTransformSurface { position: fixed; inset: 0; z-index: 8; cursor: grab; touch-action: none; }
+#modelTransformSurface:active { cursor: grabbing; }
+#modelTransformEditor { min-width: 0; margin: 0 0 10px; padding: 8px; border: 1px solid #475569; border-radius: 7px; }
+#modelTransformEditor p { margin: 0 0 8px; font-size: 12px; }
+.model-transform-fields, .model-transform-actions { display: grid; gap: 5px; }
+.model-transform-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 8px; }
+.model-transform-fields input { display: block; width: 100%; color: #eef6ff; background: #101520; border: 1px solid #64748b; border-radius: 4px; padding: 4px; }
+.model-transform-fields input:invalid { border-color: #fb7185; }
+.model-transform-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.model-transform-actions button { padding: 5px 2px; color: #eef6ff; background: #24374f; border: 1px solid #64748b; border-radius: 4px; cursor: pointer; }
+.model-transform-actions button:disabled { opacity: .5; cursor: default; }
+#modelTransformSave:not(:disabled) { background: #036487; }
+#adjustModel[hidden], #modelTransformEditor[hidden], #modelTransformSurface[hidden] { display: none; }
 #spineAnimationControl { margin: 10px 0; padding: 9px 10px; border: 1px solid #334155; border-radius: 7px; background: #1e293b; }
 #spineAnimationControl[hidden] { display: none; }
 #spineAnimationStatus { display: block; margin-top: 5px; color: #94a3b8; font-size: 11px; }

@@ -125,7 +125,8 @@ export function installInteractionMethods(ViewerClass) {
 
                 document.addEventListener('mousedown', (e) => {
                     if (e.button !== 0) return;
-                    if (e.target.closest('#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn')) return;
+                    if (this.transformEditor?.active ||
+                        e.target.closest('#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn, #modelTransformSurface')) return;
 
                     dragStart = { x: e.clientX, y: e.clientY };
                     hasMoved = false;
@@ -136,6 +137,7 @@ export function installInteractionMethods(ViewerClass) {
                     const bgCb = document.getElementById('backgroundPositionCheckbox');
 
                     const canInteract = this.model && (!disableCb || !disableCb.checked) && (!modelCb || !modelCb.checked) && (!bgCb || !bgCb.checked);
+                    const model = this.model;
 
                     if (canInteract && this.nagamiController) {
                         const pt = getCanvasCoords(e.clientX, e.clientY);
@@ -144,6 +146,7 @@ export function installInteractionMethods(ViewerClass) {
                     }
 
                     const mousemove = (ev) => {
+                        if (this.transformEditor?.active || this.model !== model) return;
                         if (dragStart && Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) > 6) {
                             hasMoved = true;
                         }
@@ -181,18 +184,18 @@ export function installInteractionMethods(ViewerClass) {
                         window.removeEventListener('mousemove', mousemove);
                         window.removeEventListener('mouseup', mouseup);
 
-                        if (canInteract && this.nagamiController) {
+                        if (canInteract && this.model === model && this.nagamiController) {
                             const pt = getCanvasCoords(ev.clientX, ev.clientY);
                             this.nagamiController.setPointerDown(false);
 
-                            if (activeDragPart) {
+                            if (activeDragPart && !this.transformEditor?.active) {
                                 this.nagamiController.releaseDragPointer(pt.x, pt.y);
                                 activeDragPart = null;
                                 dragStart = null;
                                 return;
                             }
 
-                            if (!hasMoved && !this.nagamiController.ignoreReact) {
+                            if (!hasMoved && !this.transformEditor?.active && !this.nagamiController.ignoreReact) {
                                 const hitTouch = this.nagamiController.hitTouchPart(pt.x, pt.y);
                                 if (hitTouch) {
                                     const low = hitTouch.toLowerCase();
@@ -219,6 +222,7 @@ export function installInteractionMethods(ViewerClass) {
                 });
 
                 window.addEventListener('mousemove', (event) => {
+                    if (this.transformEditor?.active) return;
                     this.lastPointerPos = { x: event.clientX, y: event.clientY };
                     this.focusTarget.x = Math.max(-1, Math.min(1, (event.clientX / Math.max(window.innerWidth, 1)) * 2 - 1));
                     this.focusTarget.y = Math.max(-1, Math.min(1, -((event.clientY / Math.max(window.innerHeight, 1)) * 2 - 1)));

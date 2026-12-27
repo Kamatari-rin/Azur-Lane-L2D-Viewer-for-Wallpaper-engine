@@ -2,11 +2,13 @@
 import { preferences } from './preferences.js';
 import { releaseLiveModel } from './live-model-lifetime.js';
 import { CONFIRMED_DUALFORM_PAIRS, DUALFORM_MODES } from './foundation.js';
+import { parseSkinTransform } from './skin-transform.js';
 
 export function installModesMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
         openDockShip(shipId) {
-                const id = String(shipId);
+                const id = this.canonicalViewerShipId(shipId);
+                if (id !== String(shipId) && this.selectUnifiedSkin(id, shipId)) return;
                 const skins = this.unifiedSkinsForShip(id);
                 const skin = this.preferredSkin(id, skins) || skins.find(item => item.isDefault) || skins[0];
                 if (skin) {
@@ -17,12 +19,15 @@ export function installModesMethods(ViewerClass) {
             },
 
         selectUnifiedSkin(shipId, skinId) {
+                const id = this.canonicalViewerShipId(shipId);
+                const legacy = this.shipAliases?.get(id);
+                const requestedSkin = legacy && String(skinId) === String(legacy.legacyShipId) ? legacy.skinId : String(skinId);
+                const skin = this.unifiedSkinsForShip(id).find(item =>
+                    item.skinId === requestedSkin || item.sourceSkinIds?.includes(requestedSkin));
+                if (!skin) return false;
+                this.transformEditor?.attach();
                 this.viewerGeneration += 1;
                 const modeIntentRevision = ++this.modeIntentRevision;
-                const id = String(shipId);
-                const skin = this.unifiedSkinsForShip(id).find(item =>
-                    item.skinId === String(skinId) || item.sourceSkinIds?.includes(String(skinId)));
-                if (!skin) return false;
                 this.currentUnifiedSkinId = skin.skinId;
                 this.currentViewerShipId = id;
                 this.stopSpinePainting();
@@ -43,7 +48,7 @@ export function installModesMethods(ViewerClass) {
                     document.getElementById('staticViewerPainting').hidden = true;
                     document.getElementById('staticViewerNotice').hidden = true;
                     document.querySelector('.Canvas').style.visibility = 'visible';
-                    this.loadCharacter(skin.folder);
+                    this.loadCharacter(skin.folder, skin);
                     this.updateQaControls();
                     return true;
                 }
@@ -58,7 +63,7 @@ export function installModesMethods(ViewerClass) {
                     const checkbox = document.getElementById('spineAnimationCheckbox');
                     if (checkbox) checkbox.checked = saved;
                     if (saved) {
-                        Promise.resolve(this.loadCharacter(skin.folder)).catch(() => {
+                        Promise.resolve(this.loadCharacter(skin.folder, skin)).catch(() => {
                             if (this.modeIntentRevision === modeIntentRevision &&
                                 this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId) {
                                 this.showSpineAnimationControl('Live2D is unavailable. Showing the static illustration.', 'Static / Dynamic');
@@ -81,7 +86,7 @@ export function installModesMethods(ViewerClass) {
                     const saved = this.qaModeEnabled || preferences.getItem('spineAnimationEnabled_' + skin.skinId) === 'true';
                     const checkbox = document.getElementById('spineAnimationCheckbox');
                     if (checkbox) checkbox.checked = saved;
-                    Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
+                    Promise.resolve(this.loadCharacter(skin.folder, skin)).then(() => {
                         if (this.modeIntentRevision !== modeIntentRevision ||
                             this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId ||
                             document.getElementById('spineAnimationCheckbox')?.checked !== saved ||
@@ -117,10 +122,16 @@ export function installModesMethods(ViewerClass) {
                 return true;
             },
 
+        canonicalViewerShipId(shipId) {
+                const id = String(shipId);
+                return this.dockCatalog?.find(row => row.legacyShipId && String(row.legacyShipId) === id)?.shipId || id;
+            },
+
         selectDualFormMode(mode) {
                 const id = String(this.currentViewerShipId || '');
                 const skin = this.unifiedSkinsForShip(id).find(item => item.skinId === String(this.currentUnifiedSkinId || ''));
                 if (!skin || skin.mode !== 'dualform' || !DUALFORM_MODES.has(mode)) return false;
+                this.transformEditor?.attach();
                 const revision = ++this.modeIntentRevision;
                 ++this.viewerGeneration;
                 this.currentDualFormMode = mode;
@@ -157,7 +168,7 @@ export function installModesMethods(ViewerClass) {
                     };
                     let loadResult;
                     try {
-                        loadResult = this.loadCharacter(skin.folder);
+                        loadResult = this.loadCharacter(skin.folder, skin);
                     } catch (_) {
                         fallbackToStatic();
                         return true;
@@ -234,6 +245,7 @@ export function installModesMethods(ViewerClass) {
                     if (checkbox) checkbox.checked = false;
                     return;
                 }
+                this.transformEditor?.attach();
                 const on = Boolean(enabled);
                 if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
                 if (options.persist !== false) preferences.setItem('spineAnimationEnabled_' + skinId, String(on));
@@ -250,7 +262,7 @@ export function installModesMethods(ViewerClass) {
                         this.showSpineAnimationControl('', 'Static / Dynamic');
                         return;
                     }
-                    Promise.resolve(this.loadCharacter(selectedSkin.folder)).then(() => {
+                    Promise.resolve(this.loadCharacter(selectedSkin.folder, selectedSkin)).then(() => {
                         if (this.modeIntentRevision === modeIntentRevision &&
                             this.currentViewerShipId === fallbackShipId &&
                             this.currentUnifiedSkinId === skinId) {
@@ -275,7 +287,7 @@ export function installModesMethods(ViewerClass) {
                             this.fallbackSpinePainting('Golden Hind Live2D package is unavailable.');
                             return;
                         }
-                        Promise.resolve(this.loadCharacter(folder)).then(() => {
+                        Promise.resolve(this.loadCharacter(folder, selectedSkin)).then(() => {
                             if (this.modeIntentRevision === modeIntentRevision &&
                                 this.currentViewerShipId === '960003' && this.currentUnifiedSkinId === '9600032' &&
                                 document.getElementById('spineAnimationCheckbox')?.checked === false &&
@@ -292,6 +304,7 @@ export function installModesMethods(ViewerClass) {
                     const painting = document.getElementById('staticViewerPainting');
                     if (painting) painting.hidden = false;
                     document.querySelector('.Canvas').style.visibility = 'hidden';
+                    this.attachStaticTransform(this.currentViewerShipId, skinId);
                     this.showSpineAnimationControl();
                     if (options.qa && this.currentUnifiedSkinId === skinId) this.qaOpenShip(this.qaShipIds()[this.qaShipIndex]);
                     return;
@@ -335,6 +348,8 @@ export function installModesMethods(ViewerClass) {
                 const assetRoot = isImportedSpine ? `./assets/${importedPackage.folder}/` :
                     (isGoldenHindDual ? './assets/spine-probe/jinluhao_4/' : './assets/spine-probe/lafei_12/');
                 const adapter = new adapterClass(canvas, assetRoot, descriptor);
+                const transformKey = this.transformKey(this.currentViewerShipId, skinId, 'spine');
+                if (transformKey) adapter.setUserTransform?.(parseSkinTransform(preferences.getItem(transformKey)));
                 this.spinePainting = adapter;
                 adapter.onContextLost = () => {
                     if (this.viewerGeneration === generation && this.spinePainting === adapter) {
@@ -350,6 +365,10 @@ export function installModesMethods(ViewerClass) {
                         adapter.dispose();
                         return;
                     }
+                    if (transformKey) this.transformEditor?.attach({
+                        key: transformKey,
+                        render: () => adapter.setUserTransform(this.transformEditor.value),
+                    });
                     this.showSpineAnimationControl('Spine 3.8.99 · normal loop', controlLabel);
                 }).catch(error => {
                     if (this.viewerGeneration !== generation || this.spinePainting !== adapter) return;
@@ -359,6 +378,7 @@ export function installModesMethods(ViewerClass) {
             },
 
         fallbackSpinePainting(message) {
+                this.transformEditor?.attach();
                 const modeIntentRevision = ++this.modeIntentRevision;
                 const isGoldenHindDual = this.currentViewerShipId === '960003' &&
                     String(this.currentUnifiedSkinId) === '9600032';
@@ -385,6 +405,7 @@ export function installModesMethods(ViewerClass) {
                 const painting = document.getElementById('staticViewerPainting');
                 if (painting) painting.hidden = false;
                 document.querySelector('.Canvas').style.visibility = 'hidden';
+                this.attachStaticTransform(this.currentViewerShipId, this.currentUnifiedSkinId);
                 this.showSpineAnimationControl(message,
                     this.currentViewerShipId === '960003' && String(this.currentUnifiedSkinId) === '9600032'
                         ? 'Live2D / Dynamic' : 'Animation');
@@ -396,6 +417,8 @@ export function installModesMethods(ViewerClass) {
             },
 
         clearModelForStaticView() {
+                this.transformEditor?.attach();
+                this.liveTransformKey = null;
                 // Invalidate an in-flight Cubism load before disposing the current
                 // model. Otherwise a request started for Live2D can install a model
                 // after Dynamic has already taken over the canvas.
@@ -436,6 +459,7 @@ export function installModesMethods(ViewerClass) {
                     painting.removeAttribute('src');
                     painting.alt = '';
                     painting.hidden = true;
+                    if (!this.spinePainting) this.transformEditor?.attach();
                     notice.textContent = 'The full-size JP skin illustration is unavailable locally.';
                     notice.hidden = false;
                 };
@@ -451,6 +475,7 @@ export function installModesMethods(ViewerClass) {
                     notice.textContent = 'The full-size JP skin illustration is unavailable locally.';
                     notice.hidden = false;
                 }
+                this.attachStaticTransform(shipId, skin.skinId);
                 document.body.classList.add('static-viewer-mode');
                 this.updateRarityBadge(null);
                 this.populateShipSkinSelect(shipId);

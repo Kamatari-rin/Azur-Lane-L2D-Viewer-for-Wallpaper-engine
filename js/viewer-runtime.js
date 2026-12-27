@@ -33,14 +33,17 @@
       "modelOffsetX",
       "modelOffsetY"
     ],
-    suffixMaxLength: 240
+    suffixMaxLength: 240,
+    skinTransformKeyPattern: "skinTransform_aljp_[0-9]{1,32}_[0-9]{1,32}_(static|live2d|spine)"
   };
 
   // src/viewer/preferences.ts
   var exactKeys = new Set(profile_keys_default.exact);
   var scopedKeys = new Set(profile_keys_default.scoped);
+  var transformKey = new RegExp("^" + profile_keys_default.skinTransformKeyPattern + "(?![\\s\\S])");
   function knownPreferenceKey(key) {
     if (exactKeys.has(key)) return true;
+    if (transformKey.test(key)) return true;
     const split = key.indexOf("_");
     const suffix = key.slice(split + 1);
     return split > 0 && scopedKeys.has(key.slice(0, split)) && suffix.length > 0 && suffix.length <= profile_keys_default.suffixMaxLength && !/[^A-Za-z0-9_-]/.test(suffix);
@@ -4473,11 +4476,41 @@
     else destroy();
   }
 
+  // src/viewer/skin-transform.ts
+  var DEFAULT_TRANSFORM = Object.freeze({ x: 0, y: 0, scale: 1 });
+  var TRANSFORM_LIMITS = { x: [-2, 2], y: [-2, 2], scale: [0.1, 5] };
+  function skinTransformKey(repository, ref, representation) {
+    const identity = repository.resolvePresentation(ref)?.canonical ?? repository.getSkin(ref);
+    if (!identity || ![identity.shipId, identity.skinId].every((id) => /^[0-9]{1,32}$/.test(id))) return null;
+    return `skinTransform_aljp_${identity.shipId}_${identity.skinId}_${representation}`;
+  }
+  function parseSkinTransform(serialized) {
+    if (!serialized || serialized.length > 256) return DEFAULT_TRANSFORM;
+    try {
+      const value = JSON.parse(serialized);
+      if (!value || value.version !== 1 || Object.keys(value).length !== 4) return DEFAULT_TRANSFORM;
+      const { x, y, scale } = value;
+      if ([x, y, scale].every(Number.isFinite) && x >= -2 && x <= 2 && y >= -2 && y <= 2 && scale >= 0.1 && scale <= 5) {
+        return { x, y, scale };
+      }
+    } catch {
+    }
+    return DEFAULT_TRANSFORM;
+  }
+  function composeSkinTransform(base, adjustment, width, height) {
+    return {
+      x: base.x + adjustment.x * width,
+      y: base.y + adjustment.y * height,
+      scale: base.scale * adjustment.scale
+    };
+  }
+
   // src/viewer/modes.ts
   function installModesMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
       openDockShip(shipId2) {
-        const id = String(shipId2);
+        const id = this.canonicalViewerShipId(shipId2);
+        if (id !== String(shipId2) && this.selectUnifiedSkin(id, shipId2)) return;
         const skins = this.unifiedSkinsForShip(id);
         const skin = this.preferredSkin(id, skins) || skins.find((item) => item.isDefault) || skins[0];
         if (skin) {
@@ -4487,11 +4520,14 @@
         this.loadDockPortraitFallback(id);
       },
       selectUnifiedSkin(shipId2, skinId2) {
+        const id = this.canonicalViewerShipId(shipId2);
+        const legacy = this.shipAliases?.get(id);
+        const requestedSkin = legacy && String(skinId2) === String(legacy.legacyShipId) ? legacy.skinId : String(skinId2);
+        const skin = this.unifiedSkinsForShip(id).find((item) => item.skinId === requestedSkin || item.sourceSkinIds?.includes(requestedSkin));
+        if (!skin) return false;
+        this.transformEditor?.attach();
         this.viewerGeneration += 1;
         const modeIntentRevision = ++this.modeIntentRevision;
-        const id = String(shipId2);
-        const skin = this.unifiedSkinsForShip(id).find((item) => item.skinId === String(skinId2) || item.sourceSkinIds?.includes(String(skinId2)));
-        if (!skin) return false;
         this.currentUnifiedSkinId = skin.skinId;
         this.currentViewerShipId = id;
         this.stopSpinePainting();
@@ -4512,7 +4548,7 @@
           document.getElementById("staticViewerPainting").hidden = true;
           document.getElementById("staticViewerNotice").hidden = true;
           document.querySelector(".Canvas").style.visibility = "visible";
-          this.loadCharacter(skin.folder);
+          this.loadCharacter(skin.folder, skin);
           this.updateQaControls();
           return true;
         }
@@ -4525,7 +4561,7 @@
           const checkbox = document.getElementById("spineAnimationCheckbox");
           if (checkbox) checkbox.checked = saved;
           if (saved) {
-            Promise.resolve(this.loadCharacter(skin.folder)).catch(() => {
+            Promise.resolve(this.loadCharacter(skin.folder, skin)).catch(() => {
               if (this.modeIntentRevision === modeIntentRevision && this.currentViewerShipId === id && this.currentUnifiedSkinId === skin.skinId) {
                 this.showSpineAnimationControl("Live2D is unavailable. Showing the static illustration.", "Static / Dynamic");
                 this.loadStaticShipSkin(id, skin);
@@ -4547,7 +4583,7 @@
           const saved = this.qaModeEnabled || preferences.getItem("spineAnimationEnabled_" + skin.skinId) === "true";
           const checkbox = document.getElementById("spineAnimationCheckbox");
           if (checkbox) checkbox.checked = saved;
-          Promise.resolve(this.loadCharacter(skin.folder)).then(() => {
+          Promise.resolve(this.loadCharacter(skin.folder, skin)).then(() => {
             if (this.modeIntentRevision !== modeIntentRevision || this.currentViewerShipId !== id || this.currentUnifiedSkinId !== skin.skinId || document.getElementById("spineAnimationCheckbox")?.checked !== saved || !this.qaModeEnabled && preferences.getItem("spineAnimationEnabled_" + skin.skinId) === "true" !== saved) return;
             this.showSpineAnimationControl("", "Live2D / Dynamic");
             if (saved) this.setSpineAnimationEnabled(true, { persist: !this.qaModeEnabled, qa: this.qaModeEnabled });
@@ -4578,10 +4614,15 @@
         this.updateQaControls();
         return true;
       },
+      canonicalViewerShipId(shipId2) {
+        const id = String(shipId2);
+        return this.dockCatalog?.find((row) => row.legacyShipId && String(row.legacyShipId) === id)?.shipId || id;
+      },
       selectDualFormMode(mode) {
         const id = String(this.currentViewerShipId || "");
         const skin = this.unifiedSkinsForShip(id).find((item) => item.skinId === String(this.currentUnifiedSkinId || ""));
         if (!skin || skin.mode !== "dualform" || !DUALFORM_MODES.has(mode)) return false;
+        this.transformEditor?.attach();
         const revision = ++this.modeIntentRevision;
         ++this.viewerGeneration;
         this.currentDualFormMode = mode;
@@ -4616,7 +4657,7 @@
           };
           let loadResult;
           try {
-            loadResult = this.loadCharacter(skin.folder);
+            loadResult = this.loadCharacter(skin.folder, skin);
           } catch (_) {
             fallbackToStatic();
             return true;
@@ -4684,6 +4725,7 @@
           if (checkbox) checkbox.checked = false;
           return;
         }
+        this.transformEditor?.attach();
         const on = Boolean(enabled);
         if (checkbox) checkbox.checked = isDualFormSpine ? false : on;
         if (options.persist !== false) preferences.setItem("spineAnimationEnabled_" + skinId2, String(on));
@@ -4699,7 +4741,7 @@
             this.showSpineAnimationControl("", "Static / Dynamic");
             return;
           }
-          Promise.resolve(this.loadCharacter(selectedSkin.folder)).then(() => {
+          Promise.resolve(this.loadCharacter(selectedSkin.folder, selectedSkin)).then(() => {
             if (this.modeIntentRevision === modeIntentRevision && this.currentViewerShipId === fallbackShipId && this.currentUnifiedSkinId === skinId2) {
               this.showSpineAnimationControl("", "Static / Dynamic");
             }
@@ -4722,7 +4764,7 @@
               this.fallbackSpinePainting("Golden Hind Live2D package is unavailable.");
               return;
             }
-            Promise.resolve(this.loadCharacter(folder)).then(() => {
+            Promise.resolve(this.loadCharacter(folder, selectedSkin)).then(() => {
               if (this.modeIntentRevision === modeIntentRevision && this.currentViewerShipId === "960003" && this.currentUnifiedSkinId === "9600032" && document.getElementById("spineAnimationCheckbox")?.checked === false && preferences.getItem("spineAnimationEnabled_9600032") !== "true") {
                 this.showSpineAnimationControl("", "Live2D / Dynamic");
               }
@@ -4736,6 +4778,7 @@
           const painting2 = document.getElementById("staticViewerPainting");
           if (painting2) painting2.hidden = false;
           document.querySelector(".Canvas").style.visibility = "hidden";
+          this.attachStaticTransform(this.currentViewerShipId, skinId2);
           this.showSpineAnimationControl();
           if (options.qa && this.currentUnifiedSkinId === skinId2) this.qaOpenShip(this.qaShipIds()[this.qaShipIndex]);
           return;
@@ -4776,6 +4819,8 @@
         } : isGoldenHindDual ? window.SpinePaintingDescriptors?.goldenHind : window.SpinePaintingDescriptors?.laffey;
         const assetRoot = isImportedSpine ? `./assets/${importedPackage.folder}/` : isGoldenHindDual ? "./assets/spine-probe/jinluhao_4/" : "./assets/spine-probe/lafei_12/";
         const adapter = new adapterClass(canvas, assetRoot, descriptor);
+        const transformKey2 = this.transformKey(this.currentViewerShipId, skinId2, "spine");
+        if (transformKey2) adapter.setUserTransform?.(parseSkinTransform(preferences.getItem(transformKey2)));
         this.spinePainting = adapter;
         adapter.onContextLost = () => {
           if (this.viewerGeneration === generation && this.spinePainting === adapter) {
@@ -4791,6 +4836,10 @@
             adapter.dispose();
             return;
           }
+          if (transformKey2) this.transformEditor?.attach({
+            key: transformKey2,
+            render: () => adapter.setUserTransform(this.transformEditor.value)
+          });
           this.showSpineAnimationControl("Spine 3.8.99 \xB7 normal loop", controlLabel);
         }).catch((error) => {
           if (this.viewerGeneration !== generation || this.spinePainting !== adapter) return;
@@ -4799,6 +4848,7 @@
         });
       },
       fallbackSpinePainting(message) {
+        this.transformEditor?.attach();
         const modeIntentRevision = ++this.modeIntentRevision;
         const isGoldenHindDual = this.currentViewerShipId === "960003" && String(this.currentUnifiedSkinId) === "9600032";
         this.stopSpinePainting();
@@ -4824,6 +4874,7 @@
         const painting = document.getElementById("staticViewerPainting");
         if (painting) painting.hidden = false;
         document.querySelector(".Canvas").style.visibility = "hidden";
+        this.attachStaticTransform(this.currentViewerShipId, this.currentUnifiedSkinId);
         this.showSpineAnimationControl(
           message,
           this.currentViewerShipId === "960003" && String(this.currentUnifiedSkinId) === "9600032" ? "Live2D / Dynamic" : "Animation"
@@ -4834,6 +4885,8 @@
         this.clearQuotePlayback();
       },
       clearModelForStaticView() {
+        this.transformEditor?.attach();
+        this.liveTransformKey = null;
         this.modelLoadSession = {};
         this.voiceSession = this.modelLoadSession;
         this.stopSpinePainting();
@@ -4872,6 +4925,7 @@
           painting.removeAttribute("src");
           painting.alt = "";
           painting.hidden = true;
+          if (!this.spinePainting) this.transformEditor?.attach();
           notice.textContent = "The full-size JP skin illustration is unavailable locally.";
           notice.hidden = false;
         };
@@ -4887,6 +4941,7 @@
           notice.textContent = "The full-size JP skin illustration is unavailable locally.";
           notice.hidden = false;
         }
+        this.attachStaticTransform(shipId2, skin.skinId);
         document.body.classList.add("static-viewer-mode");
         this.updateRarityBadge(null);
         this.populateShipSkinSelect(shipId2);
@@ -5466,7 +5521,7 @@
         };
         document.addEventListener("mousedown", (e) => {
           if (e.button !== 0) return;
-          if (e.target.closest("#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn")) return;
+          if (this.transformEditor?.active || e.target.closest("#sidebar, #skinRail, #dockBackBtn, #charModal, #selector, #toggleSidebarBtn, #modelTransformSurface")) return;
           dragStart = { x: e.clientX, y: e.clientY };
           hasMoved = false;
           activeDragPart = null;
@@ -5474,12 +5529,14 @@
           const modelCb = document.getElementById("modelPositionCheckbox");
           const bgCb = document.getElementById("backgroundPositionCheckbox");
           const canInteract = this.model && (!disableCb || !disableCb.checked) && (!modelCb || !modelCb.checked) && (!bgCb || !bgCb.checked);
+          const model = this.model;
           if (canInteract && this.nagamiController) {
             const pt = getCanvasCoords(e.clientX, e.clientY);
             this.nagamiController.setPointerDown(true);
             activeDragPart = this.nagamiController.pressDragPart(pt.x, pt.y);
           }
           const mousemove = (ev) => {
+            if (this.transformEditor?.active || this.model !== model) return;
             if (dragStart && Math.hypot(ev.clientX - dragStart.x, ev.clientY - dragStart.y) > 6) {
               hasMoved = true;
             }
@@ -5512,16 +5569,16 @@
           const mouseup = (ev) => {
             window.removeEventListener("mousemove", mousemove);
             window.removeEventListener("mouseup", mouseup);
-            if (canInteract && this.nagamiController) {
+            if (canInteract && this.model === model && this.nagamiController) {
               const pt = getCanvasCoords(ev.clientX, ev.clientY);
               this.nagamiController.setPointerDown(false);
-              if (activeDragPart) {
+              if (activeDragPart && !this.transformEditor?.active) {
                 this.nagamiController.releaseDragPointer(pt.x, pt.y);
                 activeDragPart = null;
                 dragStart = null;
                 return;
               }
-              if (!hasMoved && !this.nagamiController.ignoreReact) {
+              if (!hasMoved && !this.transformEditor?.active && !this.nagamiController.ignoreReact) {
                 const hitTouch = this.nagamiController.hitTouchPart(pt.x, pt.y);
                 if (hitTouch) {
                   const low = hitTouch.toLowerCase();
@@ -5545,6 +5602,7 @@
           window.addEventListener("mouseup", mouseup);
         });
         window.addEventListener("mousemove", (event) => {
+          if (this.transformEditor?.active) return;
           this.lastPointerPos = { x: event.clientX, y: event.clientY };
           this.focusTarget.x = Math.max(-1, Math.min(1, event.clientX / Math.max(window.innerWidth, 1) * 2 - 1));
           this.focusTarget.y = Math.max(-1, Math.min(1, -(event.clientY / Math.max(window.innerHeight, 1) * 2 - 1)));
@@ -5560,8 +5618,10 @@
   // src/viewer/animation.ts
   function installAnimationMethods(ViewerClass) {
     Object.assign(ViewerClass.prototype, {
-      async loadCharacter(value) {
+      async loadCharacter(value, selectedSkin) {
         const generation = ++this.viewerGeneration;
+        this.transformEditor?.attach();
+        this.liveTransformKey = null;
         this.stopSpinePainting();
         this.app?.start?.();
         const loadSession = this.modelLoadSession = { generation };
@@ -5569,7 +5629,7 @@
         this.clearQuotePlayback();
         this.currentCharFolder = value;
         this.voiceSession = loadSession;
-        const catalogEntry = this.dockCatalog.find((item) => item.folder === value);
+        const catalogEntry = selectedSkin || this.dockCatalog.find((item) => item.folder === value);
         if (catalogEntry) {
           this.currentViewerShipId = String(catalogEntry.shipId);
           this.currentUnifiedSkinId = String(catalogEntry.skinId);
@@ -5726,7 +5786,7 @@
             }
           });
           this.app.stage.addChild(model);
-          this.applyModelTransform();
+          this.attachLiveTransform(catalogEntry?.shipId, catalogEntry?.skinId);
           this.populateAnimationsList(model);
           this.buildQuotesGrid();
           if (window.NagamiCore && window.NagamiCore.Controller) {
@@ -5765,7 +5825,7 @@
               }
             });
             trackMotions(this.nagamiController);
-            this.nagamiController.setFocusEnabled(!!document.getElementById("lookAtPointerCheckbox")?.checked);
+            this.nagamiController.setFocusEnabled(!this.transformEditor?.active && !!document.getElementById("lookAtPointerCheckbox")?.checked);
             this.nagamiController.beginWarmup();
             this.nagamiController.endWarmup();
             await this.nagamiController.trigger("idle", { force: true });
@@ -5793,6 +5853,7 @@
         } catch (err) {
           if (loadSession !== this.modelLoadSession) return;
           console.error("Fehler beim Laden des Live2D-Modells:", err);
+          if (selectedSkin?.mode === "dualform") throw err;
         }
       },
       async loadActionVoiceIndex(folder, context) {
@@ -6053,6 +6114,141 @@
     }
   };
 
+  // src/viewer/transform-editor.ts
+  var fields = ["x", "y", "scale"];
+  var round = (value) => Number(value.toFixed(5));
+  var TransformEditor = class {
+    constructor(onEditing) {
+      __publicField(this, "onEditing", onEditing);
+      __publicField(this, "scene");
+      __publicField(this, "draft");
+      __publicField(this, "pointer");
+      __publicField(this, "open", document.querySelector("#adjustModel"));
+      __publicField(this, "panel", document.querySelector("#modelTransformEditor"));
+      __publicField(this, "surface", document.querySelector("#modelTransformSurface"));
+      __publicField(this, "legacySettings", document.querySelector("#viewerModelSettings"));
+      __publicField(this, "inputs", {
+        x: this.panel.querySelector("#modelTransformX"),
+        y: this.panel.querySelector("#modelTransformY"),
+        scale: this.panel.querySelector("#modelTransformScale")
+      });
+      __publicField(this, "save", this.panel.querySelector("#modelTransformSave"));
+      this.open.onclick = () => {
+        if (!this.scene) return;
+        this.draft = { ...this.value };
+        this.updateVisibility();
+        this.onEditing(true);
+        this.syncInputs();
+        this.inputs.x.focus();
+      };
+      this.save.onclick = () => {
+        if (!this.scene || !this.draft || this.save.disabled) return;
+        const { x, y, scale } = this.draft;
+        if (x === 0 && y === 0 && scale === 1) preferences.removeItem(this.scene.key);
+        else preferences.setItem(this.scene.key, JSON.stringify({ version: 1, x, y, scale }));
+        this.finish(true);
+      };
+      this.panel.querySelector("#modelTransformCancel").onclick = () => this.finish(true);
+      this.panel.querySelector("#modelTransformReset").onclick = () => {
+        Object.assign(this.draft, DEFAULT_TRANSFORM);
+        this.preview();
+      };
+      this.panel.querySelector("#modelTransformCenter").onclick = () => {
+        const { x, y } = this.scene?.center?.() ?? DEFAULT_TRANSFORM;
+        this.update("x", x);
+        this.update("y", y);
+        this.preview();
+      };
+      for (const field of fields) {
+        const input = this.inputs[field];
+        input.oninput = () => {
+          if (!this.draft) return;
+          if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+            this.update(field, input.valueAsNumber / 100);
+            this.scene?.render();
+          }
+          this.save.disabled = fields.some((name) => !this.inputs[name].validity.valid);
+        };
+      }
+      this.surface.onpointerdown = (event) => {
+        if (event.button !== 0 || this.pointer) return;
+        event.preventDefault();
+        this.surface.setPointerCapture(event.pointerId);
+        this.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      };
+      this.surface.onpointermove = (event) => {
+        if (!this.draft || this.pointer?.id !== event.pointerId) return;
+        const { width, height } = this.surface.getBoundingClientRect();
+        this.update("x", this.draft.x + (event.clientX - this.pointer.x) / Math.max(1, width));
+        this.update("y", this.draft.y + (event.clientY - this.pointer.y) / Math.max(1, height));
+        this.pointer.x = event.clientX;
+        this.pointer.y = event.clientY;
+        this.preview();
+      };
+      this.surface.onlostpointercapture = (event) => {
+        if (this.pointer?.id === event.pointerId) this.pointer = void 0;
+      };
+      this.surface.addEventListener("wheel", (event) => {
+        if (!this.draft) return;
+        event.preventDefault();
+        const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
+        const delta = Math.max(-300, Math.min(300, event.deltaY * units));
+        this.update("scale", this.draft.scale * Math.exp(-delta / 500));
+        this.preview();
+      }, { passive: false });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && this.active) {
+          event.preventDefault();
+          this.finish(true);
+        }
+      });
+    }
+    get active() {
+      return this.draft !== void 0;
+    }
+    get value() {
+      return this.draft ?? (this.scene ? parseSkinTransform(preferences.getItem(this.scene.key)) : DEFAULT_TRANSFORM);
+    }
+    valueFor(key) {
+      return key && key === this.scene?.key ? this.value : DEFAULT_TRANSFORM;
+    }
+    attach(scene) {
+      this.finish();
+      this.scene = scene;
+      this.updateVisibility();
+      scene?.render();
+    }
+    update(field, value) {
+      if (!this.draft || !Number.isFinite(value)) return;
+      const [min, max] = TRANSFORM_LIMITS[field];
+      this.draft[field] = Math.min(max, Math.max(min, value));
+    }
+    preview() {
+      this.syncInputs();
+      this.scene?.render();
+    }
+    syncInputs() {
+      if (!this.draft) return;
+      for (const field of fields) this.inputs[field].value = String(round(this.draft[field] * 100));
+      this.save.disabled = false;
+    }
+    finish(focus = false) {
+      if (!this.draft) return;
+      this.draft = void 0;
+      if (this.pointer && this.surface.hasPointerCapture(this.pointer.id)) this.surface.releasePointerCapture(this.pointer.id);
+      this.pointer = void 0;
+      this.scene?.render();
+      this.updateVisibility();
+      this.onEditing(false);
+      if (focus) this.open.focus();
+    }
+    updateVisibility() {
+      this.open.hidden = !this.scene || this.active;
+      this.panel.hidden = this.surface.hidden = !this.active;
+      this.legacySettings.inert = this.active;
+    }
+  };
+
   // src/viewer/viewer.ts
   var Viewer = class {
     constructor() {
@@ -6083,6 +6279,14 @@
       this.focusTarget = { x: 0, y: 0 };
       this.focusCurrent = { x: 0, y: 0 };
       this.focusVelocity = { x: 0, y: 0 };
+      this.transformEditor = new TransformEditor((active) => {
+        if (active) {
+          this.focusTarget = { x: 0, y: 0 };
+          this.nagamiController?.setPointerDown(false);
+          this.nagamiController?.cancelDragPointer();
+        }
+        this.nagamiController?.setFocusEnabled(!active && !!document.getElementById("lookAtPointerCheckbox")?.checked);
+      });
       this.initUI();
       this.buildCharacterList();
       this.buildDockCatalog();
@@ -6125,8 +6329,33 @@
       link.download = "viewer-resource-diagnostics.json";
       link.click();
     }
-    applyModelTransform() {
-      if (!this.model) return;
+    transformKey(shipId2, skinId2, representation) {
+      return this.domainRepository && shipId2 && skinId2 ? skinTransformKey(this.domainRepository, { shipId: String(shipId2), skinId: String(skinId2) }, representation) : null;
+    }
+    attachStaticTransform(shipId2, skinId2) {
+      if (!this.transformEditor) return;
+      const painting = document.getElementById("staticViewerPainting");
+      const key = !painting.hidden && painting.hasAttribute("src") && this.transformKey(shipId2, skinId2, "static");
+      painting.style.transform = "";
+      this.transformEditor.attach(key ? { key, render: () => {
+        const { x, y, scale } = this.transformEditor.value;
+        painting.style.transform = x || y || scale !== 1 ? `translate(${x * 100}vw, ${y * 100}vh) scale(${1.08 * scale})` : "";
+      } } : void 0);
+    }
+    attachLiveTransform(shipId2, skinId2) {
+      const key = this.transformKey(shipId2, skinId2, "live2d");
+      this.liveTransformKey = key;
+      this.transformEditor?.attach(key ? {
+        key,
+        render: () => this.applyModelTransform(),
+        center: () => {
+          const base = this.baseModelTransform();
+          return { x: 0.5 - base.x / window.innerWidth, y: 0.5 - base.y / window.innerHeight };
+        }
+      } : void 0);
+      if (!key || !this.transformEditor) this.applyModelTransform();
+    }
+    baseModelTransform() {
       const width = window.innerWidth;
       const height = window.innerHeight;
       const charKey = this.currentCharFolder || "default";
@@ -6146,17 +6375,29 @@
       const officialPosX = width / 2 + hX * screenRatio;
       const officialPosY = height / 2 - hY * screenRatio;
       const savedPct = parseFloat(preferences.getItem("modelSizePct_" + charKey));
-      const pct = !isNaN(savedPct) && savedPct > 0 ? savedPct : 100;
+      const pct = Number.isFinite(savedPct) && savedPct > 0 ? savedPct : 100;
       const finalScale = officialScale * (pct / 100);
+      const manualOffsetX = parseFloat(preferences.getItem("modelOffsetX_" + charKey));
+      const manualOffsetY = parseFloat(preferences.getItem("modelOffsetY_" + charKey));
+      return {
+        x: officialPosX + (Number.isFinite(manualOffsetX) ? manualOffsetX : 0),
+        y: officialPosY + (Number.isFinite(manualOffsetY) ? manualOffsetY : 0),
+        scale: finalScale,
+        pct
+      };
+    }
+    applyModelTransform() {
+      if (!this.model) return;
+      const base = this.baseModelTransform();
+      const adjustment = this.transformEditor?.valueFor(this.liveTransformKey) ?? DEFAULT_TRANSFORM;
+      const { x, y, scale } = composeSkinTransform(base, adjustment, window.innerWidth, window.innerHeight);
       const sizeSlider = document.getElementById("modelSizeSlider");
       const sizeVal = document.getElementById("modelSizeVal");
-      if (sizeSlider) sizeSlider.value = Math.round(pct);
-      if (sizeVal) sizeVal.textContent = Math.round(pct);
+      if (sizeSlider) sizeSlider.value = Math.round(base.pct);
+      if (sizeVal) sizeVal.textContent = Math.round(base.pct);
       this.model.anchor.set(0.5, 0.5);
-      this.model.scale.set(finalScale, finalScale);
-      const manualOffsetX = parseFloat(preferences.getItem("modelOffsetX_" + charKey) || 0);
-      const manualOffsetY = parseFloat(preferences.getItem("modelOffsetY_" + charKey) || 0);
-      this.model.position.set(officialPosX + manualOffsetX, officialPosY + manualOffsetY);
+      this.model.scale.set(scale, scale);
+      this.model.position.set(x, y);
     }
     resetView() {
       const charKey = this.currentCharFolder || "default";
@@ -6215,7 +6456,7 @@
             this.focusTarget = { x: 0, y: 0 };
           }
           if (this.nagamiController) {
-            this.nagamiController.setFocusEnabled(lookCb.checked);
+            this.nagamiController.setFocusEnabled(lookCb.checked && !this.transformEditor.active);
           }
         });
       }
@@ -6338,7 +6579,7 @@
       }
       setInterval(() => {
         const chatterCb = document.getElementById("idleChatterCheckbox");
-        if (chatterCb && chatterCb.checked && this.model) {
+        if (chatterCb && chatterCb.checked && this.model && !this.transformEditor.active) {
           const chatterPool = ["main_1", "main_2", "main_3", "touch_body", "touch_head"];
           const pick = chatterPool[Math.floor(Math.random() * chatterPool.length)];
           this.startAnimation(pick);
