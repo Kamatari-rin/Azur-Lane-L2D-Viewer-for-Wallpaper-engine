@@ -1,6 +1,7 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
+const { regressionScenarios } = require('./smoke-regression-scenarios.cjs');
 
 function recoveredVoiceFixture(skin) {
     const voice = skin?.voices?.find(item => item.key === 'detail');
@@ -21,8 +22,10 @@ async function smokeRecoveredSkin(page, shipId, skinId, mode) {
         if (skin?.mode !== mode || (mode === 'spine' && (!skin.staticAvailable || !skin.imagePath))) {
             throw new Error('Unexpected recovered Skin mode ' + skinId);
         }
-        if (mode === 'spine') localStorage.setItem('spineAnimationEnabled_' + skinId, 'true');
         viewer.selectUnifiedSkin(shipId, skinId);
+        if (mode === 'spine' && !document.getElementById('spineAnimationCheckbox').checked) {
+            document.getElementById('spineAnimationCheckbox').click();
+        }
         await viewer.buildQuotesGrid();
         return skin.voices.find(row => row.key === 'detail' && row.available)?.audioPath;
     }, { shipId, skinId, mode });
@@ -127,15 +130,16 @@ async function main() {
         const workflow = await page.evaluate(async () => {
             const viewer = window.viewerInstance;
             const generationBeforeRace = viewer.viewerGeneration;
-            localStorage.setItem('voiceVolume', '0.42');
-            viewer.voiceVolume = Number(localStorage.getItem('voiceVolume'));
+            const volume = document.getElementById('voiceVolumeSlider');
+            volume.value = '42';
+            volume.dispatchEvent(new Event('input'));
             const firstLoad = viewer.loadCharacter('nabulesi_3');
             const secondLoad = viewer.loadCharacter('nabulesi_3');
             await Promise.allSettled([firstLoad, secondLoad]);
             return {
                 voiceVolume: viewer.voiceVolume,
                 generationAdvanced: viewer.viewerGeneration > generationBeforeRace,
-                selectedCharacter: localStorage.getItem('selectedCharacter'),
+                selectedCharacter: viewer.currentCharFolder,
             };
         });
         const diagnosticsLink = await page.evaluate(() => {
@@ -162,8 +166,8 @@ async function main() {
             const viewer = window.viewerInstance;
             const dual = viewer.unifiedSkinsForShip('50301').find(skin => skin.mode === 'dualform');
             if (!dual) return null;
-            localStorage.setItem(`dualFormMode_50301_${dual.skinId}`, 'static');
             viewer.selectUnifiedSkin('50301', dual.spineSkinId);
+            viewer.selectDualFormMode('static');
             return {
                 skinId: dual.skinId,
                 sourceSkinIds: dual.sourceSkinIds,
@@ -301,6 +305,18 @@ async function main() {
             recovery.push(await smokeRecoveredSkin(audioPage, '10517', '105170', 'spine'));
         }
         await audioPage.close();
+
+        if (process.env.ALR112_SMOKE === '1') {
+            const regressionPage = await browser.newPage({
+                viewport: { width: 2560, height: 1440 }, deviceScaleFactor: 1.5,
+            });
+            await monitor(regressionPage, 'ALR-112');
+            await regressionPage.goto(target, { waitUntil: 'domcontentloaded' });
+            await regressionPage.waitForFunction(() =>
+                document.getElementById('dockMatchCount')?.textContent.endsWith('/ 916'));
+            await regressionScenarios(regressionPage);
+            await regressionPage.close();
+        }
         // run_local.py generates the missing JP index. Static HTTP and file:// exercise fallback.
         const indexFailed = targetVoicePlayback.resourceErrors.some(item => item.action === 'voice-index' && item.errorCode);
         const expectedVoice = process.argv.includes('--run-local')
