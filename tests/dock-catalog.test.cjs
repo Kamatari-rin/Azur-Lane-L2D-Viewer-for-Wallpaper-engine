@@ -1044,7 +1044,7 @@ test('Dock density defaults to Compact and persists the selected mode', async ()
     const viewer = vm.runInNewContext(source + String.fromCharCode(10) + 'Object.create(window.Viewer.prototype)', context);
     await viewer.buildDockCatalog();
     assert.equal(dockView.dataset.density, 'compact');
-    assert.equal(values.get('dockDensity'), 'compact');
+    assert.equal(values.has('dockDensity'), false);
     assert.equal(buttons[2].attributes['aria-pressed'], 'true');
     buttons[1].onclick();
     assert.equal(dockView.dataset.density, 'medium');

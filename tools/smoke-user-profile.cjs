@@ -192,12 +192,11 @@ async function main() {
         await other.locator('#resetAllSettings').evaluate(button => button.click());
         await resetReload;
         await ready(other);
-        await saved(other);
         const reset = await read();
         assert.equal(reset.legacyImportBlocked, true);
         await importLegacy(other);
         assert.equal((await read()).revision, reset.revision);
-        assert.deepEqual((await read()).preferences, { dockDensity: 'compact' });
+        assert.deepEqual((await read()).preferences, {});
         assert.equal(await other.evaluate(() => localStorage.getItem('voiceVolume')), '0.6');
         await other.click('[data-dock-density="large"]');
         await saved(other);
@@ -220,4 +219,5 @@ async function main() {
         await fs.rm(directory, { recursive: true, force: true });
     }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { launch, stop };
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

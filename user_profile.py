@@ -43,6 +43,33 @@ def reject_constant(value):
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
+def validate_dock_state(value):
+    if len(value.encode()) > 32768:
+        raise ValueError("Dock state exceeds size limit")
+    state = decode_json(value.encode())
+    if (not isinstance(state, dict)
+            or set(state) != {"version", "text", "filters", "sort", "descending", "panelOpen", "anchor"}
+            or type(state["version"]) is not int or state["version"] != 1
+            or not isinstance(state["text"], str) or len(state["text"]) > 256 or "\x00" in state["text"]
+            or not isinstance(state["sort"], str) or not 1 <= len(state["sort"]) <= 64
+            or type(state["descending"]) is not bool or type(state["panelOpen"]) is not bool):
+        raise ValueError("Invalid Dock state")
+    filters = state["filters"]
+    if not isinstance(filters, dict) or len(filters) > 32 or any(
+        not 1 <= len(key) <= 64 or not isinstance(values, list) or len(values) > 128
+        or any(not isinstance(item, str) or not 1 <= len(item) <= 64 for item in values)
+        for key, values in filters.items()
+    ):
+        raise ValueError("Invalid Dock filters")
+    anchor = state["anchor"]
+    if anchor is not None and (
+        not isinstance(anchor, dict) or set(anchor) != {"shipId", "offset"}
+        or not isinstance(anchor["shipId"], str) or not re.fullmatch(r"[0-9]{1,32}", anchor["shipId"])
+        or type(anchor["offset"]) is not int or abs(anchor["offset"]) > 100000
+    ):
+        raise ValueError("Invalid Dock anchor")
+
+
 def valid_preferences(values):
     if not isinstance(values, dict) or len(values) > 16000:
         raise ValueError("Invalid preferences")
@@ -55,7 +82,9 @@ def valid_preferences(values):
             continue
         if not isinstance(value, str) or "\x00" in value:
             raise ValueError("Invalid preference value")
-        if kind in {"favoriteSkins", "manualQaReports"}:
+        if kind == "dockState":
+            validate_dock_state(value)
+        elif kind in {"favoriteSkins", "manualQaReports"}:
             items = decode_json(value.encode())
             if not isinstance(items, list):
                 raise ValueError("Invalid preference list")

@@ -506,6 +506,7 @@ export function installModesMethods(ViewerClass) {
                 const dock = document.getElementById('dockView');
                 const back = document.getElementById('dockBackBtn');
                 if (dock && !dock.hidden) {
+                    this.dockState?.saveScroll();
                     this.dockScrollTop = dock.scrollTop;
                     dock.hidden = true;
                 }
@@ -532,7 +533,8 @@ export function installModesMethods(ViewerClass) {
                 if (dock) {
                     this.refreshDockPreferences?.();
                     dock.hidden = false;
-                    dock.scrollTop = this.dockScrollTop ?? 0;
+                    if (this.dockState) this.dockState.restoreScroll();
+                    else dock.scrollTop = this.dockScrollTop ?? 0;
                 }
                 if (back) back.hidden = true;
                 this.updateRarityBadge(null);

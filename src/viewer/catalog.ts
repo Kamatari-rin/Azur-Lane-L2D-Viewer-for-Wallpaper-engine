@@ -47,10 +47,14 @@ export function installCatalogMethods(ViewerClass) {
                 if (!grid) return;
                 const densityControls = document.getElementById('dockDensityControls');
                 const densityPreference = preferences.getItem('dockDensity');
-                this.setDockDensity(densityPreference || 'compact');
+                this.setDockDensity(densityPreference || 'compact', false);
                 if (densityControls) {
                     for (const button of densityControls.querySelectorAll('[data-dock-density]')) {
-                        button.onclick = () => this.setDockDensity(button.dataset.dockDensity);
+                        button.onclick = () => {
+                            this.dockState?.saveScroll();
+                            this.setDockDensity(button.dataset.dockDensity);
+                            this.dockState?.restoreScroll();
+                        };
                     }
                 }
                 try {
@@ -140,6 +144,9 @@ export function installCatalogMethods(ViewerClass) {
                 }
                 const modelAudit = await readLocalModels(this.dockCatalog, this.spineCatalogSource?.models ?? []);
                 if (buildRevision !== this.dockBuildRevision) return;
+                this.dockState?.dispose();
+                this.dockState = undefined;
+                this.refreshDockPreferences = undefined;
                 const grouped = this.repositoryDockRows;
                 if (!grouped.size && !fullCatalog.length) {
                     grid.replaceChildren();
@@ -277,8 +284,13 @@ export function installCatalogMethods(ViewerClass) {
                     cardContainer.appendChild(card);
                 }
                 if (cardContainer !== grid) grid.appendChild(cardContainer);
-                this.refreshDockPreferences = bindDockSearch(grid, this.domainRepository, { ...fullNames, ...this.dockNames },
-                    this.spineCatalogSource?.models ?? [], this.dockCatalog, modelAudit);
+                this.dockState = bindDockSearch(grid, this.domainRepository, { ...fullNames, ...this.dockNames },
+                    this.spineCatalogSource?.models ?? [], this.dockCatalog, modelAudit, () => {
+                        this.setDockDensity('compact', false);
+                        preferences.removeItem('dockDensity');
+                    }, new Map(this.dockCatalog.filter(row => row.legacyShipId && row.shipId)
+                        .map(row => [String(row.legacyShipId), String(row.shipId)])));
+                this.refreshDockPreferences = this.dockState?.refresh;
                 if (summary) summary.textContent = totalShips + ' JP ships · ' + this.dockCatalog.length + ' catalog entries';
                 this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
                 this.updateQaControls();
@@ -481,12 +493,12 @@ export function installCatalogMethods(ViewerClass) {
                 }
             },
 
-        setDockDensity(density) {
+        setDockDensity(density, persist = true) {
                 const allowed = ['large', 'medium', 'compact'];
                 const selected = allowed.includes(density) ? density : 'compact';
                 const dock = document.getElementById('dockView');
                 if (dock) dock.dataset.density = selected;
-                preferences.setItem('dockDensity', selected);
+                if (persist) preferences.setItem('dockDensity', selected);
                 const controls = document.getElementById('dockDensityControls');
                 if (controls) {
                     for (const button of controls.querySelectorAll('[data-dock-density]')) {

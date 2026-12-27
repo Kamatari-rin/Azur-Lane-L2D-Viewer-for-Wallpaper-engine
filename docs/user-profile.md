@@ -14,7 +14,8 @@
 | migratedShip_* | Маркер по legacy shipId, значение 1. Например, 900457 → 20210/202102. Маркер выставляется при обнаружении соответствующего legacy выбора или значения анимации. Сохранённые значения и отметки удаления защищены при переносе. |
 | spineAnimationEnabled_* | Логическая строка. Значение false отдельно от отсутствующего значения. Включает ID Spine, Live2D и старые ID, перенесённые по alias. |
 | dualFormMode_<shipId>_<skinId> | static, live2d или spine. Явное значение имеет приоритет. При его отсутствии сохраняется прежний выбор по флагам анимации компонентных skinId. |
-| dockDensity, viewerSkinRailCollapsed | compact, medium или large, а также состояние панели скинов. Текущий поиск, фасеты, сортировка и позиция прокрутки остаются состоянием открытой страницы. |
+| dockDensity, viewerSkinRailCollapsed | compact, medium или large, а также состояние панели скинов. |
+| dockState | JSON версии 1 с полями text, filters, sort, descending, panelOpen и anchor. anchor равен null в начале списка или содержит строковый shipId и целочисленный offset в CSS-пикселях. filters хранит списки выбранных значений по группам. [Поведение Dock](dock-filters.md) |
 | voiceVolume, oathMode, showSubtitles | Громкость 0–1, режим клятвы, субтитры. |
 | modelSizePct_*, modelOffsetX_*, modelOffsetY_* | Текущие проценты и смещения по папке или charKey. Сохраняются в исходных единицах. |
 | backgroundSize, backgroundX, backgroundY | Размер и смещения фона сцены. |
