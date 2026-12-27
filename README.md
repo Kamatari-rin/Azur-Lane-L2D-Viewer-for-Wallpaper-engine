@@ -9,7 +9,7 @@ A local interactive Live2D web wallpaper for Wallpaper Engine. This repository c
 1. **Requirements:** Windows 10 or Windows 11 (uses preinstalled `curl.exe` as a fallback) and Python 3 (standard library only, no `pip install` needed; enable `Add python.exe to PATH` during installation).
 2. **Download or extract** this repository into your Wallpaper Engine projects folder (`...\wallpaper_engine\projects\myprojects\Azur lane Live 2D Viewer`).
 3. **Import JP skins:** Run `py get_skin.py --first 10 --jp` for a small batch, `py get_skin.py --select <code1> <code2> --jp` for selected skins, or `py get_all_skins.py --all --jp` for the full library. Repeat the same command after an interruption to resume.
-4. **Open the local catalog:** Run `py run_local.py` to start the existing local viewer. Imported complete packages are added to its skin selector.
+4. **Open the local catalog:** On Windows, run **setup-viewer-shortcut.cmd** once and use the desktop shortcut. The browser workflow is available through `py run_local.py`. [Windows launcher setup and diagnostics](docs/windows-launcher.md)
 5. **Open in Wallpaper Engine:** Select the project under *My Projects* or open `project.json` in the editor.
 
 > **Troubleshooting:** If voice audio is silent in Wallpaper Engine, open display settings (*Choose Display*) and make sure the active monitor is not muted.

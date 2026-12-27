@@ -1,8 +1,11 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import urlopen
 
 import run_local
 
@@ -70,6 +73,33 @@ class LocalLauncherTests(unittest.TestCase):
                 patch.object(run_local, "REQUIRED", required),
             ):
                 self.assertEqual(run_local.verify_package(), (1, 2))
+
+    def test_managed_backend_serves_only_until_parent_pipe_closes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "Viewer moved"
+            self.make_package(root)
+            script = """
+import sys
+from pathlib import Path
+import run_local
+run_local.REQUIRED = tuple(Path(sys.argv[1]) / file.relative_to(run_local.ROOT) for file in run_local.REQUIRED)
+run_local.ROOT = Path(sys.argv[1])
+run_local.SKIN_DIR = run_local.ROOT / 'assets' / 'nabulesi_3'
+raise SystemExit(run_local.serve_managed(Path(sys.argv[2])))
+"""
+            profile = Path(directory) / "Profile"
+            # Use a fixed test package inventory independent of the installed library.
+            with subprocess.Popen([sys.executable, "-u", "-c", script, str(root), str(profile)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+                try:
+                    port = json.loads(child.stdout.readline())["port"]
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
+                        self.assertEqual(response.read(), b"test")
+                    child.stdin.close()
+                    self.assertEqual(child.wait(timeout=5), 0)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
 
     def test_launcher_rejects_motion_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:

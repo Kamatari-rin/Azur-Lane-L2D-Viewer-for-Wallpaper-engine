@@ -108,7 +108,7 @@ function draftValues(): Values {
     return { ...(pending?.operation === 'reset' ? {} : pending?.preferences), ...Object.fromEntries(changed) };
 }
 
-function flush(): Promise<boolean> {
+export function flush(): Promise<boolean> {
     clearTimeout(timer);
     if (!profile || !changed.size && !pending && !inFlight) return Promise.resolve(true);
     if (inFlight) return inFlight;
@@ -143,6 +143,10 @@ function flush(): Promise<boolean> {
         return true;
     })().finally(() => { inFlight = undefined; });
     return inFlight;
+}
+
+export function hasFileProfile() {
+    return profile !== undefined;
 }
 
 async function applyAndReload(operation: 'import' | 'reset', values: Values) {
@@ -266,7 +270,7 @@ function sessionStorageMessage(value: string) {
     try { sessionStorage.setItem('viewerProfileMessage', value); } catch { /* Optional display after reload. */ }
 }
 
-export async function initializePreferences() {
+export async function initializePreferences(requireFileProfile = false) {
     status = 'Browser settings · this origin only';
     if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
         const dialog = document.getElementById('profileUnavailable') as HTMLDialogElement;
@@ -275,7 +279,7 @@ export async function initializePreferences() {
         for (;;) {
             try {
                 const result = await request();
-                if (dialog.open && !result) throw new Error('Local profile endpoint unavailable');
+                if ((requireFileProfile || dialog.open) && !result) throw new Error('Local profile endpoint unavailable');
                 if (result) {
                     profile = result.profile;
                     token = result.token;
