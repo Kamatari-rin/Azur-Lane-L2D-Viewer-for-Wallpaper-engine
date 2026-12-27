@@ -125,15 +125,41 @@ with patch('user_profile.os.replace', side_effect=interrupt):
         self.assertEqual(post({"operation": "open"}, path="/profile.json")[0], 404)
         status, opened = post({"operation": "open"})
         self.assertEqual(status, 200)
-        save = {"operation": "save", "revision": self.start, "preferences": {"voiceVolume": "0"}}
+        save = {"operation": "save", "revision": self.start, "preferences": {"voiceVolume": "0"},
+                "requestId": "1" * 32}
         self.assertEqual(post(save)[0], 400)
         self.assertEqual(post(save | {"path": str(self.store.path)}, opened["token"])[0], 400)
-        self.assertEqual(post(save, opened["token"])[0], 200)
-        self.assertEqual(post(save, opened["token"])[0], 409)
+        status, committed = post(save, opened["token"])
+        self.assertEqual(status, 200)
+        self.assertEqual(post(save, opened["token"]), (200, committed))
+        self.assertEqual(post(save | {"preferences": {"voiceVolume": "1"}}, opened["token"])[0], 409)
         with self.assertRaises(HTTPError) as error:
             urlopen(origin + "/api/viewer-profile", timeout=8)
         error.exception.close()
         self.assertEqual(error.exception.code, 404)
+
+    def test_receipt_survives_restart_but_never_rebases_over_another_write(self):
+        request = {"expected": self.start, "values": {"dockDensity": "large", "bad": "x"},
+                   "operation": "import", "request_id": "1" * 32}
+        delivered = self.store.update(**request)
+        backup = ProfileStore(self.store.directory)
+        self.assertEqual(backup.update(**request), delivered)
+        self.assertEqual(delivered["skipped"], 1)
+        current = delivered["profile"]["revision"]
+        second = backup.update(current, {"voiceVolume": "0"}, request_id="2" * 32)
+        with self.assertRaises(ProfileConflict):
+            self.store.update(**request)
+        self.assertEqual(self.store.snapshot()["profile"], second["profile"])
+
+    def test_recovery_invalidates_previous_write_receipt(self):
+        one = self.store.update(self.start, {"voiceVolume": "0"}, request_id="1" * 32)["profile"]
+        self.store.update(one["revision"], {"voiceVolume": "1"}, request_id="2" * 32)
+        self.store.path.write_bytes(b"partial")
+        restored = self.store.snapshot()["profile"]
+        self.assertNotIn("lastWrite", restored)
+        self.assertTrue(restored["legacyImportBlocked"])
+        with self.assertRaises(ProfileConflict):
+            self.store.update(self.start, {"voiceVolume": "0"}, request_id="1" * 32)
 
     def test_profile_survives_relocated_installation(self):
         revision = self.store.update(self.start, {"voiceVolume": "0.37"})["profile"]["revision"]

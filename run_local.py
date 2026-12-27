@@ -190,11 +190,11 @@ class QuietHandler(SimpleHTTPRequestHandler):
             if credential == ["open"] and request == {"operation": "open"}:
                 result = self.server.profile_store.snapshot() | {"token": token}
             elif (credential == [token] and isinstance(request, dict)
-                    and set(request) == {"operation", "revision", "preferences"}
+                    and set(request) == {"operation", "revision", "preferences", "requestId"}
                     and request["operation"] in ("save", "import", "reset")
-                    and isinstance(request["revision"], str)):
+                    and isinstance(request["revision"], str) and isinstance(request["requestId"], str)):
                 result = self.server.profile_store.update(
-                    request["revision"], request["preferences"], request["operation"]
+                    request["revision"], request["preferences"], request["operation"], request["requestId"]
                 )
             else:
                 raise ValueError("Invalid profile request")

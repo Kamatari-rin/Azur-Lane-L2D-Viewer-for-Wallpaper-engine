@@ -1,6 +1,7 @@
 """Versioned settings for the local Viewer. No catalog or renderer dependencies."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import math
 import os
@@ -12,11 +13,11 @@ from uuid import uuid4
 LIMIT = 2 * 1024 * 1024
 BOOL_KEYS = {"qaModeEnabled", "oathMode", "showSubtitles", "viewerSkinRailCollapsed"}
 NUMBER_KEYS = {"voiceVolume", "backgroundSize", "backgroundX", "backgroundY", "modelX", "modelY"}
-TEXT_KEYS = {"selectedCharacter", "selectedBg"}
-SCOPED = re.compile(
-    r"(viewerDefaultSkin|dockPortrait|migratedShip|spineAnimationEnabled|"
-    r"dualFormMode|modelSizePct|modelOffsetX|modelOffsetY)_[A-Za-z0-9_-]{1,240}"
-)
+KEYS = json.loads((Path(__file__).parent / "src/viewer/profile-keys.json").read_text(encoding="utf-8"))
+EXACT_KEYS = set(KEYS["exact"])
+SCOPED = re.compile("(" + "|".join(map(re.escape, KEYS["scoped"])) + r")_[A-Za-z0-9_-]{1,"
+                    + str(KEYS["suffixMaxLength"]) + "}")
+REVISION = re.compile(r"[a-f0-9]{32}")
 
 
 class ProfileConflict(Exception):
@@ -48,9 +49,7 @@ def valid_preferences(values):
     for key, value in values.items():
         scoped = SCOPED.fullmatch(key) if isinstance(key, str) else None
         kind = scoped[1] if scoped else key
-        if not scoped and key not in BOOL_KEYS | NUMBER_KEYS | TEXT_KEYS | {
-            "favoriteSkins", "manualQaReports", "dockDensity"
-        }:
+        if not scoped and key not in EXACT_KEYS:
             raise ValueError("Unknown preference")
         if value is None:
             continue
@@ -96,12 +95,19 @@ def validate_profile(profile):
     if type(version) is int and version > 1:
         raise UnknownVersion("Profile was written by a newer Viewer")
     if (type(version) is not int or version != 1
-            or set(profile) != {"schemaVersion", "revision", "preferences", "legacyImportBlocked"}
+            or set(profile) - {"lastWrite"} != {"schemaVersion", "revision", "preferences", "legacyImportBlocked"}
             or not isinstance(profile["revision"], str)
-            or not re.fullmatch(r"[a-f0-9]{32}", profile["revision"])
+            or not REVISION.fullmatch(profile["revision"])
             or type(profile["legacyImportBlocked"]) is not bool):
         raise ValueError("Invalid profile schema")
     valid_preferences(profile["preferences"])
+    if "lastWrite" in profile:
+        receipt = profile["lastWrite"]
+        if (not isinstance(receipt, dict) or set(receipt) != {"id", "digest", "skipped"}
+                or not isinstance(receipt["id"], str) or not REVISION.fullmatch(receipt["id"])
+                or not isinstance(receipt["digest"], str) or not re.fullmatch(r"[a-f0-9]{64}", receipt["digest"])
+                or type(receipt["skipped"]) is not int or not 0 <= receipt["skipped"] <= 16000):
+            raise ValueError("Invalid write receipt")
     return profile
 
 
@@ -174,6 +180,7 @@ class ProfileStore:
             (self.directory / f"profile.damaged-{uuid4().hex}.bin").write_bytes(damaged)
         recovered["revision"] = uuid4().hex
         recovered["legacyImportBlocked"] = True
+        recovered.pop("lastWrite", None)
         atomic_write(self.path, recovered)
         return recovered, True
 
@@ -183,15 +190,25 @@ class ProfileStore:
             profile, recovered = self._read()
             return {"profile": profile, "recovered": recovered}
 
-    def update(self, expected, values, operation="save"):
+    def update(self, expected, values, operation="save", request_id=None):
         if operation == "import":
             if not isinstance(values, dict) or len(values) > 16000:
                 raise ValueError("Invalid import")
         else:
             valid_preferences(values)
+        digest = None
+        if request_id is not None:
+            if not isinstance(request_id, str) or not REVISION.fullmatch(request_id):
+                raise ValueError("Invalid request ID")
+            digest = sha256(json.dumps([expected, operation, values], sort_keys=True).encode()).hexdigest()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with interprocess_lock(self.lock):
             current, _ = self._read()
+            receipt = current.get("lastWrite")
+            if request_id and receipt and receipt["id"] == request_id:
+                if receipt["digest"] != digest:
+                    raise ProfileConflict()
+                return {"profile": current, "skipped": receipt["skipped"]}
             if current["revision"] != expected:
                 raise ProfileConflict()
             settings = current["preferences"]
@@ -215,6 +232,9 @@ class ProfileStore:
                 merged = settings | values
             if merged != settings or blocked != current["legacyImportBlocked"]:
                 next_profile = dict(current, revision=uuid4().hex, preferences=merged, legacyImportBlocked=blocked)
+                next_profile.pop("lastWrite", None)
+                if request_id is not None:
+                    next_profile["lastWrite"] = {"id": request_id, "digest": digest, "skipped": rejected}
                 if self.path.exists():
                     atomic_write(self.backup, current)
                 atomic_write(self.path, next_profile)
@@ -237,4 +257,5 @@ class ProfileStore:
             else:
                 if self.path.exists():
                     atomic_write(self.backup, current)
+            restored.pop("lastWrite", None)
             atomic_write(self.path, dict(restored, revision=uuid4().hex))

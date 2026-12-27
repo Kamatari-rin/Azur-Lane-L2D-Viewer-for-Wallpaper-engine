@@ -1,16 +1,28 @@
+import keys from './profile-keys.json' with { type: 'json' };
+
 type Values = Record<string, string | null>;
 type Profile = { schemaVersion: 1; revision: string; preferences: Values; legacyImportBlocked: boolean };
 type ProfileResponse = { token?: string; profile: Profile; recovered?: boolean; skipped?: number };
 
-const knownKey = /^(?:(?:qaModeEnabled|oathMode|showSubtitles|viewerSkinRailCollapsed|voiceVolume|backgroundSize|backgroundX|backgroundY|modelX|modelY|selectedCharacter|selectedBg|favoriteSkins|manualQaReports|dockDensity)|(?:viewerDefaultSkin|dockPortrait|migratedShip|spineAnimationEnabled|dualFormMode|modelSizePct|modelOffsetX|modelOffsetY)_[A-Za-z0-9_-]{1,240})$/;
+type Write = { operation: 'save' | 'import' | 'reset'; revision: string; preferences: Values; requestId: string };
+const exactKeys = new Set(keys.exact);
+const scopedKeys = new Set(keys.scoped);
+export function knownPreferenceKey(key: string) {
+    if (exactKeys.has(key)) return true;
+    const split = key.indexOf('_');
+    const suffix = key.slice(split + 1);
+    return split > 0 && scopedKeys.has(key.slice(0, split)) && suffix.length > 0 &&
+        suffix.length <= keys.suffixMaxLength && !/[^A-Za-z0-9_-]/.test(suffix);
+}
 const volatile = new Map<string, string>();
 let profile: Profile | undefined;
 let token: string | undefined;
-let unavailable = false;
 let changed = new Map<string, string | null>();
+let pending: Write | undefined;
 let timer: ReturnType<typeof setTimeout>;
 let inFlight: Promise<boolean> | undefined;
-let maintenance = false;
+let initializing = false;
+let reloadAfterWrite = false;
 let status = '';
 
 function report(message: string) {
@@ -22,7 +34,6 @@ function report(message: string) {
 export const preferences = {
     getItem(key: string): string | null {
         if (profile) return profile.preferences[key] ?? null;
-        if (unavailable) return volatile.get(key) ?? null;
         try { return localStorage.getItem(key); } catch { return volatile.get(key) ?? null; }
     },
     hasEntry(key: string): boolean {
@@ -35,7 +46,7 @@ export const preferences = {
         this.write(key, null);
     },
     write(key: string, value: string | null) {
-        if (!knownKey.test(key)) throw new Error('Unknown Viewer setting');
+        if (!knownPreferenceKey(key)) throw new Error('Unknown Viewer setting');
         if (profile) {
             if (this.hasEntry(key) && profile.preferences[key] === value) return;
             profile.preferences[key] = value;
@@ -43,9 +54,6 @@ export const preferences = {
             report('Local profile · saving…');
             clearTimeout(timer);
             timer = setTimeout(() => { void flush(); }, 120);
-        } else if (unavailable) {
-            if (value === null) volatile.delete(key);
-            else volatile.set(key, value);
         } else {
             try {
                 if (value === null) localStorage.removeItem(key);
@@ -59,71 +67,111 @@ export const preferences = {
     },
 };
 
-async function request(operation: string, values: Values | undefined = undefined): Promise<ProfileResponse | undefined> {
-    const body = operation === 'open' ? { operation } : { operation, revision: profile?.revision, preferences: values };
+class InvalidWrite extends Error {}
+
+async function request(write?: Write): Promise<ProfileResponse | undefined> {
+    const body = write ?? { operation: 'open' };
     const encoded = JSON.stringify(body);
     const response = await fetch('/api/viewer-profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Viewer-Profile': operation === 'open' ? 'open' : token! },
+        headers: { 'Content-Type': 'application/json', 'X-Viewer-Profile': write ? token! : 'open' },
         body: encoded,
         keepalive: new Blob([encoded]).size < 60_000,
         signal: AbortSignal.timeout(6000),
     });
-    if (operation === 'open' && [404, 405, 501].includes(response.status)) return;
-    if (response.status === 409) throw new Error('Profile changed elsewhere. Export unsaved settings or reload before editing again.');
-    if (!response.ok) throw new Error('Profile request failed. Check the directory and backup, then retry.');
-    return response.json();
+    if (!write && [404, 405, 501].includes(response.status)) return;
+    if (response.status === 409) throw new Error('Profile changed elsewhere. Export unsaved settings, then reload to read the latest profile.');
+    if (response.status === 400) throw new InvalidWrite('Invalid profile data. Review the settings before retrying.');
+    if (!response.ok) throw new Error('Profile unavailable. Use Retry Saving when access returns.');
+    const result = await response.json().catch(() => {
+        throw new Error('Profile reply incomplete. Use Retry Saving to verify the result.');
+    });
+    if (!result.profile || result.profile.schemaVersion !== 1 || (!write && !result.token)) {
+        throw new Error('Invalid profile reply. Use Retry Saving to verify the result.');
+    }
+    return result;
+}
+
+function makeWrite(operation: Write['operation'], values: Values): Write {
+    return { operation, preferences: values, revision: profile!.revision,
+        requestId: crypto.randomUUID().replaceAll('-', '') };
+}
+
+function draftValues(): Values {
+    return { ...(pending?.operation === 'reset' ? {} : pending?.preferences), ...Object.fromEntries(changed) };
 }
 
 function flush(): Promise<boolean> {
     clearTimeout(timer);
-    if (!profile || !changed.size && !inFlight) return Promise.resolve(true);
+    if (!profile || !changed.size && !pending && !inFlight) return Promise.resolve(true);
     if (inFlight) return inFlight;
-    if (maintenance) return Promise.resolve(false);
     inFlight = (async () => {
-        while (changed.size) {
-            const batch = changed;
-            changed = new Map();
+        while (pending || changed.size) {
+            if (!pending) {
+                pending = makeWrite('save', Object.fromEntries(changed));
+                changed.clear();
+            }
+            const write = pending;
             try {
-                const result = await request('save', Object.fromEntries(batch));
+                const result = await request(write);
                 profile = result!.profile;
+                pending = undefined;
                 Object.assign(profile.preferences, Object.fromEntries(changed));
+                if (write.operation === 'import') {
+                    sessionStorageMessage('Import complete. Protected or invalid fields skipped: ' + result!.skipped + '.');
+                }
+                reloadAfterWrite ||= write.operation !== 'save' && !initializing;
             } catch (error) {
-                changed = new Map([...batch, ...changed]);
-                report(error instanceof Error ? error.message : 'Settings were not saved.');
+                if (error instanceof InvalidWrite) {
+                    if (write.operation === 'save') changed = new Map(Object.entries(draftValues()));
+                    pending = undefined;
+                }
+                report(error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError'
+                    ? error.message : 'Save not confirmed. Use Retry Saving to verify or finish the same request.');
                 return false;
             }
         }
         report('Local profile · saved');
+        if (reloadAfterWrite) location.reload();
         return true;
     })().finally(() => { inFlight = undefined; });
     return inFlight;
 }
 
 async function applyAndReload(operation: 'import' | 'reset', values: Values) {
-    if (maintenance || !await flush() || maintenance) return;
-    maintenance = true;
-    let result: ProfileResponse;
-    try {
-        result = (await request(operation, values))!;
-        profile = result.profile;
-        Object.assign(profile.preferences, Object.fromEntries(changed));
-    } finally {
-        maintenance = false;
-    }
-    if (await flush()) {
-        if (operation === 'import') sessionStorageMessage('Import complete. Protected or invalid fields skipped: ' + result.skipped + '.');
-        location.reload();
-    }
+    if (pending && pending.operation !== 'save') return;
+    if (!await flush() || pending || changed.size) return;
+    pending = makeWrite(operation, values);
+    await flush();
 }
 
 function readLegacy(): Values {
     const entries: Values = {};
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && knownKey.test(key)) entries[key] = localStorage.getItem(key);
+        if (key && knownPreferenceKey(key)) {
+            const value = localStorage.getItem(key);
+            if (value !== null) entries[key] = value;
+        }
     }
     return entries;
+}
+
+function legacyCandidates(): Values {
+    if (!profile || profile.legacyImportBlocked) return {};
+    try {
+        return Object.fromEntries(Object.entries(readLegacy()).filter(([key]) => !preferences.hasEntry(key)));
+    } catch {
+        return {};
+    }
+}
+
+async function offerBrowserImport() {
+    const values = legacyCandidates();
+    const count = Object.keys(values).length;
+    if (count && confirm('Import ' + count + ' missing settings from this browser origin? The source will be kept.')) {
+        await applyAndReload('import', values);
+    }
 }
 
 function download(name: string, data: object) {
@@ -145,11 +193,18 @@ function bindControls() {
     click('profileExportLegacy', () => download('viewer-legacy.json', {
         schemaVersion: 1, source: location.protocol === 'file:' ? 'file' : location.origin, preferences: readLegacy(),
     }));
+    click('profileImportBrowser', async () => {
+        if (!Object.keys(legacyCandidates()).length) {
+            report('No eligible browser settings at this origin.');
+            return;
+        }
+        await offerBrowserImport();
+    });
     click('profileExport', async () => {
         if (!profile) throw new Error('Open the Viewer through run-local.bat to export a file profile.');
         const saved = await flush();
         download(saved ? 'viewer-profile.json' : 'viewer-unsaved-preferences.json', saved ? profile : {
-            schemaVersion: 1, preferences: Object.fromEntries(changed),
+            schemaVersion: 1, preferences: draftValues(),
         });
     });
     click('profileRetry', async () => { await flush(); });
@@ -183,14 +238,18 @@ function bindControls() {
             if (!confirm('Reset all Viewer settings in the file profile? A backup will be kept.')) return;
             await applyAndReload('reset', {});
             return;
-        } else if (unavailable) {
-            throw new Error('Profile unavailable. Restore access before resetting settings.');
         } else {
             for (const key of Object.keys(readLegacy())) preferences.removeItem(key);
         }
         location.reload();
     });
     window.addEventListener('pagehide', () => { void flush(); });
+    window.addEventListener('beforeunload', event => {
+        if (pending || changed.size) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') void flush();
     });
@@ -203,26 +262,41 @@ function sessionStorageMessage(value: string) {
 export async function initializePreferences() {
     status = 'Browser settings · this origin only';
     if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
-        try {
-            const result = await request('open');
-            if (result) {
-                if (!result.profile || result.profile.schemaVersion !== 1 || !result.token) {
-                    throw new Error('Invalid profile reply');
+        const dialog = document.getElementById('profileUnavailable') as HTMLDialogElement;
+        const retry = document.getElementById('profileOpenRetry') as HTMLButtonElement;
+        dialog.addEventListener('cancel', event => event.preventDefault());
+        for (;;) {
+            try {
+                const result = await request();
+                if (dialog.open && !result) throw new Error('Local profile endpoint unavailable');
+                if (result) {
+                    profile = result.profile;
+                    token = result.token;
+                    status = result.recovered ? 'Local profile recovered from the previous revision.' : 'Local file profile';
                 }
-                profile = result.profile;
-                token = result.token;
-                status = result.recovered ? 'Local profile recovered from the previous revision.' : 'Local file profile';
+                if (dialog.open) dialog.close();
+                break;
+            } catch {
+                if (!dialog.open) dialog.showModal();
+                retry.disabled = false;
+                await new Promise<void>(resolve => retry.addEventListener('click', () => resolve(), { once: true }));
+                retry.disabled = true;
+            }
+        }
+        if (profile) {
+            initializing = true;
+            try {
+                if (Object.keys(legacyCandidates()).length && !sessionStorage.getItem('viewerBrowserImportOffered')) {
+                    sessionStorage.setItem('viewerBrowserImportOffered', '1');
+                    await offerBrowserImport();
+                }
                 const message = sessionStorage.getItem('viewerProfileMessage');
-                if (message) {
+                if (message && !pending) {
                     status = message;
                     sessionStorage.removeItem('viewerProfileMessage');
                 }
-            }
-        } catch {
-            if (!profile) {
-                unavailable = true;
-                status = 'Local profile unavailable. Changes on this page are temporary.';
-            }
+            } catch { /* The explicit import command remains available without sessionStorage. */ }
+            finally { initializing = false; }
         }
     }
     bindControls();
