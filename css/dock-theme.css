@@ -1,3 +1,17 @@
+/* Фон экрана Dock. PNG из установленного JP-клиента хранится локально в assets.
+   cover заполняет экран с сохранением пропорции 16:9. Положение задаёт центр
+   обрезки. При отсутствии PNG виден тёмный цвет из dock.css.
+   Чтобы всегда использовать тёмный фон, замените url(...) на none. */
+#dockView {
+    --dock-screen-image: url("../assets/dock-background/dockyard_bg.png");
+    --dock-screen-position: center;
+    --dock-screen-size: cover;
+    background-image: var(--dock-screen-image);
+    background-position: var(--dock-screen-position);
+    background-size: var(--dock-screen-size);
+    background-repeat: no-repeat;
+}
+
 /* Плотность: минимум карточки, базовая ширина сетки и число промежутков.
    Ширина сетки компенсирует увеличение горизонтального промежутка. */
 #dockView[data-density="large"] { --dock-card-min: 230px; --dock-grid-max: 1430px; --dock-gutters: 5; }

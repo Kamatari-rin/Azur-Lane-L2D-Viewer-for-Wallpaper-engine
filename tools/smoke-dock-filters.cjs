@@ -139,7 +139,7 @@ async function main() {
             assert.deepEqual(await ids(), result);
         }
         const dock = page.locator('#dockView');
-        const target = page.locator('#dockGrid .dock-card:visible').nth(30);
+        const target = page.locator('#dockGrid .dock-card:visible').last();
         await target.scrollIntoViewIfNeeded();
         const top = await dock.evaluate(el => el.scrollTop);
         assert.ok(top > 0);
