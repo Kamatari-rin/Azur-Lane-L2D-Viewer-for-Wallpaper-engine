@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 import { installCatalogMethods } from './catalog.js';
 import { installQaMethods } from './qa.js';
 import { installModesMethods } from './modes.js';
@@ -32,9 +33,9 @@ export class Viewer {
             this.spinePaintingEnabled = false;
             this.viewerGeneration = 0;
             this.modeIntentRevision = 0;
-            this.qaModeEnabled = localStorage.getItem('qaModeEnabled') === 'true';
+            this.qaModeEnabled = preferences.getItem('qaModeEnabled') === 'true';
             this.qaShipIndex = 0;
-            this.voiceVolume = parseFloat(localStorage.getItem('voiceVolume') ?? 0.7);
+            this.voiceVolume = parseFloat(preferences.getItem('voiceVolume') ?? 0.7);
             this.focusTarget = { x: 0, y: 0 };
             this.focusCurrent = { x: 0, y: 0 };
             this.focusVelocity = { x: 0, y: 0 };
@@ -68,7 +69,7 @@ export class Viewer {
             if (dockBack) dockBack.addEventListener('click', () => this.showDock());
             if (typeof charData !== 'undefined') {
                 const charValues = Object.values(charData);
-                const savedChar = localStorage.getItem('selectedCharacter');
+                const savedChar = preferences.getItem('selectedCharacter');
                 // Dock is the initial screen. A model loads only after a ship is selected.
             }
         }
@@ -120,7 +121,7 @@ export class Viewer {
             const officialPosX = (width / 2) + (hX * screenRatio);
             const officialPosY = (height / 2) - (hY * screenRatio);
 
-            const savedPct = parseFloat(localStorage.getItem('modelSizePct_' + charKey));
+            const savedPct = parseFloat(preferences.getItem('modelSizePct_' + charKey));
             const pct = (!isNaN(savedPct) && savedPct > 0) ? savedPct : 100;
             const finalScale = officialScale * (pct / 100);
 
@@ -132,16 +133,16 @@ export class Viewer {
             this.model.anchor.set(0.5, 0.5);
             this.model.scale.set(finalScale, finalScale);
 
-            const manualOffsetX = parseFloat(localStorage.getItem('modelOffsetX_' + charKey) || 0);
-            const manualOffsetY = parseFloat(localStorage.getItem('modelOffsetY_' + charKey) || 0);
+            const manualOffsetX = parseFloat(preferences.getItem('modelOffsetX_' + charKey) || 0);
+            const manualOffsetY = parseFloat(preferences.getItem('modelOffsetY_' + charKey) || 0);
             this.model.position.set(officialPosX + manualOffsetX, officialPosY + manualOffsetY);
         }
 
     resetView() {
             const charKey = this.currentCharFolder || "default";
-            localStorage.removeItem('modelSizePct_' + charKey);
-            localStorage.removeItem('modelOffsetX_' + charKey);
-            localStorage.removeItem('modelOffsetY_' + charKey);
+            preferences.removeItem('modelSizePct_' + charKey);
+            preferences.removeItem('modelOffsetX_' + charKey);
+            preferences.removeItem('modelOffsetY_' + charKey);
             this.applyModelTransform();
         }
 
@@ -285,7 +286,7 @@ export class Viewer {
                     const val = e.target.value;
                     volVal.textContent = val;
                     this.voiceVolume = val / 100;
-                    localStorage.setItem('voiceVolume', this.voiceVolume);
+                    preferences.setItem('voiceVolume', this.voiceVolume);
                     if (this.currentAudio) this.currentAudio.volume = this.voiceVolume;
                 });
             }
@@ -297,7 +298,7 @@ export class Viewer {
                     const pct = Math.max(20, parseFloat(e.target.value));
                     sizeVal.textContent = Math.round(pct);
                     const charKey = this.currentCharFolder || "default";
-                    localStorage.setItem('modelSizePct_' + charKey, pct);
+                    preferences.setItem('modelSizePct_' + charKey, pct);
                     this.applyModelTransform();
                 });
             }
@@ -305,7 +306,7 @@ export class Viewer {
             const bgImg = document.getElementById('backgroundImage');
             const bgSlider = document.getElementById('backgroundSizeSlider');
             const bgVal = document.getElementById('bgSizeVal');
-            const initBgSize = parseFloat(localStorage.getItem('backgroundSize') ?? 100);
+            const initBgSize = parseFloat(preferences.getItem('backgroundSize') ?? 100);
 
             if (bgImg) {
                 bgImg.style.width = initBgSize + "%";
@@ -321,14 +322,14 @@ export class Viewer {
                         bgImg.style.width = val + "%";
                         bgImg.style.height = val + "%";
                     }
-                    localStorage.setItem('backgroundSize', val);
+                    preferences.setItem('backgroundSize', val);
                 });
             }
 
             const bgPos = document.getElementById('backgroundImagePosition');
             if (bgPos) {
-                bgPos.style.left = parseFloat(localStorage.getItem('backgroundX') || 0) + "px";
-                bgPos.style.top = parseFloat(localStorage.getItem('backgroundY') || 0) + "px";
+                bgPos.style.left = parseFloat(preferences.getItem('backgroundX') || 0) + "px";
+                bgPos.style.top = parseFloat(preferences.getItem('backgroundY') || 0) + "px";
             }
 
             setInterval(() => {
@@ -434,17 +435,17 @@ export class Viewer {
 
             const oathCb = document.getElementById('oathModeCheckbox');
             if (oathCb) {
-                oathCb.checked = localStorage.getItem('oathMode') === 'true';
+                oathCb.checked = preferences.getItem('oathMode') === 'true';
                 oathCb.addEventListener('change', () => {
-                    localStorage.setItem('oathMode', oathCb.checked);
+                    preferences.setItem('oathMode', oathCb.checked);
                 });
             }
             const subCb = document.getElementById('showSubtitlesCheckbox');
             if (subCb) {
-                const savedSub = localStorage.getItem('showSubtitles');
+                const savedSub = preferences.getItem('showSubtitles');
                 subCb.checked = savedSub === null ? true : (savedSub === 'true');
                 subCb.addEventListener('change', () => {
-                    localStorage.setItem('showSubtitles', subCb.checked);
+                    preferences.setItem('showSubtitles', subCb.checked);
                     this.renderSubtitle(this.subtitleText);
                 });
             }

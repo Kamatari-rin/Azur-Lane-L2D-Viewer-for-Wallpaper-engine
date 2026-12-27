@@ -165,10 +165,20 @@
             <div class="sec-title">Actions</div>
 			<button id="resetViewBtn" class="action-btn">Reset View</button>
 			<button id="resetPoseBtn" class="action-btn">Reset Pose</button>
-			<button class="action-btn" onclick="localStorage.removeItem('modelX'); localStorage.removeItem('modelY'); localStorage.removeItem('backgroundX'); localStorage.removeItem('backgroundY'); location.reload();">Center Model &amp; BG</button>
+			<button id="centerModelAndBg" class="action-btn">Center Model &amp; BG</button>
             <button class="action-btn" onclick="reloadAnimation()">Reload Animation</button>
-            <button class="action-btn" onclick="localStorage.clear(); location.reload();">Reset All Settings</button>
+            <button id="resetAllSettings" class="action-btn">Reset All Settings</button>
         </div>
+            <details>
+                <summary>User profile</summary>
+                <p id="profileStatus" role="status"></p>
+                <button id="profileExportLegacy" class="action-btn">Export Browser Settings</button>
+                <button id="profileImportBrowser" class="action-btn">Import This Browser's Settings</button>
+                <button id="profileImport" class="action-btn">Import Settings File</button>
+                <button id="profileExport" class="action-btn">Export File Profile</button>
+                <button id="profileRetry" class="action-btn">Retry Saving</button>
+                <input id="profileImportFile" type="file" accept=".json,application/json" hidden>
+            </details>
             <div id="qaModePanel" class="qa-mode-panel">
                 <div class="toggle-item">
                     <span>QA Mode</span>
@@ -266,5 +276,10 @@
 
 
 
+    <dialog id="profileUnavailable" aria-labelledby="profileUnavailableTitle">
+        <h2 id="profileUnavailableTitle">Local profile unavailable</h2>
+        <p>Viewer is paused. Restore access to the profile directory or a valid backup, then retry.</p>
+        <button id="profileOpenRetry" type="button">Retry Opening Profile</button>
+    </dialog>
 </body>
 </html>

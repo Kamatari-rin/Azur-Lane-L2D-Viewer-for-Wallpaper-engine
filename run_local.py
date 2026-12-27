@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
+from user_profile import LIMIT, ProfileConflict, ProfileStore, decode_json, read_json, validate_profile
 
 ROOT = Path(__file__).resolve().parent
 SKIN_DIR = ROOT / "assets" / "nabulesi_3"
@@ -143,21 +145,112 @@ class QuietHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_head(self):
+        store = getattr(self.server, "profile_store", None)
+        if store and Path(self.translate_path(self.path)).resolve().is_relative_to(store.directory):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def profile_response(self, status, payload):
+        data = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        if self.path != "/api/viewer-profile":
+            self.send_error(404)
+            return
+        authority = f"127.0.0.1:{self.server.server_port}"
+        if (self.headers.get_all("Host") != [authority]
+                or self.headers.get_all("Origin") != [f"http://{authority}"]
+                or self.headers.get_all("Content-Type") != ["application/json"]
+                or self.headers.get("Transfer-Encoding") is not None):
+            self.profile_response(403, {"error": "Rejected profile request"})
+            return
+        credential = self.headers.get_all("X-Viewer-Profile")
+        token = self.server.profile_token
+        if credential not in (["open"], [token]):
+            self.profile_response(403, {"error": "Rejected profile credential"})
+            return
+        try:
+            lengths = self.headers.get_all("Content-Length") or []
+            if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError("Invalid content length")
+            length = int(lengths[0])
+            if not 0 < length <= LIMIT:
+                raise ValueError("Invalid content length")
+            self.connection.settimeout(5)
+            request = decode_json(self.rfile.read(length))
+            if credential == ["open"] and request == {"operation": "open"}:
+                result = self.server.profile_store.snapshot() | {"token": token}
+            elif (credential == [token] and isinstance(request, dict)
+                    and set(request) == {"operation", "revision", "preferences", "requestId"}
+                    and request["operation"] in ("save", "import", "reset")
+                    and isinstance(request["revision"], str) and isinstance(request["requestId"], str)):
+                result = self.server.profile_store.update(
+                    request["revision"], request["preferences"], request["operation"], request["requestId"]
+                )
+            else:
+                raise ValueError("Invalid profile request")
+        except ProfileConflict:
+            self.profile_response(409, {"error": "Profile changed in another window or launcher"})
+            return
+        except (ValueError, RecursionError):
+            self.profile_response(400, {"error": "Invalid profile data"})
+            return
+        except (OSError, RuntimeError):
+            self.profile_response(503, {"error": "Profile unavailable. Check the directory and backup."})
+            return
+        self.profile_response(200, result)
+
     def log_message(self, format, *args):
         return
+
+
+def create_server(directory: Path) -> ThreadingHTTPServer:
+    directory = directory.resolve()
+    if directory.is_relative_to(ROOT) or ROOT.is_relative_to(directory):
+        raise ValueError("Choose a dedicated profile directory outside the Viewer installation.")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+    server.profile_store = ProfileStore(directory)
+    server.profile_token = secrets.token_urlsafe(32)
+    return server
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the local Napoli JP Nagami viewer.")
     parser.add_argument("--no-open", action="store_true", help="Do not open a browser window.")
+    default_base = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else Path.home() / ".local" / "share"
+    parser.add_argument("--profile-dir", type=Path, default=default_base / "NagamiViewer" / "profile",
+                        help="Dedicated directory outside the Viewer installation.")
+    profile_command = parser.add_mutually_exclusive_group()
+    profile_command.add_argument("--check-profile", type=Path, help="Validate a profile file and exit.")
+    profile_command.add_argument("--restore-profile", type=Path,
+                                 help="Replace the local profile from a validated file and exit.")
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         print("Python 3.10 or newer is required.")
         return 1
     try:
-        motion_files, voice_cues = verify_package()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        if args.check_profile:
+            validate_profile(read_json(args.check_profile))
+            print("Profile schema validated.")
+            return 0
+        if not args.restore_profile:
+            motion_files, voice_cues = verify_package()
+        server = create_server(args.profile_dir)
+        if args.restore_profile:
+            with server:
+                server.profile_store.restore(args.restore_profile)
+            print("Profile restored.")
+            return 0
+    except (OSError, RuntimeError, ValueError, KeyError, RecursionError) as error:
         print(f"Napoli viewer is not ready: {error}")
         return 1
 

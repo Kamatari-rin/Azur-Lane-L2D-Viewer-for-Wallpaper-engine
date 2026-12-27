@@ -1,4 +1,5 @@
 // @ts-nocheck Legacy DOM and renderer adapter. Typed boundaries are enforced in runtime-types.ts and domain-repository.ts.
+import { preferences } from './preferences.js';
 import { QUOTE_BUTTONS, charData, backgroundData } from './foundation.js';
 
 export function installSelectorMethods(ViewerClass) {
@@ -22,7 +23,7 @@ export function installSelectorMethods(ViewerClass) {
 
                 let favs = [];
                 try {
-                    favs = JSON.parse(localStorage.getItem('favoriteSkins') || '[]');
+                    favs = JSON.parse(preferences.getItem('favoriteSkins') || '[]');
                 } catch (_) {
                     favs = [];
                 }
@@ -77,7 +78,7 @@ export function installSelectorMethods(ViewerClass) {
                         } else {
                             favs.push(folder);
                         }
-                        localStorage.setItem('favoriteSkins', JSON.stringify(favs));
+                        preferences.setItem('favoriteSkins', JSON.stringify(favs));
                         favBtn.classList.toggle('active', idx < 0);
                         favBtn.textContent = idx < 0 ? '★' : '☆';
                     });
