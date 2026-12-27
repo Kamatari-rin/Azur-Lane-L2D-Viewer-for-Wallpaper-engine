@@ -88,6 +88,31 @@ function harness({ webgl = true, loadError = false, runtimeAvailable = true, loa
     };
 }
 
+test('Spine camera composes the same normalized adjustment at different framebuffer resolutions', async () => {
+    const h = harness();
+    const adapter = new h.adapters(h.canvas, './assets/spine-probe/lafei_12/');
+    const started = adapter.start();
+    await Promise.resolve();
+    h.flush();
+    await started;
+    const camera = adapter.renderer.camera;
+    const baseZoom = camera.zoom;
+    adapter.setUserTransform({ x: 0.125, y: -0.25, scale: 2 });
+    const expected = { x: -1 - 0.125 * 1280 * baseZoom / 2, y: 330 - 0.25 * 720 * baseZoom / 2 };
+    assert.deepEqual(camera.position, expected);
+    adapter.resize();
+    assert.deepEqual(camera.position, expected);
+    h.window.devicePixelRatio = 1.5;
+    h.flush();
+    assert.equal(camera.viewportWidth, 1920);
+    assert.equal(camera.viewportHeight, 1080);
+    assert.ok(Math.abs(camera.position.x - expected.x) < 1e-10);
+    assert.ok(Math.abs(camera.position.y - expected.y) < 1e-10);
+    adapter.setUserTransform({ x: 0, y: 0, scale: 1 });
+    assert.deepEqual(camera.position, { x: -1, y: 330 });
+    adapter.dispose();
+});
+
 test('loads both Laffey layers in B then T order and loops normal', async () => {
     const h = harness();
     const adapter = new h.adapters(h.canvas, './assets/spine-probe/lafei_12/');

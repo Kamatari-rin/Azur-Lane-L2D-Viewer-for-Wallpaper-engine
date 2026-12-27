@@ -7,8 +7,10 @@ type ProfileResponse = { token?: string; profile: Profile; recovered?: boolean; 
 type Write = { operation: 'save' | 'import' | 'reset'; revision: string; preferences: Values; requestId: string };
 const exactKeys = new Set(keys.exact);
 const scopedKeys = new Set(keys.scoped);
+const transformKey = new RegExp('^' + keys.skinTransformKeyPattern + '(?![\\s\\S])');
 export function knownPreferenceKey(key: string) {
     if (exactKeys.has(key)) return true;
+    if (transformKey.test(key)) return true;
     const split = key.indexOf('_');
     const suffix = key.slice(split + 1);
     return split > 0 && scopedKeys.has(key.slice(0, split)) && suffix.length > 0 &&

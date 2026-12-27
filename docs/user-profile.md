@@ -18,6 +18,7 @@
 | dockState | JSON версии 1 с полями text, filters, sort, descending, panelOpen и anchor. anchor равен null в начале списка или содержит строковый shipId и целочисленный offset в CSS-пикселях. filters хранит списки выбранных значений по группам. [Поведение Dock](dock-filters.md) |
 | voiceVolume, oathMode, showSubtitles | Громкость 0–1, режим клятвы, субтитры. |
 | modelSizePct_*, modelOffsetX_*, modelOffsetY_* | Текущие проценты и смещения по папке или charKey. Сохраняются в исходных единицах. |
+| skinTransform_aljp_<shipId>_<skinId>_<representation> | JSON версии 1 с относительными смещениями и множителем масштаба для одного представления скина. [Координаты и управление](skin-transforms.md) |
 | backgroundSize, backgroundX, backgroundY | Размер и смещения фона сцены. |
 | modelX, modelY | Старые ключи, присутствующие в HTML-команде центрирования. Сохраняются для переноса и очищаются той же командой. |
 | qaModeEnabled, manualQaReports | Режим QA и JSON-список частных записей. Сохраняйте выгрузки этих полей только локально. |

@@ -73,6 +73,7 @@
             this.lastCanvasWidth = 0;
             this.lastCanvasHeight = 0;
             this.lastDevicePixelRatio = 0;
+            this.userTransform = { x: 0, y: 0, scale: 1 };
             this.worldBounds = null;
             this.handleContextLost = event => {
                 event.preventDefault();
@@ -212,13 +213,18 @@
                 this.raf = root.requestAnimationFrame(poll);
         }
 
-        resize() {
+        setUserTransform(transform) {
+            this.userTransform = transform;
+            this.resize(true);
+        }
+
+        resize(force = false) {
             if (this.disposed || !this.renderer) return;
             const bounds = this.canvas.getBoundingClientRect();
             const ratio = Math.min(root.devicePixelRatio || 1, 2);
             const width = Math.max(1, Math.round(bounds.width * ratio));
             const height = Math.max(1, Math.round(bounds.height * ratio));
-            if (width === this.lastCanvasWidth && height === this.lastCanvasHeight &&
+            if (!force && width === this.lastCanvasWidth && height === this.lastCanvasHeight &&
                 ratio === this.lastDevicePixelRatio) return;
             this.lastCanvasWidth = width;
             this.lastCanvasHeight = height;
@@ -236,11 +242,13 @@
             const worldHeight = camera?.worldHeight || worldBounds?.size.y || 1393;
             const fitZoom = Math.max(worldWidth / width, worldHeight / height) *
                 (camera?.padding || 1.08);
-            this.renderer.camera.zoom = fitZoom * (camera?.zoomFactor || 1);
+            const { x, y, scale } = this.userTransform;
+            const zoom = fitZoom * (camera?.zoomFactor || 1) / scale;
+            this.renderer.camera.zoom = zoom;
             const centerX = worldBounds ? worldBounds.offset.x + worldBounds.size.x / 2 : -1;
             const centerY = worldBounds ? worldBounds.offset.y + worldBounds.size.y / 2 : 330;
-            this.renderer.camera.position.x = camera?.x ?? centerX;
-            this.renderer.camera.position.y = camera?.y ?? (camera?.invertY ? -centerY : centerY);
+            this.renderer.camera.position.x = (camera?.x ?? centerX) - x * width * zoom;
+            this.renderer.camera.position.y = (camera?.y ?? (camera?.invertY ? -centerY : centerY)) + y * height * zoom;
             this.renderer.camera.update();
         }
 
@@ -266,6 +274,7 @@
 
         draw(now) {
             if (this.disposed || !this.renderer) return;
+            if (this.lastDevicePixelRatio !== Math.min(root.devicePixelRatio || 1, 2)) this.resize();
             const delta = Math.min((now - this.previousTime) / 1000, 0.1);
             this.previousTime = now;
             for (const layer of this.layers) {

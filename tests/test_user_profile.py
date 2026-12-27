@@ -46,6 +46,23 @@ class ProfileTests(unittest.TestCase):
                 other.update(current["revision"], entry)
         self.assertEqual(other.snapshot()["profile"], current)
 
+    def test_skin_transform_validation_and_independent_reset(self):
+        static = "skinTransform_aljp_50301_503011_static"
+        spine = "skinTransform_aljp_50301_503011_spine"
+        valid = '{"version":1,"x":-2,"y":2,"scale":0.1}'
+        current = self.store.update(self.start, {static: valid, spine: valid})["profile"]
+        for invalid in (
+            '[]', '{"version":2,"x":0,"y":0,"scale":1}', '{"version":1,"x":0,"y":0,"scale":-1}',
+            '{"version":1,"x":0,"y":1e999,"scale":1}', '{"version":1,"x":NaN,"y":0,"scale":1}',
+            '{"version":1,"x":0,"y":0,"scale":true}', '{"version":1,"x":0,"y":0,"scale":"1"}',
+            '{"version":1,"x":0,"y":0,"scale":5.01}', '{"version":1,"x":0,"y":0,"scale":1,"extra":0}',
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.store.update(current["revision"], {spine: invalid})
+        self.assertEqual(self.store.snapshot()["profile"], current)
+        reset = self.store.update(current["revision"], {static: None})["profile"]
+        self.assertEqual(reset["preferences"], {static: None, spine: valid})
+
     def test_process_interruption_before_primary_replace(self):
         previous = self.store.update(self.start, {"backgroundX": "-12.5"})["profile"]
         child = """

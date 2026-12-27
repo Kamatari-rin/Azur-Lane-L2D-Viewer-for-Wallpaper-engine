@@ -12,6 +12,10 @@ test('Viewer and Python accept the same profile key families and boundaries', as
             '_' + 'a'.repeat(schema.suffixMaxLength), '_' + 'a'.repeat(schema.suffixMaxLength + 1)]
             .map(suffix => prefix + suffix)),
         'dualFormMode_50301_503012', 'outside', '__proto__', 'constructor',
+        'skinTransform_aljp_50301_503011_live2d', 'skinTransform_aljp_50301_503011_static',
+        'skinTransform_aljp_50301_503011_spine', 'skinTransform_aljp_50301_503011_spine\n',
+        'skinTransform_aljp_50301_503011_spine\u2028', 'skinTransform_aljp_folder_503011_spine',
+        'skinTransform_other_50301_503011_live2d', 'skinTransform_aljp_50301_503011_dynamic',
         'DockDensity', 'unexpected_900457',
     ];
     const script = [

@@ -16,6 +16,8 @@ A local interactive Live2D web wallpaper for Wallpaper Engine. This repository c
 
 For the separate local Windows setup for Napoli `nabulesi_3`, see [NAPOLI.md](NAPOLI.md). That setup uses the local HTTP launcher and is prepared from owner-supplied research files.
 
+Use **Adjust Model** in Viewer to save individual skin framing. [Controls and local acceptance examples](docs/skin-transforms.md).
+
 ## 1. Project and Folder Structure
 
 All frontend paths are relative to the project root so the wallpaper loads directly in Wallpaper Engine without a local web server:

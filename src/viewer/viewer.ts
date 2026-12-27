@@ -9,6 +9,8 @@ import { installInteractionMethods } from './interaction.js';
 import { installAnimationMethods } from './animation.js';
 import { charData } from './foundation.js';
 import { RuntimeResourceDiagnostics } from './resource-diagnostics.js';
+import { TransformEditor } from './transform-editor.js';
+import { composeSkinTransform, DEFAULT_TRANSFORM, skinTransformKey } from './skin-transform.js';
 
 export class Viewer {
     constructor() {
@@ -40,6 +42,14 @@ export class Viewer {
             this.focusCurrent = { x: 0, y: 0 };
             this.focusVelocity = { x: 0, y: 0 };
 
+            this.transformEditor = new TransformEditor(active => {
+                if (active) {
+                    this.focusTarget = { x: 0, y: 0 };
+                    this.nagamiController?.setPointerDown(false);
+                    this.nagamiController?.cancelDragPointer();
+                }
+                this.nagamiController?.setFocusEnabled(!active && !!document.getElementById('lookAtPointerCheckbox')?.checked);
+            });
 
             this.initUI();
             this.buildCharacterList();
@@ -93,8 +103,40 @@ export class Viewer {
             link.click();
         }
 
-    applyModelTransform() {
-            if (!this.model) return;
+    transformKey(shipId, skinId, representation) {
+            return this.domainRepository && shipId && skinId
+                ? skinTransformKey(this.domainRepository, { shipId: String(shipId), skinId: String(skinId) }, representation)
+                : null;
+        }
+
+    attachStaticTransform(shipId, skinId) {
+            if (!this.transformEditor) return;
+            const painting = document.getElementById('staticViewerPainting');
+            const key = !painting.hidden && painting.hasAttribute('src') && this.transformKey(shipId, skinId, 'static');
+            painting.style.transform = '';
+            this.transformEditor.attach(key ? { key, render: () => {
+                const { x, y, scale } = this.transformEditor.value;
+                painting.style.transform = (x || y || scale !== 1)
+                    ? `translate(${x * 100}vw, ${y * 100}vh) scale(${1.08 * scale})`
+                    : '';
+            } } : undefined);
+        }
+
+    attachLiveTransform(shipId, skinId) {
+            const key = this.transformKey(shipId, skinId, 'live2d');
+            this.liveTransformKey = key;
+            this.transformEditor?.attach(key ? {
+                key,
+                render: () => this.applyModelTransform(),
+                center: () => {
+                    const base = this.baseModelTransform();
+                    return { x: 0.5 - base.x / window.innerWidth, y: 0.5 - base.y / window.innerHeight };
+                },
+            } : undefined);
+            if (!key || !this.transformEditor) this.applyModelTransform();
+        }
+
+    baseModelTransform() {
             const width = window.innerWidth;
             const height = window.innerHeight;
             const charKey = this.currentCharFolder || "default";
@@ -122,20 +164,32 @@ export class Viewer {
             const officialPosY = (height / 2) - (hY * screenRatio);
 
             const savedPct = parseFloat(preferences.getItem('modelSizePct_' + charKey));
-            const pct = (!isNaN(savedPct) && savedPct > 0) ? savedPct : 100;
+            const pct = (Number.isFinite(savedPct) && savedPct > 0) ? savedPct : 100;
             const finalScale = officialScale * (pct / 100);
 
+            const manualOffsetX = parseFloat(preferences.getItem('modelOffsetX_' + charKey));
+            const manualOffsetY = parseFloat(preferences.getItem('modelOffsetY_' + charKey));
+            return {
+                x: officialPosX + (Number.isFinite(manualOffsetX) ? manualOffsetX : 0),
+                y: officialPosY + (Number.isFinite(manualOffsetY) ? manualOffsetY : 0),
+                scale: finalScale,
+                pct,
+            };
+        }
+
+    applyModelTransform() {
+            if (!this.model) return;
+            const base = this.baseModelTransform();
+            const adjustment = this.transformEditor?.valueFor(this.liveTransformKey) ?? DEFAULT_TRANSFORM;
+            const { x, y, scale } = composeSkinTransform(base, adjustment, window.innerWidth, window.innerHeight);
             const sizeSlider = document.getElementById('modelSizeSlider');
             const sizeVal = document.getElementById('modelSizeVal');
-            if (sizeSlider) sizeSlider.value = Math.round(pct);
-            if (sizeVal) sizeVal.textContent = Math.round(pct);
+            if (sizeSlider) sizeSlider.value = Math.round(base.pct);
+            if (sizeVal) sizeVal.textContent = Math.round(base.pct);
 
             this.model.anchor.set(0.5, 0.5);
-            this.model.scale.set(finalScale, finalScale);
-
-            const manualOffsetX = parseFloat(preferences.getItem('modelOffsetX_' + charKey) || 0);
-            const manualOffsetY = parseFloat(preferences.getItem('modelOffsetY_' + charKey) || 0);
-            this.model.position.set(officialPosX + manualOffsetX, officialPosY + manualOffsetY);
+            this.model.scale.set(scale, scale);
+            this.model.position.set(x, y);
         }
 
     resetView() {
@@ -201,7 +255,7 @@ export class Viewer {
                         this.focusTarget = { x: 0, y: 0 };
                     }
                     if (this.nagamiController) {
-                        this.nagamiController.setFocusEnabled(lookCb.checked);
+                        this.nagamiController.setFocusEnabled(lookCb.checked && !this.transformEditor.active);
                     }
                 });
             }
@@ -334,7 +388,7 @@ export class Viewer {
 
             setInterval(() => {
                 const chatterCb = document.getElementById('idleChatterCheckbox');
-                if (chatterCb && chatterCb.checked && this.model) {
+                if (chatterCb && chatterCb.checked && this.model && !this.transformEditor.active) {
                     const chatterPool = ["main_1", "main_2", "main_3", "touch_body", "touch_head"];
                     const pick = chatterPool[Math.floor(Math.random() * chatterPool.length)];
                     this.startAnimation(pick);
