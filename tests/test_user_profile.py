@@ -162,7 +162,11 @@ with patch('user_profile.os.replace', side_effect=interrupt):
             self.store.update(self.start, {"voiceVolume": "0"}, request_id="1" * 32)
 
     def test_profile_survives_relocated_installation(self):
-        revision = self.store.update(self.start, {"voiceVolume": "0.37"})["profile"]["revision"]
+        dock_state = json.dumps({
+            "version": 1, "text": "META", "sort": "id", "descending": True, "panelOpen": True,
+            "filters": {"category": ["META"]}, "anchor": {"shipId": "970101", "offset": -9},
+        })
+        revision = self.store.update(self.start, {"voiceVolume": "0.37", "dockState": dock_state})["profile"]["revision"]
         with tempfile.TemporaryDirectory() as install, patch("run_local.ROOT", Path(install)):
             (Path(install) / "index.html").write_text("Relocated installation", encoding="utf-8")
             with create_server(self.store.directory) as server:
@@ -179,6 +183,17 @@ with patch('user_profile.os.replace', side_effect=interrupt):
                         profile = json.load(response)["profile"]
                     self.assertEqual(profile["revision"], revision)
                     self.assertEqual(profile["preferences"]["voiceVolume"], "0.37")
+                    self.assertEqual(profile["preferences"]["dockState"], dock_state)
                 finally:
                     server.shutdown()
                     thread.join()
+
+    def test_dock_state_schema_accepts_obsolete_selectors_and_rejects_malformed_values(self):
+        state = {"version": 1, "text": "META", "sort": "retired", "descending": True, "panelOpen": False,
+                 "filters": {"obsolete": ["obsolete"]}, "anchor": {"shipId": "970101", "offset": -9}}
+        written = self.store.update(self.start, {"dockState": json.dumps(state)})["profile"]
+        for invalid in [{"text": "x" * 257}, {"panelOpen": "false"}, {"filters": {"rarity": [3]}},
+                        {"anchor": {"shipId": "../card", "offset": 1}}, {"version": 2}]:
+            with self.assertRaises(ValueError):
+                self.store.update(written["revision"], {"dockState": json.dumps(state | invalid)})
+        self.assertEqual(self.store.snapshot()["profile"], written)

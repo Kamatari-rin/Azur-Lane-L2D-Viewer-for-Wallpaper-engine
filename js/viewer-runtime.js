@@ -20,7 +20,8 @@
       "selectedBg",
       "favoriteSkins",
       "manualQaReports",
-      "dockDensity"
+      "dockDensity",
+      "dockState"
     ],
     scoped: [
       "viewerDefaultSkin",
@@ -54,10 +55,15 @@
   var initializing = false;
   var reloadAfterWrite = false;
   var status = "";
-  function report(message) {
+  function report(message, issue = false) {
     status = message;
     const label = document.getElementById("profileStatus");
     if (label) label.textContent = message;
+    const dockLabel = document.getElementById("dockProfileStatus");
+    if (dockLabel) {
+      dockLabel.textContent = issue ? message : "";
+      dockLabel.hidden = !issue;
+    }
   }
   var preferences = {
     getItem(key) {
@@ -95,7 +101,7 @@
         } catch {
           if (value === null) volatile.delete(key);
           else volatile.set(key, value);
-          report("Browser storage is unavailable. Changes last for this page.");
+          report("Browser storage is unavailable. Changes last for this page.", true);
         }
       }
     }
@@ -160,7 +166,7 @@
             if (write.operation === "save") changed = new Map(Object.entries(draftValues()));
             pending = void 0;
           }
-          report(error instanceof Error && !(error instanceof TypeError) && error.name !== "TimeoutError" ? error.message : "Save not confirmed. Use Retry Saving to verify or finish the same request.");
+          report(error instanceof Error && !(error instanceof TypeError) && error.name !== "TimeoutError" ? error.message : "Save not confirmed. Use Retry Saving to verify or finish the same request.", true);
           return false;
         }
       }
@@ -2239,6 +2245,48 @@
     "99902": { category: "Research", rarity: 5, faction: 9, hull: 5, types: ["Static"] }
   };
 
+  // src/viewer/dock-state.ts
+  var dockSearchLimit = 256;
+  var sorts = ["default", "rarity", "jp", "en", "id", "faction", "hull", "count"];
+  function readDockState(raw, options) {
+    let saved;
+    try {
+      saved = JSON.parse(raw ?? "null");
+    } catch {
+    }
+    if (!saved || saved.version !== 1) saved = {};
+    const filters = /* @__PURE__ */ new Map();
+    const unavailable = /* @__PURE__ */ new Map();
+    if (saved.filters && typeof saved.filters === "object" && !Array.isArray(saved.filters)) {
+      for (const [key, values] of Object.entries(saved.filters).slice(0, 32)) {
+        if (!key || key.length > 64 || !Array.isArray(values)) continue;
+        const allowed = options.get(key);
+        for (const value of values.slice(0, 128)) {
+          if (typeof value !== "string" || !value || value.length > 64) continue;
+          if (allowed?.has(value)) {
+            const facet = key;
+            if (!filters.has(facet)) filters.set(facet, /* @__PURE__ */ new Set());
+            filters.get(facet).add(value);
+          } else {
+            if (!unavailable.has(key)) unavailable.set(key, /* @__PURE__ */ new Set());
+            unavailable.get(key).add(value);
+          }
+        }
+      }
+    }
+    const knownSort = sorts.includes(saved.sort);
+    const anchor = saved.anchor;
+    return {
+      text: typeof saved.text === "string" ? saved.text.replace(/\0/g, "").slice(0, dockSearchLimit) : "",
+      filters,
+      unavailable,
+      sort: knownSort ? saved.sort : "default",
+      descending: knownSort && saved.descending === true,
+      panelOpen: saved.panelOpen === true,
+      anchor: anchor && typeof anchor.shipId === "string" && /^[0-9]{1,32}$/.test(anchor.shipId) && Number.isInteger(anchor.offset) && Math.abs(anchor.offset) <= 1e5 ? anchor : null
+    };
+  }
+
   // src/viewer/dock-search.ts
   var snapshot = dock_search_data_default;
   var handbook = dock_facets_default;
@@ -2329,7 +2377,7 @@
     }
     return {};
   }
-  function bindDockSearch(grid, repository, names, models, packages, audit) {
+  function bindDockSearch(grid, repository, names, models, packages, audit, resetDensity, shipAliases) {
     const input = document.getElementById("dockSearch");
     if (!input) return;
     const clear = document.getElementById("dockSearchClear");
@@ -2340,6 +2388,9 @@
     const chips = document.getElementById("dockChips");
     const sort = document.getElementById("dockSort");
     const direction = document.getElementById("dockDirection");
+    const resetFilters = document.getElementById("dockResetFilters");
+    const resetDock = document.getElementById("dockReset");
+    const dock = document.getElementById("dockView");
     const aliases = /* @__PURE__ */ new Map();
     for (const model of models) {
       for (const row of model.jpSkins ?? []) {
@@ -2387,11 +2438,85 @@
       };
     });
     const query = createDockQuery(rows);
-    const state = { text: "", filters: /* @__PURE__ */ new Map(), sort: "default", descending: false };
+    const optionsByFacet = new Map(Object.keys(groups).map((key) => [
+      key,
+      new Set(key === "rarity" ? rarityOptions : key === "favorite" || key === "preferred" ? ["Yes", "No"] : rows.flatMap((row) => facetValues(row, key)))
+    ]));
+    const restored = readDockState(preferences.getItem("dockState"), optionsByFacet);
+    const state = restored;
+    const unavailable = restored.unavailable;
+    let anchor = restored.anchor;
+    let pendingInput = false;
+    let inputTimer;
+    let scrollTimer;
+    let lastScrollTop = dock.scrollTop;
+    const listeners = new AbortController();
+    const signal = listeners.signal;
+    const notice = document.createElement("small");
+    notice.setAttribute("role", "status");
+    notice.textContent = "Some saved filters are unavailable. They will apply when their options return.";
+    function persist() {
+      clearTimeout(inputTimer);
+      pendingInput = false;
+      const selected = new Map([...unavailable].map(([key, values]) => [key, [...values]]));
+      for (const [key, values] of state.filters) selected.set(key, [...selected.get(key) ?? [], ...values]);
+      preferences.setItem("dockState", JSON.stringify({
+        version: 1,
+        text: state.text,
+        filters: Object.fromEntries(selected),
+        sort: state.sort,
+        descending: state.descending,
+        panelOpen: !panel.hidden,
+        anchor
+      }));
+    }
+    function saveScroll() {
+      clearTimeout(scrollTimer);
+      if (dock.hidden || !dock.clientHeight || dock.scrollTop === lastScrollTop) return;
+      lastScrollTop = dock.scrollTop;
+      anchor = null;
+      if (dock.scrollTop > 0) {
+        const top = dock.getBoundingClientRect().top + dock.clientTop;
+        const bottom = top + dock.clientHeight;
+        for (const element of grid.children) {
+          const card = element;
+          if (card.hidden) continue;
+          const rect = card.getBoundingClientRect();
+          if (rect.bottom > top && rect.top < bottom) {
+            anchor = { shipId: card.dataset.shipId, offset: Math.round(rect.top - top) };
+            break;
+          }
+        }
+      }
+      persist();
+    }
+    function restoreScroll() {
+      clearTimeout(scrollTimer);
+      if (dock.hidden || !dock.clientHeight) return;
+      const card = anchor && (cards.get(anchor.shipId) ?? cards.get(shipAliases.get(anchor.shipId) ?? ""));
+      if (anchor && card && !card.hidden) {
+        const top = dock.getBoundingClientRect().top + dock.clientTop;
+        const rect = card.getBoundingClientRect();
+        const offset = Math.max(1 - rect.height, Math.min(anchor.offset, dock.clientHeight - 1));
+        dock.scrollTop += rect.top - top - offset;
+      } else dock.scrollTop = 0;
+      lastScrollTop = dock.scrollTop;
+    }
+    function startAtTop() {
+      anchor = null;
+      restoreScroll();
+    }
+    function flushDock() {
+      saveScroll();
+      if (pendingInput) persist();
+    }
+    function setPanel(open) {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+    }
     let lastOrder = "default";
     let lastDirection = false;
     const apply = () => {
-      state.text = input.value;
       const { ordered, matches } = query(state);
       if (lastOrder !== state.sort || lastDirection !== state.descending) {
         const fragment = document.createDocumentFragment();
@@ -2423,6 +2548,8 @@
       toggle.textContent = "Filters (" + chips.childElementCount + ")";
       direction.textContent = state.descending ? "\u2193" : "\u2191";
       direction.setAttribute("aria-pressed", String(state.descending));
+      resetFilters.disabled = !state.filters.size && !unavailable.size;
+      notice.hidden = !unavailable.size;
       apply();
     }
     panel.replaceChildren();
@@ -2434,7 +2561,8 @@
       const header = document.createElement("strong");
       header.textContent = groups[key];
       const options = document.createElement("div");
-      const values = key === "rarity" ? rarityOptions : key === "favorite" || key === "preferred" ? ["Yes", "No"] : [...new Set(rows.flatMap((row) => facetValues(row, key)))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      const values = [...optionsByFacet.get(key)];
+      if (!["rarity", "favorite", "preferred"].includes(key)) values.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
       for (const value of values) {
         const button = document.createElement("button");
         button.dataset.facet = key;
@@ -2447,42 +2575,82 @@
           if (choices.size) state.filters.set(key, choices);
           else state.filters.delete(key);
           updateControls();
+          startAtTop();
+          persist();
         };
         options.append(button);
       }
       if (key === "local" && values.includes("Unknown")) {
-        const notice = document.createElement("small");
-        notice.textContent = "Local models unverified. Refresh with node tools/dock-local-models.cjs";
-        options.append(notice);
+        const notice2 = document.createElement("small");
+        notice2.textContent = "Local models unverified. Refresh with node tools/dock-local-models.cjs";
+        options.append(notice2);
       }
       line.append(header, options);
       panel.append(line);
     }
+    panel.append(notice);
+    const queryChanged = () => {
+      apply();
+      startAtTop();
+      persist();
+    };
     toggle.onclick = () => {
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+      saveScroll();
+      setPanel(Boolean(panel.hidden));
+      restoreScroll();
+      persist();
     };
     sort.onchange = () => {
       state.sort = sort.value;
-      apply();
+      queryChanged();
     };
     direction.onclick = () => {
       state.descending = !state.descending;
       updateControls();
+      startAtTop();
+      persist();
     };
-    document.getElementById("dockReset").onclick = () => {
-      input.value = "";
+    const clearFilters = () => {
       state.filters.clear();
+      unavailable.clear();
+    };
+    resetFilters.onclick = () => {
+      clearFilters();
+      updateControls();
+      startAtTop();
+      persist();
+    };
+    resetDock.onclick = () => {
+      clearTimeout(inputTimer);
+      pendingInput = false;
+      state.text = input.value = "";
+      clearFilters();
       state.sort = "default";
       sort.value = state.sort;
       state.descending = false;
+      setPanel(false);
+      resetDensity();
       updateControls();
+      startAtTop();
+      preferences.removeItem("dockState");
     };
+    input.maxLength = dockSearchLimit;
+    input.value = state.text;
+    sort.value = state.sort;
+    setPanel(restored.panelOpen);
+    resetDock.disabled = false;
     input.disabled = false;
-    input.oninput = apply;
-    clear.onclick = () => {
-      input.value = "";
+    input.oninput = () => {
+      state.text = input.value = input.value.replace(/\0/g, "").slice(0, dockSearchLimit);
       apply();
+      startAtTop();
+      pendingInput = true;
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(persist, 250);
+    };
+    clear.onclick = () => {
+      state.text = input.value = "";
+      queryChanged();
       input.focus();
     };
     const refresh = (initial = false) => {
@@ -2495,7 +2663,25 @@
     };
     refresh(true);
     updateControls();
-    return refresh;
+    restoreScroll();
+    dock.addEventListener("scroll", () => {
+      clearTimeout(scrollTimer);
+      if (dock.scrollTop !== lastScrollTop) scrollTimer = setTimeout(saveScroll, 250);
+    }, { signal, passive: true });
+    window.addEventListener("pagehide", flushDock, { capture: true, signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushDock();
+    }, { capture: true, signal });
+    return {
+      refresh,
+      restoreScroll,
+      saveScroll: flushDock,
+      dispose() {
+        flushDock();
+        clearTimeout(scrollTimer);
+        listeners.abort();
+      }
+    };
   }
 
   // src/viewer/foundation.ts
@@ -3330,10 +3516,14 @@
         if (!grid) return;
         const densityControls = document.getElementById("dockDensityControls");
         const densityPreference = preferences.getItem("dockDensity");
-        this.setDockDensity(densityPreference || "compact");
+        this.setDockDensity(densityPreference || "compact", false);
         if (densityControls) {
           for (const button of densityControls.querySelectorAll("[data-dock-density]")) {
-            button.onclick = () => this.setDockDensity(button.dataset.dockDensity);
+            button.onclick = () => {
+              this.dockState?.saveScroll();
+              this.setDockDensity(button.dataset.dockDensity);
+              this.dockState?.restoreScroll();
+            };
           }
         }
         try {
@@ -3422,6 +3612,9 @@
         }
         const modelAudit = await readLocalModels(this.dockCatalog, this.spineCatalogSource?.models ?? []);
         if (buildRevision !== this.dockBuildRevision) return;
+        this.dockState?.dispose();
+        this.dockState = void 0;
+        this.refreshDockPreferences = void 0;
         const grouped = this.repositoryDockRows;
         if (!grouped.size && !fullCatalog.length) {
           grid.replaceChildren();
@@ -3559,14 +3752,20 @@
           cardContainer.appendChild(card);
         }
         if (cardContainer !== grid) grid.appendChild(cardContainer);
-        this.refreshDockPreferences = bindDockSearch(
+        this.dockState = bindDockSearch(
           grid,
           this.domainRepository,
           { ...fullNames, ...this.dockNames },
           this.spineCatalogSource?.models ?? [],
           this.dockCatalog,
-          modelAudit
+          modelAudit,
+          () => {
+            this.setDockDensity("compact", false);
+            preferences.removeItem("dockDensity");
+          },
+          new Map(this.dockCatalog.filter((row) => row.legacyShipId && row.shipId).map((row) => [String(row.legacyShipId), String(row.shipId)]))
         );
+        this.refreshDockPreferences = this.dockState?.refresh;
         if (summary) summary.textContent = totalShips + " JP ships \xB7 " + this.dockCatalog.length + " catalog entries";
         this.dockPortraitDiagnostics = this.collectDockPortraitDiagnostics(grouped, fullCatalog);
         this.updateQaControls();
@@ -3744,12 +3943,12 @@
           });
         }
       },
-      setDockDensity(density) {
+      setDockDensity(density, persist = true) {
         const allowed = ["large", "medium", "compact"];
         const selected = allowed.includes(density) ? density : "compact";
         const dock = document.getElementById("dockView");
         if (dock) dock.dataset.density = selected;
-        preferences.setItem("dockDensity", selected);
+        if (persist) preferences.setItem("dockDensity", selected);
         const controls = document.getElementById("dockDensityControls");
         if (controls) {
           for (const button of controls.querySelectorAll("[data-dock-density]")) {
@@ -4738,6 +4937,7 @@
         const dock = document.getElementById("dockView");
         const back = document.getElementById("dockBackBtn");
         if (dock && !dock.hidden) {
+          this.dockState?.saveScroll();
           this.dockScrollTop = dock.scrollTop;
           dock.hidden = true;
         }
@@ -4762,7 +4962,8 @@
         if (dock) {
           this.refreshDockPreferences?.();
           dock.hidden = false;
-          dock.scrollTop = this.dockScrollTop ?? 0;
+          if (this.dockState) this.dockState.restoreScroll();
+          else dock.scrollTop = this.dockScrollTop ?? 0;
         }
         if (back) back.hidden = true;
         this.updateRarityBadge(null);

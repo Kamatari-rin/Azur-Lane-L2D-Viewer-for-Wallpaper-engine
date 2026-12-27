@@ -36,6 +36,7 @@
         <div class="dock-shell">
             <h1 class="dock-title">Dock</h1>
             <p class="dock-subtitle" id="dockSummary">Loading local JP Live2D ships...</p>
+            <p class="dock-subtitle" id="dockProfileStatus" role="status" hidden></p>
             <div class="dock-toolbar">
                 <div class="dock-search" role="search" aria-label="Dock">
                     <input id="dockSearch" type="search" placeholder="Ship name, Ship ID or Skin ID"
@@ -57,7 +58,8 @@
                         <option value="count">Skin count</option>
                     </select>
                     <button id="dockDirection" aria-label="Descending order" aria-pressed="false">&#8593;</button>
-                    <button id="dockReset">Reset all</button>
+                    <button id="dockResetFilters" type="button" disabled>Reset filters</button>
+                    <button id="dockReset" type="button" disabled>Reset Dock</button>
                 </div>
                 <div id="dockDensityControls" class="dock-density-controls" role="group" aria-label="Dock card density">
                     <button class="dock-density-button" type="button" data-dock-density="large" aria-pressed="false">Large</button>

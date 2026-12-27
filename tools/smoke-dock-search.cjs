@@ -36,7 +36,10 @@ async function main() {
             window.imageChanges = 0;
             window.searchMutations.observe(el, { subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
         });
-        const settings = () => page.evaluate(() => ({ ...localStorage }));
+        const settings = () => page.evaluate(() => {
+            const { dockState, ...otherSettings } = localStorage;
+            return otherSettings;
+        });
         const saved = await settings();
         const initialRequests = requests.length;
         const query = async term => {

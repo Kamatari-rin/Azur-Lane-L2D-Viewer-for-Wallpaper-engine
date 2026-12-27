@@ -25,10 +25,15 @@ let initializing = false;
 let reloadAfterWrite = false;
 let status = '';
 
-function report(message: string) {
+function report(message: string, issue = false) {
     status = message;
     const label = document.getElementById('profileStatus');
     if (label) label.textContent = message;
+    const dockLabel = document.getElementById('dockProfileStatus');
+    if (dockLabel) {
+        dockLabel.textContent = issue ? message : '';
+        dockLabel.hidden = !issue;
+    }
 }
 
 export const preferences = {
@@ -61,7 +66,7 @@ export const preferences = {
             } catch {
                 if (value === null) volatile.delete(key);
                 else volatile.set(key, value);
-                report('Browser storage is unavailable. Changes last for this page.');
+                report('Browser storage is unavailable. Changes last for this page.', true);
             }
         }
     },
@@ -127,7 +132,7 @@ function flush(): Promise<boolean> {
                     pending = undefined;
                 }
                 report(error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError'
-                    ? error.message : 'Save not confirmed. Use Retry Saving to verify or finish the same request.');
+                    ? error.message : 'Save not confirmed. Use Retry Saving to verify or finish the same request.', true);
                 return false;
             }
         }

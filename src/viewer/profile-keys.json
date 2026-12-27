@@ -2,7 +2,7 @@
   "exact": [
     "qaModeEnabled", "oathMode", "showSubtitles", "viewerSkinRailCollapsed",
     "voiceVolume", "backgroundSize", "backgroundX", "backgroundY", "modelX", "modelY",
-    "selectedCharacter", "selectedBg", "favoriteSkins", "manualQaReports", "dockDensity"
+    "selectedCharacter", "selectedBg", "favoriteSkins", "manualQaReports", "dockDensity", "dockState"
   ],
   "scoped": [
     "viewerDefaultSkin", "dockPortrait", "migratedShip", "spineAnimationEnabled",

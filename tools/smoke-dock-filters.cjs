@@ -31,10 +31,17 @@ async function main() {
         const original = await ids();
         assert.equal(original.length, 916);
         assert.ok(original.every(id => facts[id] && !['900330', '900001'].includes(id)));
-        const settings = () => page.evaluate(() => ({ ...localStorage }));
+        const settings = () => page.evaluate(() => {
+            const { dockState, dockDensity, ...otherSettings } = localStorage;
+            return otherSettings;
+        });
         const saved = await settings();
         const pick = (key, value) => page.click('[data-facet="' + key + '"][data-value="' + value + '"]');
-        const reset = () => page.click('#dockReset');
+        const reset = async () => {
+            const expanded = await page.isVisible('#dockFilters');
+            await page.click('#dockReset');
+            if (expanded) await page.click('#dockFiltersToggle');
+        };
         const sort = value => page.selectOption('#dockSort', value);
         const toggle = () => page.click('#dockFiltersToggle');
         const capture = async name => {
@@ -149,7 +156,8 @@ async function main() {
         assert.deepEqual(await ids(), result);
         assert.equal(await page.inputValue('#dockSearch'), 'meta');
         assert.equal(await page.inputValue('#dockSort'), 'id');
-        assert.deepEqual(await settings(), { ...saved, dockDensity: 'large' });
+        assert.deepEqual(await settings(), saved);
+        assert.equal(await dock.getAttribute('data-density'), 'large');
         await reset();
         assert.ok(await grid.evaluate((el, nodes) => nodes.every((node, i) => el.children[i] === node), cards));
         await toggle();
@@ -181,6 +189,7 @@ async function main() {
             }, scenario);
             if (await page.isHidden('#dockFilters')) await toggle();
             assert.deepEqual(await page.locator('[data-facet="local"]').allTextContents(), ['None', 'Unknown'], scenario);
+            await reset();
             await pick('local', 'Unknown');
             assert.equal((await ids()).length, 279);
             await reset();

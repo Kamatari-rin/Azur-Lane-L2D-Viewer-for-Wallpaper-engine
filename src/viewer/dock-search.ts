@@ -3,6 +3,7 @@ import { createDockQuery, facetValues, rarityOptions, type DockFacet, type DockQ
 import type { ShipSkinRepository } from '../domain/index.js';
 import metadata from './dock-search-data.json' with { type: 'json' };
 import facets from './dock-facets.json' with { type: 'json' };
+import { dockSearchLimit, readDockState, type DockAnchor, type DockOptions } from './dock-state.js';
 
 const snapshot: Record<string, { en: string; skins: string[] }> = metadata;
 const handbook: Record<string, {
@@ -62,7 +63,8 @@ export async function readLocalModels(packages: Package[], models: readonly { fo
 }
 
 export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository,
-    names: Record<string, string>, models: readonly SpineModel[], packages: Package[], audit: Record<string, boolean>) {
+    names: Record<string, string>, models: readonly SpineModel[], packages: Package[], audit: Record<string, boolean>,
+    resetDensity: () => void, shipAliases: ReadonlyMap<string, string>) {
     const input = document.getElementById('dockSearch') as HTMLInputElement | null;
     if (!input) return;
     const clear = document.getElementById('dockSearchClear') as HTMLButtonElement;
@@ -73,6 +75,9 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
     const chips = document.getElementById('dockChips')!;
     const sort = document.getElementById('dockSort') as HTMLSelectElement;
     const direction = document.getElementById('dockDirection')!;
+    const resetFilters = document.getElementById('dockResetFilters') as HTMLButtonElement;
+    const resetDock = document.getElementById('dockReset') as HTMLButtonElement;
+    const dock = document.getElementById('dockView')!;
     const aliases = new Map<string, string[]>();
     for (const model of models) {
         for (const row of model.jpSkins ?? []) {
@@ -115,11 +120,87 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         };
     });
     const query = createDockQuery(rows);
-    const state: DockQuery = { text: '', filters: new Map(), sort: 'default', descending: false };
+    const optionsByFacet: DockOptions = new Map((Object.keys(groups) as DockFacet[]).map(key => [
+        key, new Set(key === 'rarity' ? rarityOptions : key === 'favorite' || key === 'preferred'
+            ? ['Yes', 'No'] : rows.flatMap(row => facetValues(row, key))),
+    ]));
+    const restored = readDockState(preferences.getItem('dockState'), optionsByFacet);
+    const state: DockQuery = restored;
+    const unavailable = restored.unavailable;
+    let anchor = restored.anchor;
+    let pendingInput = false;
+    let inputTimer: ReturnType<typeof setTimeout>;
+    let scrollTimer: ReturnType<typeof setTimeout>;
+    let lastScrollTop = dock.scrollTop;
+    const listeners = new AbortController();
+    const signal = listeners.signal;
+    const notice = document.createElement('small');
+    notice.setAttribute('role', 'status');
+    notice.textContent = 'Some saved filters are unavailable. They will apply when their options return.';
+
+    function persist() {
+        clearTimeout(inputTimer);
+        pendingInput = false;
+        const selected = new Map([...unavailable].map(([key, values]) => [key, [...values]]));
+        for (const [key, values] of state.filters) selected.set(key, [...(selected.get(key) ?? []), ...values]);
+        preferences.setItem('dockState', JSON.stringify({
+            version: 1, text: state.text, filters: Object.fromEntries(selected), sort: state.sort,
+            descending: state.descending, panelOpen: !panel.hidden, anchor,
+        }));
+    }
+
+    function saveScroll() {
+        clearTimeout(scrollTimer);
+        if (dock.hidden || !dock.clientHeight || dock.scrollTop === lastScrollTop) return;
+        lastScrollTop = dock.scrollTop;
+        anchor = null;
+        if (dock.scrollTop > 0) {
+            const top = dock.getBoundingClientRect().top + dock.clientTop;
+            const bottom = top + dock.clientHeight;
+            for (const element of grid.children) {
+                const card = element as HTMLElement;
+                if (card.hidden) continue;
+                const rect = card.getBoundingClientRect();
+                if (rect.bottom > top && rect.top < bottom) {
+                    anchor = { shipId: card.dataset.shipId!, offset: Math.round(rect.top - top) };
+                    break;
+                }
+            }
+        }
+        persist();
+    }
+
+    function restoreScroll() {
+        clearTimeout(scrollTimer);
+        if (dock.hidden || !dock.clientHeight) return;
+        const card = anchor && (cards.get(anchor.shipId) ?? cards.get(shipAliases.get(anchor.shipId) ?? ''));
+        if (anchor && card && !card.hidden) {
+            const top = dock.getBoundingClientRect().top + dock.clientTop;
+            const rect = card.getBoundingClientRect();
+            const offset = Math.max(1 - rect.height, Math.min(anchor.offset, dock.clientHeight - 1));
+            dock.scrollTop += rect.top - top - offset;
+        } else dock.scrollTop = 0;
+        lastScrollTop = dock.scrollTop;
+    }
+
+    function startAtTop() {
+        anchor = null;
+        restoreScroll();
+    }
+
+    function flushDock() {
+        saveScroll();
+        if (pendingInput) persist();
+    }
+
+    function setPanel(open: boolean) {
+        panel.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+    }
+
     let lastOrder: DockSort = 'default';
     let lastDirection = false;
     const apply = () => {
-        state.text = input.value;
         const { ordered, matches } = query(state);
         if (lastOrder !== state.sort || lastDirection !== state.descending) {
             // Move existing nodes only on sort changes. Keep keyboard and visual order in sync.
@@ -153,6 +234,8 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         toggle.textContent = 'Filters (' + chips.childElementCount + ')';
         direction.textContent = state.descending ? '↓' : '↑';
         direction.setAttribute('aria-pressed', String(state.descending));
+        resetFilters.disabled = !state.filters.size && !unavailable.size;
+        notice.hidden = !unavailable.size;
         apply();
     }
 
@@ -165,9 +248,9 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         const header = document.createElement('strong');
         header.textContent = groups[key];
         const options = document.createElement('div');
-        const values = key === 'rarity' ? rarityOptions : key === 'favorite' || key === 'preferred'
-            ? ['Yes', 'No'] : [...new Set(rows.flatMap(row => facetValues(row, key)))].sort((a, b) =>
-                a.localeCompare(b, 'en', { numeric: true }));
+        const values = [...optionsByFacet.get(key)!];
+        if (!['rarity', 'favorite', 'preferred'].includes(key)) values.sort((a, b) =>
+            a.localeCompare(b, 'en', { numeric: true }));
         for (const value of values) {
             const button = document.createElement('button');
             button.dataset.facet = key;
@@ -180,6 +263,8 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
                 if (choices.size) state.filters.set(key, choices);
                 else state.filters.delete(key);
                 updateControls();
+                startAtTop();
+                persist();
             };
             options.append(button);
         }
@@ -191,25 +276,66 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
         line.append(header, options);
         panel.append(line);
     }
-    toggle.onclick = () => {
-        panel.hidden = !panel.hidden;
-        toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    panel.append(notice);
+    const queryChanged = () => {
+        apply();
+        startAtTop();
+        persist();
     };
-    sort.onchange = () => { state.sort = sort.value as DockSort; apply(); };
-    direction.onclick = () => { state.descending = !state.descending; updateControls(); };
-    document.getElementById('dockReset')!.onclick = () => {
-        input.value = '';
+    toggle.onclick = () => {
+        saveScroll();
+        setPanel(Boolean(panel.hidden));
+        restoreScroll();
+        persist();
+    };
+    sort.onchange = () => { state.sort = sort.value as DockSort; queryChanged(); };
+    direction.onclick = () => {
+        state.descending = !state.descending;
+        updateControls();
+        startAtTop();
+        persist();
+    };
+    const clearFilters = () => {
         state.filters.clear();
+        unavailable.clear();
+    };
+    resetFilters.onclick = () => {
+        clearFilters();
+        updateControls();
+        startAtTop();
+        persist();
+    };
+    resetDock.onclick = () => {
+        clearTimeout(inputTimer);
+        pendingInput = false;
+        state.text = input.value = '';
+        clearFilters();
         state.sort = 'default';
         sort.value = state.sort;
         state.descending = false;
+        setPanel(false);
+        resetDensity();
         updateControls();
+        startAtTop();
+        preferences.removeItem('dockState');
     };
+    input.maxLength = dockSearchLimit;
+    input.value = state.text;
+    sort.value = state.sort;
+    setPanel(restored.panelOpen);
+    resetDock.disabled = false;
     input.disabled = false;
-    input.oninput = apply;
-    clear.onclick = () => {
-        input.value = '';
+    input.oninput = () => {
+        state.text = input.value = input.value.replace(/\0/g, '').slice(0, dockSearchLimit);
         apply();
+        startAtTop();
+        pendingInput = true;
+        clearTimeout(inputTimer);
+        inputTimer = setTimeout(persist, 250);
+    };
+    clear.onclick = () => {
+        state.text = input.value = '';
+        queryChanged();
         input.focus();
     };
     const refresh = (initial = false) => {
@@ -223,5 +349,17 @@ export function bindDockSearch(grid: HTMLElement, repository: ShipSkinRepository
     };
     refresh(true);
     updateControls();
-    return refresh;
+    restoreScroll();
+    dock.addEventListener('scroll', () => {
+        clearTimeout(scrollTimer);
+        if (dock.scrollTop !== lastScrollTop) scrollTimer = setTimeout(saveScroll, 250);
+    }, { signal, passive: true });
+    window.addEventListener('pagehide', flushDock, { capture: true, signal });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushDock();
+    }, { capture: true, signal });
+    return {
+        refresh, restoreScroll, saveScroll: flushDock,
+        dispose() { flushDock(); clearTimeout(scrollTimer); listeners.abort(); },
+    };
 }
