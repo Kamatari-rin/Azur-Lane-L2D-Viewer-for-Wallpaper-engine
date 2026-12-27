@@ -18,6 +18,12 @@ async function main() {
         const page = await browser.newPage({ viewport: { width: 2560, height: 1440 }, deviceScaleFactor: 1.5 });
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
+        page.on('dialog', dialog => {
+            if (dialog.type() === 'confirm' && dialog.message().startsWith('Import 3 missing settings')) {
+                return dialog.accept();
+            }
+            return dialog.dismiss();
+        });
         await page.addInitScript(() => {
             localStorage.setItem('favoriteSkins', JSON.stringify(['napoli_dreamy_night']));
             localStorage.setItem('viewerDefaultSkin_10103', '101031');
@@ -31,8 +37,17 @@ async function main() {
         const original = await ids();
         assert.equal(original.length, 916);
         assert.ok(original.every(id => facts[id] && !['900330', '900001'].includes(id)));
-        const settings = () => page.evaluate(() => {
-            const { dockState, dockDensity, ...otherSettings } = localStorage;
+        const settings = () => page.evaluate(async () => {
+            let values = localStorage;
+            if (location.protocol !== 'file:') {
+                const profile = await fetch('/api/viewer-profile', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Viewer-Profile': 'open' },
+                    body: JSON.stringify({ operation: 'open' }),
+                });
+                if (profile.ok) values = (await profile.json()).profile.preferences;
+            }
+            const { dockState, dockDensity, ...otherSettings } = values;
             return otherSettings;
         });
         const saved = await settings();

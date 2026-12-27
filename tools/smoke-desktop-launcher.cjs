@@ -9,6 +9,7 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
+const { regressionScenarios, viewMetrics } = require('./smoke-regression-scenarios.cjs');
 
 const root = path.resolve(__dirname, '..');
 const executable = path.join('desktop', 'bin', 'app', 'NagamiViewer.exe');
@@ -144,8 +145,7 @@ async function main() {
         assert.equal(await page.evaluate(() => !!window.chrome?.webview && window.nagamiDesktop), true);
         await page.evaluate(async url => { try { await fetch(url); } catch {} }, otherOrigin);
         assert.equal(hits, 0);
-        console.log('Native window:', await native(first, 'inspect'), await page.evaluate(() => ({ dpr: devicePixelRatio,
-            screen: [screen.width, screen.height], viewport: [innerWidth, innerHeight] })));
+        console.log('Native window:', await native(first, 'inspect'), await viewMetrics(page));
         await native(first, 'minimize');
         assert.equal((await native(first, 'inspect')).minimized, true);
         const duplicate = await start(relocated, [], {}, false);
@@ -154,6 +154,7 @@ async function main() {
         assert.equal((await native(first, 'backend')).pid, first.backend);
 
         assert.equal((await native(first, 'resize', { width: 1377, height: 877 })).ok, true);
+        console.log('Native resized window:', await native(first, 'inspect'), await viewMetrics(page));
         await slowWrites(page);
         await page.fill('#dockSearch', 'Napoli');
         await close(first);
@@ -179,7 +180,10 @@ async function main() {
         await page.waitForFunction(() => document.getElementById('dockView').scrollTop > 1000);
         await page.keyboard.press('F11');
         const full = await fullscreen(third);
-        console.log('Native full screen:', full);
+        await page.waitForFunction(() => Math.abs(innerWidth - screen.width) <= 1 &&
+            Math.abs(innerHeight - screen.height) <= 1);
+        console.log('Native full screen:', full, await viewMetrics(page));
+        if (process.env.ALR112_SMOKE === '1') await regressionScenarios(page);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Emulation.setDeviceMetricsOverride', {
             width: 2560, height: 1440, screenWidth: 2560, screenHeight: 1440, deviceScaleFactor: 1.5, mobile: false,
@@ -187,6 +191,7 @@ async function main() {
         const [width, height, dpr] = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
         assert.deepEqual([width, height], [2560, 1440]);
         assert.ok(Math.abs(dpr - 1.5) < 0.00001);
+        console.log('WebView2 control viewport:', await viewMetrics(page));
         await select(page, '10117', '131171');
         await page.locator('#staticViewerPainting').evaluate(img => img.decode());
         await select(page, '10517', '105170');
@@ -273,7 +278,32 @@ async function main() {
         await exited(crashed, null);
         const recovered = await start(relocated);
         assert.equal(await recovered.page.inputValue('#dockSearch'), 'Spine');
-        await close(recovered);
+        if (process.env.ALR112_SMOKE === '1') {
+            const modelResource = '**/assets/nabulesi_3/nabulesi_3.model3.json';
+            let loading = false;
+            let release;
+            const held = new Promise(resolve => { release = resolve; });
+            await recovered.page.route(modelResource, async route => {
+                loading = true;
+                await held;
+                await route.abort().catch(() => {});
+            });
+            try {
+                await slowWrites(recovered.page);
+                await recovered.page.fill('#dockSearch', '699022');
+                await recovered.page.locator('#dockGrid .dock-card[data-ship-id="69902"]').click();
+                const napoli = recovered.page.locator('.viewer-skin-choice[data-skin-id="699022"]');
+                if (await napoli.getAttribute('aria-current') !== 'true') await napoli.click();
+                await until(() => loading, 'pending Live2D model request');
+                await close(recovered);
+                assert.equal((await dock()).text, '699022');
+                console.log('Closed with a pending Live2D model request and stopped its backend');
+            } finally {
+                release();
+            }
+        } else {
+            await close(recovered);
+        }
         assert.equal((await fetch(otherOrigin)).ok, true);
 
         for (const failure of [
